@@ -386,7 +386,10 @@ ssh_backup_configs() {
 # SSH config editor safety helpers. Designed to accept alternate paths for isolated tests.
 ssh_config_editor_supported() {
     local config="${1:-/etc/ssh/sshd_config}" dropin_dir="${2:-/etc/ssh/sshd_config.d}"
-    [[ -f "$config" ]] || return 1
+    # Refuse symlinks: the editor must never follow an indirect config target.
+    [[ -f "$config" && ! -L "$config" ]] || return 1
+    [[ ! -L "$dropin_dir" ]] || return 1
+    if [[ -e "$dropin_dir" && ! -d "$dropin_dir" ]]; then return 1; fi
     # Keep initial editor conservative: only simple, global directives are accepted.
     if grep -Eiq '^[[:space:]]*(Include|Match)[[:space:]]+' "$config"; then return 1; fi
     if [[ -d "$dropin_dir" ]] && compgen -G "$dropin_dir/*.conf" >/dev/null; then return 1; fi
