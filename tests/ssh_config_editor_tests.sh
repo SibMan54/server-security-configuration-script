@@ -97,6 +97,23 @@ printf 'PasswordAuthentication no\n' > "$dropins/10-hardening.conf"
 assert_false "drop-in directory rejected" ssh_config_editor_supported "$simple" "$dropins"
 assert_false "missing config rejected" ssh_config_editor_supported "$TEST_ROOT/missing.conf" "$dropins"
 
+# The limited editor must reject symlinked config paths and drop-in directories.
+symlink_config_target="$TEST_ROOT/symlink-config-target.conf"
+symlink_config="$TEST_ROOT/symlink-config.conf"
+printf 'Port 22\\n' > "$symlink_config_target"
+ln -s "$symlink_config_target" "$symlink_config"
+assert_false "symlinked main config rejected" ssh_config_editor_supported "$symlink_config" "$dropins"
+
+real_dropins="$TEST_ROOT/real-dropins"
+linked_dropins="$TEST_ROOT/linked-dropins"
+mkdir -p "$real_dropins"
+ln -s "$real_dropins" "$linked_dropins"
+assert_false "symlinked drop-in directory rejected" ssh_config_editor_supported "$simple" "$linked_dropins"
+
+not_a_directory="$TEST_ROOT/dropins-file"
+printf 'not a directory\\n' > "$not_a_directory"
+assert_false "non-directory drop-in path rejected" ssh_config_editor_supported "$simple" "$not_a_directory"
+
 
 # Transaction tests: accepted edits persist; rejected edits restore original bytes and metadata.
 validator_accept() { [[ -f "$1" ]] && grep -q 'PasswordAuthentication no' "$1"; }
