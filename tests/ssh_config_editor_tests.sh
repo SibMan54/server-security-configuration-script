@@ -141,6 +141,62 @@ assert_false "unsafe host context rejected" ssh_config_effective_dump "$simple" 
 assert_false "unsafe address context rejected" ssh_config_effective_dump "$simple" "$fake_sshd" testuser client.example.test '192.0.2.10,other'
 assert_false "effective dump rejects symlinked config" ssh_config_effective_dump "$symlink_config" "$fake_sshd"
 
+# Read-only Include tree source map: lexical glob order, nested includes and Match labels.
+tree_root="$TEST_ROOT/tree"
+mkdir -p "$tree_root/conf.d" "$tree_root/nested"
+tree_config="$tree_root/sshd_config"
+cat > "$tree_config" <<'TREE_ROOT'
+Port 2222
+Include conf.d/*.conf
+PasswordAuthentication no
+TREE_ROOT
+cat > "$tree_root/conf.d/20-last.conf" <<'TREE_LAST'
+PubkeyAuthentication yes
+TREE_LAST
+cat > "$tree_root/conf.d/10-first.conf" <<'TREE_FIRST'
+Match User alice
+PermitRootLogin no
+Include nested/*.conf
+TREE_FIRST
+cat > "$tree_root/nested/05-nested.conf" <<'TREE_NESTED'
+MaxAuthTries 3
+TREE_NESTED
+
+tree_dump="$TEST_ROOT/tree-dump"
+tree_errors="$TEST_ROOT/tree-errors"
+assert_true "Include tree source map succeeds" ssh_config_tree_analyze "$tree_config" "$tree_root" > "$tree_dump" 2> "$tree_errors"
+assert_contains "main config appears in source map" "$tree_config" "$tree_dump"
+assert_contains "nested include appears in source map" "$tree_root/nested/05-nested.conf" "$tree_dump"
+assert_contains "Match scope is labelled" "MATCH:User alice" "$tree_dump"
+assert_contains "nested directive is listed" "MaxAuthTries" "$tree_dump"
+assert_contains "include directive is listed" "INCLUDE" "$tree_dump"
+
+line_first=$(grep -nF "$tree_root/conf.d/10-first.conf" "$tree_dump" | head -n1 | cut -d: -f1)
+line_last=$(grep -nF "$tree_root/conf.d/20-last.conf" "$tree_dump" | head -n1 | cut -d: -f1)
+if (( line_first < line_last )); then printf 'PASS: Include glob uses lexical order\n'; ((pass+=1)); else printf 'FAIL: Include glob uses lexical order\n'; ((fail+=1)); fi
+
+tree_missing="$tree_root/missing-include.conf"
+printf 'Include absent/*.conf\n' > "$tree_missing"
+assert_false "unmatched Include pattern is reported" ssh_config_tree_analyze "$tree_missing" "$tree_root" > "$TEST_ROOT/missing-dump" 2> "$TEST_ROOT/missing-errors"
+assert_contains "unmatched Include diagnostic emitted" "matched no files" "$TEST_ROOT/missing-errors"
+
+tree_cycle_a="$tree_root/cycle-a.conf"
+tree_cycle_b="$tree_root/cycle-b.conf"
+printf 'Include cycle-b.conf\n' > "$tree_cycle_a"
+printf 'Include cycle-a.conf\n' > "$tree_cycle_b"
+assert_false "recursive Include cycle is rejected" ssh_config_tree_analyze "$tree_cycle_a" "$tree_root" > "$TEST_ROOT/cycle-dump" 2> "$TEST_ROOT/cycle-errors"
+assert_contains "cycle diagnostic emitted" "Include cycle detected" "$TEST_ROOT/cycle-errors"
+
+tree_link="$tree_root/link.conf"
+ln -s "$tree_root/conf.d/20-last.conf" "$tree_link"
+printf 'Include link.conf\n' > "$tree_root/link-root.conf"
+assert_false "symlinked Include target is rejected" ssh_config_tree_analyze "$tree_root/link-root.conf" "$tree_root" > "$TEST_ROOT/link-dump" 2> "$TEST_ROOT/link-errors"
+assert_contains "symlink Include diagnostic emitted" "Symlinked Include target refused" "$TEST_ROOT/link-errors"
+
+quoted_include="$tree_root/quoted.conf"
+printf 'Include "conf.d/10-first.conf"\n' > "$quoted_include"
+assert_false "quoted Include pattern is not guessed" ssh_config_tree_analyze "$quoted_include" "$tree_root" > "$TEST_ROOT/quoted-dump" 2> "$TEST_ROOT/quoted-errors"
+
 # Transaction tests: accepted edits persist; rejected edits restore original bytes and metadata.
 validator_accept() { [[ -f "$1" ]] && grep -q 'PasswordAuthentication no' "$1"; }
 validator_reject() { return 1; }
