@@ -114,6 +114,32 @@ not_a_directory="$TEST_ROOT/dropins-file"
 printf 'not a directory\\n' > "$not_a_directory"
 assert_false "non-directory drop-in path rejected" ssh_config_editor_supported "$simple" "$not_a_directory"
 
+# Effective configuration queries are delegated to OpenSSH, including optional Match context.
+fake_sshd="$TEST_ROOT/fake-sshd"
+fake_sshd_args="$TEST_ROOT/fake-sshd-args"
+cat > "$fake_sshd" <<'FAKE_SSHD'
+#!/usr/bin/env bash
+printf '%s\\n' "$@" >> "$SSHD_TEST_ARGS"
+printf 'port 22\\npasswordauthentication no\\n'
+FAKE_SSHD
+chmod 700 "$fake_sshd"
+
+effective_output=$(SSHD_TEST_ARGS="$fake_sshd_args" ssh_config_effective_dump "$simple" "$fake_sshd")
+assert_contains "effective dump returns OpenSSH output" "passwordauthentication no" <(printf '%s\\n' "$effective_output")
+assert_contains "effective dump passes test config path" "$simple" "$fake_sshd_args"
+assert_contains "effective dump requests -T" "-T" "$fake_sshd_args"
+
+: > "$fake_sshd_args"
+effective_context=$(SSHD_TEST_ARGS="$fake_sshd_args" ssh_config_effective_dump "$simple" "$fake_sshd" testuser client.example.test 192.0.2.10)
+assert_contains "connection context passed to OpenSSH" "user=testuser,host=client.example.test,addr=192.0.2.10" "$fake_sshd_args"
+assert_contains "context query returns effective output" "port 22" <(printf '%s\\n' "$effective_context")
+
+: > "$fake_sshd_args"
+assert_false "partial Match context rejected" ssh_config_effective_dump "$simple" "$fake_sshd" testuser "" 192.0.2.10
+assert_false "unsafe user context rejected" ssh_config_effective_dump "$simple" "$fake_sshd" 'test,user' client.example.test 192.0.2.10
+assert_false "unsafe host context rejected" ssh_config_effective_dump "$simple" "$fake_sshd" testuser 'host,other' 192.0.2.10
+assert_false "unsafe address context rejected" ssh_config_effective_dump "$simple" "$fake_sshd" testuser client.example.test '192.0.2.10,other'
+assert_false "effective dump rejects symlinked config" ssh_config_effective_dump "$symlink_config" "$fake_sshd"
 
 # Transaction tests: accepted edits persist; rejected edits restore original bytes and metadata.
 validator_accept() { [[ -f "$1" ]] && grep -q 'PasswordAuthentication no' "$1"; }
