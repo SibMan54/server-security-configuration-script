@@ -383,6 +383,32 @@ ssh_backup_configs() {
     pause_menu
 }
 
+# Ask OpenSSH itself for the effective configuration. sshd expands Include files
+# and evaluates Match blocks; the optional connection context selects a Match context.
+# The helper is read-only and accepts an injectable sshd binary for isolated tests.
+ssh_config_effective_dump() {
+    local config="${1:-/etc/ssh/sshd_config}" sshd_bin="${2:-sshd}"
+    local user="${3:-}" host="${4:-}" addr="${5:-}"
+    local -a args=(-T -f "$config")
+
+    [[ -f "$config" && ! -L "$config" ]] || return 1
+    if [[ "$sshd_bin" == */* ]]; then
+        [[ -x "$sshd_bin" ]] || return 1
+    else
+        command -v "$sshd_bin" >/dev/null 2>&1 || return 1
+    fi
+
+    if [[ -n "$user" || -n "$host" || -n "$addr" ]]; then
+        [[ -n "$user" && -n "$host" && -n "$addr" ]] || return 2
+        [[ "$user" =~ ^[A-Za-z0-9._$-]+$ ]] || return 2
+        [[ "$host" =~ ^[A-Za-z0-9._:-]+$ ]] || return 2
+        [[ "$addr" =~ ^[A-Fa-f0-9:.%]+$ ]] || return 2
+        args+=(-C "user=$user,host=$host,addr=$addr")
+    fi
+
+    "$sshd_bin" "${args[@]}"
+}
+
 # SSH config editor safety helpers. Designed to accept alternate paths for isolated tests.
 ssh_config_editor_supported() {
     local config="${1:-/etc/ssh/sshd_config}" dropin_dir="${2:-/etc/ssh/sshd_config.d}"
