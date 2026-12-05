@@ -445,7 +445,7 @@ _ssh_config_tree_walk() {
         read -r -a tokens <<< "$trimmed"
         ((${#tokens[@]} > 0)) || continue
         key="${tokens[0],,}"
-        rest="${trimmed#${tokens[0]}}"
+        rest="${trimmed#"${tokens[0]}"}"
         rest="${rest#"${rest%%[![:space:]]*}"}"
 
         case "$key" in
