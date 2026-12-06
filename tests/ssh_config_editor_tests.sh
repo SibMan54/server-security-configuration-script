@@ -200,11 +200,12 @@ assert_false "quoted Include pattern is not guessed" ssh_config_tree_analyze "$q
 # Match scope is inline across Include boundaries. Verify the source map and real OpenSSH.
 match_root="$TEST_ROOT/match-inline"
 mkdir -p "$match_root/conf.d"
-cat > "$match_root/sshd_config" <<'MATCH_ROOT'
+ssh-keygen -q -t ed25519 -N '' -f "$match_root/test_host_ed25519"
+cat > "$match_root/sshd_config" <<MATCH_ROOT
 Port 2222
+HostKey $match_root/test_host_ed25519
 PasswordAuthentication no
 Include conf.d/*.conf
-PasswordAuthentication yes
 MATCH_ROOT
 cat > "$match_root/conf.d/10-match.conf" <<'MATCH_INCLUDE'
 Match User alice
