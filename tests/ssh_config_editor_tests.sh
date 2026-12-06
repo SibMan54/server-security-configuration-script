@@ -204,7 +204,7 @@ ssh-keygen -q -t ed25519 -N '' -f "$match_root/test_host_ed25519"
 cat > "$match_root/sshd_config" <<MATCH_ROOT
 Port 2222
 HostKey $match_root/test_host_ed25519
-Include conf.d/*.conf
+Include $match_root/conf.d/*.conf
 MATCH_ROOT
 cat > "$match_root/conf.d/10-match.conf" <<'MATCH_INCLUDE'
 Match User alice
