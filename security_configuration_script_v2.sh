@@ -413,8 +413,8 @@ ssh_config_effective_dump() {
 # This reports parse order and local Match scope; it does NOT decide effective values.
 # OpenSSH remains authoritative for effective settings via ssh_config_effective_dump().
 _ssh_config_tree_walk() {
-    local file="$1" base_dir="$2" inherited_scope="$3"
-    local canonical line line_number=0 trimmed key rest scope pattern resolved match
+    local file="$1" base_dir="$2"
+    local canonical line line_number=0 trimmed key rest pattern resolved match
     local include_index found status=0
     local -a tokens=() matches=()
 
@@ -433,7 +433,6 @@ _ssh_config_tree_walk() {
 
     SSH_CONFIG_TREE_ACTIVE["$canonical"]=1
     SSH_CONFIG_TREE_RECORDS+=("FILE"$'\t'"$canonical")
-    scope="$inherited_scope"
 
     while IFS= read -r line || [[ -n "$line" ]]; do
         ((line_number+=1))
@@ -450,13 +449,13 @@ _ssh_config_tree_walk() {
 
         case "$key" in
             match)
-                scope="MATCH:${rest:-<missing criteria>}"
+                SSH_CONFIG_TREE_SCOPE="MATCH:${rest:-<missing criteria>}"
                 ((SSH_CONFIG_TREE_ORDER+=1))
-                SSH_CONFIG_TREE_RECORDS+=("MATCH"$'\t'"$SSH_CONFIG_TREE_ORDER"$'\t'"$canonical"$'\t'"$line_number"$'\t'"$scope")
+                SSH_CONFIG_TREE_RECORDS+=("MATCH"$'\t'"$SSH_CONFIG_TREE_ORDER"$'\t'"$canonical"$'\t'"$line_number"$'\t'"$SSH_CONFIG_TREE_SCOPE")
                 ;;
             include)
                 ((SSH_CONFIG_TREE_ORDER+=1))
-                SSH_CONFIG_TREE_RECORDS+=("INCLUDE"$'\t'"$SSH_CONFIG_TREE_ORDER"$'\t'"$canonical"$'\t'"$line_number"$'\t'"$scope"$'\t'"$rest")
+                SSH_CONFIG_TREE_RECORDS+=("INCLUDE"$'\t'"$SSH_CONFIG_TREE_ORDER"$'\t'"$canonical"$'\t'"$line_number"$'\t'"$SSH_CONFIG_TREE_SCOPE"$'\t'"$rest")
                 if [[ "$rest" == *\"* || "$rest" == *\\* ]]; then
                     SSH_CONFIG_TREE_ERRORS+=("Quoted or escaped Include pattern is not supported by source-map parser: $canonical:$line_number")
                     status=1
@@ -477,7 +476,7 @@ _ssh_config_tree_walk() {
                             status=1
                             continue
                         fi
-                        if ! _ssh_config_tree_walk "$match" "$base_dir" "$scope"; then status=1; fi
+                        if ! _ssh_config_tree_walk "$match" "$base_dir" "$SSH_CONFIG_TREE_SCOPE"; then status=1; fi
                     done
                     if (( found == 0 )); then
                         SSH_CONFIG_TREE_ERRORS+=("Include pattern matched no files: $pattern (from $canonical:$line_number)")
@@ -487,7 +486,7 @@ _ssh_config_tree_walk() {
                 ;;
             *)
                 ((SSH_CONFIG_TREE_ORDER+=1))
-                SSH_CONFIG_TREE_RECORDS+=("DIRECTIVE"$'\t'"$SSH_CONFIG_TREE_ORDER"$'\t'"$canonical"$'\t'"$line_number"$'\t'"$scope"$'\t'"${tokens[0]}"$'\t'"$rest")
+                SSH_CONFIG_TREE_RECORDS+=("DIRECTIVE"$'\t'"$SSH_CONFIG_TREE_ORDER"$'\t'"$canonical"$'\t'"$line_number"$'\t'"$SSH_CONFIG_TREE_SCOPE"$'\t'"${tokens[0]}"$'\t'"$rest")
                 ;;
         esac
     done < "$canonical"
@@ -508,7 +507,8 @@ ssh_config_tree_analyze() {
     SSH_CONFIG_TREE_ERRORS=()
     SSH_CONFIG_TREE_ORDER=0
 
-    if ! _ssh_config_tree_walk "$config" "$base_dir" "GLOBAL"; then status=1; fi
+    SSH_CONFIG_TREE_SCOPE="GLOBAL"
+    if ! _ssh_config_tree_walk "$config" "$base_dir"; then status=1; fi
     for record in "${SSH_CONFIG_TREE_RECORDS[@]}"; do printf '%s\n' "$record"; done
     for err in "${SSH_CONFIG_TREE_ERRORS[@]}"; do printf 'SSH config tree warning: %s\n' "$err" >&2; done
     return "$status"
