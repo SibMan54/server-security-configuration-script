@@ -204,12 +204,12 @@ ssh-keygen -q -t ed25519 -N '' -f "$match_root/test_host_ed25519"
 cat > "$match_root/sshd_config" <<MATCH_ROOT
 Port 2222
 HostKey $match_root/test_host_ed25519
-PasswordAuthentication no
+PasswordAuthentication yes
 Include conf.d/*.conf
 MATCH_ROOT
 cat > "$match_root/conf.d/10-match.conf" <<'MATCH_INCLUDE'
 Match User alice
-PasswordAuthentication yes
+PasswordAuthentication no
 MATCH_INCLUDE
 match_dump="$TEST_ROOT/match-inline-dump"
 assert_true "Match context remains active after included file" ssh_config_tree_analyze "$match_root/sshd_config" "$match_root" > "$match_dump" 2> "$TEST_ROOT/match-inline-errors"
@@ -232,14 +232,14 @@ if command -v sshd >/dev/null 2>&1; then
     fi
     alice_effective=$(sshd -T -f "$match_config" -C 'user=alice,host=example.test,addr=192.0.2.10' 2>"$TEST_ROOT/sshd-alice-errors" || true)
     bob_effective=$(sshd -T -f "$match_config" -C 'user=bob,host=example.test,addr=192.0.2.10' 2>"$TEST_ROOT/sshd-bob-errors" || true)
-    if grep -Fxq 'passwordauthentication yes' <<< "$alice_effective"; then
-        printf 'PASS: OpenSSH evaluates included Match for alice\n'
+    if grep -Fxq 'passwordauthentication no' <<< "$alice_effective"; then
+        printf 'PASS: OpenSSH applies included Match override for alice\n'
         ((pass+=1))
     else
         printf 'FAIL: OpenSSH evaluates included Match for alice\n'
         ((fail+=1))
     fi
-    if grep -Fxq 'passwordauthentication no' <<< "$bob_effective"; then
+    if grep -Fxq 'passwordauthentication yes' <<< "$bob_effective"; then
         printf 'PASS: OpenSSH keeps global value for bob\n'
         ((pass+=1))
     else
