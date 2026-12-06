@@ -197,6 +197,59 @@ quoted_include="$tree_root/quoted.conf"
 printf 'Include "conf.d/10-first.conf"\n' > "$quoted_include"
 assert_false "quoted Include pattern is not guessed" ssh_config_tree_analyze "$quoted_include" "$tree_root" > "$TEST_ROOT/quoted-dump" 2> "$TEST_ROOT/quoted-errors"
 
+# Match scope is inline across Include boundaries. Verify the source map and real OpenSSH.
+match_root="$TEST_ROOT/match-inline"
+mkdir -p "$match_root/conf.d"
+cat > "$match_root/sshd_config" <<'MATCH_ROOT'
+Port 2222
+PasswordAuthentication no
+Include conf.d/*.conf
+PasswordAuthentication yes
+MATCH_ROOT
+cat > "$match_root/conf.d/10-match.conf" <<'MATCH_INCLUDE'
+Match User alice
+PasswordAuthentication yes
+MATCH_INCLUDE
+match_dump="$TEST_ROOT/match-inline-dump"
+assert_true "Match context remains active after included file" ssh_config_tree_analyze "$match_root/sshd_config" "$match_root" > "$match_dump" 2> "$TEST_ROOT/match-inline-errors"
+if grep -E 'DIRECTIVE.*MATCH:User alice.*PasswordAuthentication' "$match_dump" >/dev/null; then
+    printf 'PASS: parent directive inherits included Match scope\n'
+    ((pass+=1))
+else
+    printf 'FAIL: parent directive inherits included Match scope\n'
+    ((fail+=1))
+fi
+
+if command -v sshd >/dev/null 2>&1; then
+    match_config="$match_root/sshd_config"
+    if sshd -t -f "$match_config"; then
+        printf 'PASS: OpenSSH accepts Match/Include fixture\n'
+        ((pass+=1))
+    else
+        printf 'FAIL: OpenSSH accepts Match/Include fixture\n'
+        ((fail+=1))
+    fi
+    alice_effective=$(sshd -T -f "$match_config" -C 'user=alice,host=example.test,addr=192.0.2.10' 2>"$TEST_ROOT/sshd-alice-errors" || true)
+    bob_effective=$(sshd -T -f "$match_config" -C 'user=bob,host=example.test,addr=192.0.2.10' 2>"$TEST_ROOT/sshd-bob-errors" || true)
+    if grep -Fxq 'passwordauthentication yes' <<< "$alice_effective"; then
+        printf 'PASS: OpenSSH evaluates included Match for alice\n'
+        ((pass+=1))
+    else
+        printf 'FAIL: OpenSSH evaluates included Match for alice\n'
+        ((fail+=1))
+    fi
+    if grep -Fxq 'passwordauthentication no' <<< "$bob_effective"; then
+        printf 'PASS: OpenSSH keeps global value for bob\n'
+        ((pass+=1))
+    else
+        printf 'FAIL: OpenSSH keeps global value for bob\n'
+        ((fail+=1))
+    fi
+else
+    printf 'FAIL: OpenSSH integration tests require sshd\n'
+    ((fail+=1))
+fi
+
 # Transaction tests: accepted edits persist; rejected edits restore original bytes and metadata.
 validator_accept() { [[ -f "$1" ]] && grep -q 'PasswordAuthentication no' "$1"; }
 validator_reject() { return 1; }
