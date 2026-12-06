@@ -250,6 +250,92 @@ else
     ((fail+=1))
 fi
 
+# Sequential Match blocks and Include nested inside Match.
+nested_match_root="$TEST_ROOT/nested-match"
+mkdir -p "$nested_match_root/conf.d/nested"
+ssh-keygen -q -t ed25519 -N '' -f "$nested_match_root/test_host_ed25519"
+cat > "$nested_match_root/sshd_config" <<NESTED_MATCH_ROOT
+Port 2222
+HostKey $nested_match_root/test_host_ed25519
+Include $nested_match_root/conf.d/10-alice.conf
+Match User bob
+PasswordAuthentication no
+Include $nested_match_root/conf.d/20-bob-extra.conf
+Match User carol
+X11Forwarding no
+NESTED_MATCH_ROOT
+cat > "$nested_match_root/conf.d/10-alice.conf" <<NESTED_ALICE
+Match User alice
+Include $nested_match_root/conf.d/nested/15-alice-inner.conf
+AllowTcpForwarding no
+NESTED_ALICE
+cat > "$nested_match_root/conf.d/nested/15-alice-inner.conf" <<'NESTED_ALICE_INNER'
+PasswordAuthentication no
+NESTED_ALICE_INNER
+cat > "$nested_match_root/conf.d/20-bob-extra.conf" <<'NESTED_BOB'
+AllowTcpForwarding no
+NESTED_BOB
+
+nested_dump="$TEST_ROOT/nested-match-dump"
+assert_true "nested Match Include source map succeeds" ssh_config_tree_analyze "$nested_match_root/sshd_config" "$nested_match_root" > "$nested_dump" 2> "$TEST_ROOT/nested-match-errors"
+assert_contains "nested Match Include file is recorded" "$nested_match_root/conf.d/nested/15-alice-inner.conf" "$nested_dump"
+if grep -E 'DIRECTIVE.*MATCH:User alice.*PasswordAuthentication' "$nested_dump" >/dev/null &&
+   grep -E 'DIRECTIVE.*MATCH:User alice.*AllowTcpForwarding' "$nested_dump" >/dev/null; then
+    printf 'PASS: nested Include and parent retain alice Match scope\n'
+    ((pass+=1))
+else
+    printf 'FAIL: nested Include and parent retain alice Match scope\n'
+    ((fail+=1))
+fi
+if grep -E 'DIRECTIVE.*MATCH:User bob.*PasswordAuthentication' "$nested_dump" >/dev/null &&
+   grep -E 'DIRECTIVE.*MATCH:User bob.*AllowTcpForwarding' "$nested_dump" >/dev/null &&
+   grep -E 'DIRECTIVE.*MATCH:User carol.*X11Forwarding' "$nested_dump" >/dev/null; then
+    printf 'PASS: sequential Match blocks replace the active scope\n'
+    ((pass+=1))
+else
+    printf 'FAIL: sequential Match blocks replace the active scope\n'
+    ((fail+=1))
+fi
+
+if command -v sshd >/dev/null 2>&1; then
+    if sshd -t -f "$nested_match_root/sshd_config"; then
+        printf 'PASS: OpenSSH accepts nested Include inside Match fixture\n'
+        ((pass+=1))
+    else
+        printf 'FAIL: OpenSSH accepts nested Include inside Match fixture\n'
+        ((fail+=1))
+    fi
+    alice_nested=$(sshd -T -f "$nested_match_root/sshd_config" -C 'user=alice,host=example.test,addr=192.0.2.10' 2>"$TEST_ROOT/sshd-alice-nested-errors" || true)
+    bob_nested=$(sshd -T -f "$nested_match_root/sshd_config" -C 'user=bob,host=example.test,addr=192.0.2.10' 2>"$TEST_ROOT/sshd-bob-nested-errors" || true)
+    carol_nested=$(sshd -T -f "$nested_match_root/sshd_config" -C 'user=carol,host=example.test,addr=192.0.2.10' 2>"$TEST_ROOT/sshd-carol-nested-errors" || true)
+    if grep -Fxq 'passwordauthentication no' <<< "$alice_nested" &&
+       grep -Fxq 'allowtcpforwarding no' <<< "$alice_nested"; then
+        printf 'PASS: OpenSSH applies nested alice Match directives\n'
+        ((pass+=1))
+    else
+        printf 'FAIL: OpenSSH applies nested alice Match directives\n'
+        ((fail+=1))
+    fi
+    if grep -Fxq 'passwordauthentication no' <<< "$bob_nested" &&
+       grep -Fxq 'allowtcpforwarding no' <<< "$bob_nested"; then
+        printf 'PASS: OpenSSH applies bob Match and included directive\n'
+        ((pass+=1))
+    else
+        printf 'FAIL: OpenSSH applies bob Match and included directive\n'
+        ((fail+=1))
+    fi
+    if grep -Fxq 'x11forwarding no' <<< "$carol_nested"; then
+        printf 'PASS: OpenSSH applies later carol Match block\n'
+        ((pass+=1))
+    else
+        printf 'FAIL: OpenSSH applies later carol Match block\n'
+        ((fail+=1))
+    fi
+else
+    printf 'FAIL: OpenSSH integration tests require sshd\n'
+    ((fail+=1))
+fi
+
 # Transaction tests: accepted edits persist; rejected edits restore original bytes and metadata.
 validator_accept() { [[ -f "$1" ]] && grep -q 'PasswordAuthentication no' "$1"; }
 validator_reject() { return 1; }
