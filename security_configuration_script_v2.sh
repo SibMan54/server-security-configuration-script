@@ -409,37 +409,6 @@ ssh_config_effective_dump() {
     "$sshd_bin" "${args[@]}"
 }
 
-# Report every source candidate for one directive alongside OpenSSH's effective value.
-# Candidate locations are informational; only sshd -T determines the effective value.
-ssh_config_directive_report() {
-    local config="$1" base_dir="$2" key="$3" sshd_bin="\${4:-sshd}"
-    local user="\${5:-}" host="\${6:-}" addr="\${7:-}"
-    local key_lc record type order path line scope directive value effective tmp found=0
-    local -a fields=()
-
-    [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*$ ]] || return 2
-    tmp=$(mktemp) || return 1
-    if ! ssh_config_tree_analyze "$config" "$base_dir" > "$tmp"; then
-        rm -f -- "$tmp"
-        return 2
-    fi
-
-    if [[ -n "$user" || -n "$host" || -n "$addr" ]]; then
-        effective=$(ssh_config_effective_dump "$config" "$sshd_bin" "$user" "$host" "$addr") || {
-            rm -f -- "$tmp"
-            return 1
-        }
-    else
-        effective=$(ssh_config_effective_dump "$config" "$sshd_bin") || {
-            rm -f -- "$tmp"
-            return 1
-        }
-    fi
-
-    key_lc="\${key,,}"
-    printf 'REPORT\\t%s\\n' "$key"
-    while IFS= read -r record; do
-        IFS=
 # This reports parse order and local Match scope; it does NOT decide effective values.
 # OpenSSH remains authoritative for effective settings via ssh_config_effective_dump().
 _ssh_config_tree_walk() {
