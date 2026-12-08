@@ -331,10 +331,15 @@ if command -v sshd >/dev/null 2>&1; then
         printf 'FAIL: OpenSSH applies later carol Match block\n'
         ((fail+=1))
     fi
-    # Provenance report lists all source candidates without guessing the winning file.
-    report_alice="$TEST_ROOT/report-alice"
-    if ssh_config_directive_report "$nested_match_root/sshd_config" "$nested_match_root" PasswordAuthentication sshd alice example.test 192.0.2.10 > "$report_alice"; then
-        if grep -Fq  accepted edits persist; rejected edits restore original bytes and metadata.
+else
+    printf 'FAIL: OpenSSH integration tests require sshd\n'
+    ((fail+=1))
+fi
+
+# Provenance report lists source candidates separately from sshd's effective value.
+report_alice="$TEST_ROOT/report-alice"
+if ssh_config_directive_report "$nested_match_root/sshd_config" "$nested_match_root" PasswordAuthentication sshd alice example.test 192.0.2.10 > "$report_alice"; then
+    if grep -Fq 
 validator_accept() { [[ -f "$1" ]] && grep -q 'PasswordAuthentication no' "$1"; }
 validator_reject() { return 1; }
 
@@ -368,8 +373,8 @@ assert_contains "symlink target content unchanged" "PasswordAuthentication yes" 
 
 printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
-SOURCE_CANDIDATE\\t' "$report_alice" &&
-           grep -Fq  accepted edits persist; rejected edits restore original bytes and metadata.
+SOURCE_CANDIDATE\t' "$report_alice" &&
+       grep -Fq 
 validator_accept() { [[ -f "$1" ]] && grep -q 'PasswordAuthentication no' "$1"; }
 validator_reject() { return 1; }
 
@@ -403,20 +408,16 @@ assert_contains "symlink target content unchanged" "PasswordAuthentication yes" 
 
 printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
-EFFECTIVE\\tno' "$report_alice" &&
-           grep -Fq "$nested_match_root/conf.d/nested/15-alice-inner.conf" "$report_alice"; then
-            printf 'PASS: provenance report separates candidates from effective value\n'
-            ((pass+=1))
-        else
-            printf 'FAIL: provenance report separates candidates from effective value\n'
-            ((fail+=1))
-        fi
+EFFECTIVE\tno' "$report_alice" &&
+       grep -Fq "$nested_match_root/conf.d/nested/15-alice-inner.conf" "$report_alice"; then
+        printf 'PASS: provenance report separates candidates from effective value\n'
+        ((pass+=1))
     else
-        printf 'FAIL: provenance report executes against OpenSSH\n'
+        printf 'FAIL: provenance report separates candidates from effective value\n'
         ((fail+=1))
     fi
 else
-    printf 'FAIL: OpenSSH integration tests require sshd\n'
+    printf 'FAIL: provenance report executes against OpenSSH\n'
     ((fail+=1))
 fi
 
