@@ -832,28 +832,6 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     initialize
     main_menu
 fi
-\\t' read -r -a fields <<< "$record"
-        [[ "\${fields[0]:-}" == "DIRECTIVE" ]] || continue
-        order="\${fields[1]:-}"
-        path="\${fields[2]:-}"
-        line="\${fields[3]:-}"
-        scope="\${fields[4]:-}"
-        directive="\${fields[5]:-}"
-        value="\${fields[6]:-}"
-        [[ "\${directive,,}" == "$key_lc" ]] || continue
-        printf 'SOURCE_CANDIDATE\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$order" "$path" "$line" "$scope" "$value"
-        ((found+=1))
-    done < "$tmp"
-    rm -f -- "$tmp"
-
-    if (( found == 0 )); then
-        printf 'SOURCE_CANDIDATE\\tNONE\\n'
-    fi
-    if ! awk -v key="$key_lc" 'tolower($1) == key { $1=""; sub(/^[[:space:]]+/, ""); print; found=1 } END { if (!found) exit 1 }' <<< "$effective"; then
-        return 1
-    fi | while IFS= read -r value; do printf 'EFFECTIVE\\t%s\\n' "$value"; done
-}
-
 # Report source candidates separately from OpenSSH's effective value.
 ssh_config_directive_report() {
     local config="$1" base_dir="$2" key="$3" sshd_bin="${4:-sshd}"
