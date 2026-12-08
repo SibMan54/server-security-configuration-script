@@ -331,6 +331,90 @@ if command -v sshd >/dev/null 2>&1; then
         printf 'FAIL: OpenSSH applies later carol Match block\n'
         ((fail+=1))
     fi
+    # Provenance report lists all source candidates without guessing the winning file.
+    report_alice="$TEST_ROOT/report-alice"
+    if ssh_config_directive_report "$nested_match_root/sshd_config" "$nested_match_root" PasswordAuthentication sshd alice example.test 192.0.2.10 > "$report_alice"; then
+        if grep -Fq  accepted edits persist; rejected edits restore original bytes and metadata.
+validator_accept() { [[ -f "$1" ]] && grep -q 'PasswordAuthentication no' "$1"; }
+validator_reject() { return 1; }
+
+cfg_tx_ok="$TEST_ROOT/transaction-success.conf"
+printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_ok"
+chmod 640 "$cfg_tx_ok"
+assert_true "transaction accepted by validator" ssh_config_editor_transaction "$cfg_tx_ok" PasswordAuthentication no validator_accept
+assert_contains "transactional edit persisted" "PasswordAuthentication no" "$cfg_tx_ok"
+mode_tx=$(stat -c '%a' "$cfg_tx_ok")
+if [[ "$mode_tx" == 640 ]]; then printf 'PASS: transaction preserves mode (640)\\n'; ((pass+=1)); else printf 'FAIL: transaction preserves mode (got %s)\\n' "$mode_tx"; ((fail+=1)); fi
+
+cfg_tx_fail="$TEST_ROOT/transaction-rollback.conf"
+printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_fail"
+chmod 640 "$cfg_tx_fail"
+before_tx=$(sha256sum "$cfg_tx_fail")
+assert_false "transaction rejected by validator" ssh_config_editor_transaction "$cfg_tx_fail" PasswordAuthentication no validator_reject
+after_tx=$(sha256sum "$cfg_tx_fail")
+if [[ "$before_tx" == "$after_tx" ]]; then printf 'PASS: rollback restores exact file contents\\n'; ((pass+=1)); else printf 'FAIL: rollback restores exact file contents\\n'; ((fail+=1)); fi
+mode_after_tx=$(stat -c '%a' "$cfg_tx_fail")
+if [[ "$mode_after_tx" == 640 ]]; then printf 'PASS: rollback restores file mode (640)\\n'; ((pass+=1)); else printf 'FAIL: rollback restores file mode (got %s)\\n' "$mode_after_tx"; ((fail+=1)); fi
+
+
+# Symlink safety: editor must refuse to follow links to another file.
+cfg_link_target="$TEST_ROOT/link-target.conf"
+cfg_link="$TEST_ROOT/link.conf"
+printf 'PasswordAuthentication yes\\n' > "$cfg_link_target"
+ln -s "$cfg_link_target" "$cfg_link"
+assert_false "rewrite refuses symlink target" ssh_config_rewrite_directive "$cfg_link" PasswordAuthentication no
+assert_false "transaction refuses symlink target" ssh_config_editor_transaction "$cfg_link" PasswordAuthentication no validator_accept
+assert_contains "symlink target content unchanged" "PasswordAuthentication yes" "$cfg_link_target"
+
+printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
+(( fail == 0 ))
+SOURCE_CANDIDATE\\t' "$report_alice" &&
+           grep -Fq  accepted edits persist; rejected edits restore original bytes and metadata.
+validator_accept() { [[ -f "$1" ]] && grep -q 'PasswordAuthentication no' "$1"; }
+validator_reject() { return 1; }
+
+cfg_tx_ok="$TEST_ROOT/transaction-success.conf"
+printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_ok"
+chmod 640 "$cfg_tx_ok"
+assert_true "transaction accepted by validator" ssh_config_editor_transaction "$cfg_tx_ok" PasswordAuthentication no validator_accept
+assert_contains "transactional edit persisted" "PasswordAuthentication no" "$cfg_tx_ok"
+mode_tx=$(stat -c '%a' "$cfg_tx_ok")
+if [[ "$mode_tx" == 640 ]]; then printf 'PASS: transaction preserves mode (640)\\n'; ((pass+=1)); else printf 'FAIL: transaction preserves mode (got %s)\\n' "$mode_tx"; ((fail+=1)); fi
+
+cfg_tx_fail="$TEST_ROOT/transaction-rollback.conf"
+printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_fail"
+chmod 640 "$cfg_tx_fail"
+before_tx=$(sha256sum "$cfg_tx_fail")
+assert_false "transaction rejected by validator" ssh_config_editor_transaction "$cfg_tx_fail" PasswordAuthentication no validator_reject
+after_tx=$(sha256sum "$cfg_tx_fail")
+if [[ "$before_tx" == "$after_tx" ]]; then printf 'PASS: rollback restores exact file contents\\n'; ((pass+=1)); else printf 'FAIL: rollback restores exact file contents\\n'; ((fail+=1)); fi
+mode_after_tx=$(stat -c '%a' "$cfg_tx_fail")
+if [[ "$mode_after_tx" == 640 ]]; then printf 'PASS: rollback restores file mode (640)\\n'; ((pass+=1)); else printf 'FAIL: rollback restores file mode (got %s)\\n' "$mode_after_tx"; ((fail+=1)); fi
+
+
+# Symlink safety: editor must refuse to follow links to another file.
+cfg_link_target="$TEST_ROOT/link-target.conf"
+cfg_link="$TEST_ROOT/link.conf"
+printf 'PasswordAuthentication yes\\n' > "$cfg_link_target"
+ln -s "$cfg_link_target" "$cfg_link"
+assert_false "rewrite refuses symlink target" ssh_config_rewrite_directive "$cfg_link" PasswordAuthentication no
+assert_false "transaction refuses symlink target" ssh_config_editor_transaction "$cfg_link" PasswordAuthentication no validator_accept
+assert_contains "symlink target content unchanged" "PasswordAuthentication yes" "$cfg_link_target"
+
+printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
+(( fail == 0 ))
+EFFECTIVE\\tno' "$report_alice" &&
+           grep -Fq "$nested_match_root/conf.d/nested/15-alice-inner.conf" "$report_alice"; then
+            printf 'PASS: provenance report separates candidates from effective value\n'
+            ((pass+=1))
+        else
+            printf 'FAIL: provenance report separates candidates from effective value\n'
+            ((fail+=1))
+        fi
+    else
+        printf 'FAIL: provenance report executes against OpenSSH\n'
+        ((fail+=1))
+    fi
 else
     printf 'FAIL: OpenSSH integration tests require sshd\n'
     ((fail+=1))
