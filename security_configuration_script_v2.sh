@@ -516,8 +516,8 @@ ssh_config_tree_analyze() {
 
 # Report source candidates separately from OpenSSH's effective value.
 ssh_config_directive_report() {
-    local config="$1" base_dir="$2" key="$3" sshd_bin="\${4:-sshd}"
-    local user="\${5:-}" host="\${6:-}" addr="\${7:-}" tmp effective effective_value
+    local config="$1" base_dir="$2" key="$3" sshd_bin="${4:-sshd}"
+    local user="${5:-}" host="${6:-}" addr="${7:-}" tmp effective effective_value
 
     [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*$ ]] || return 2
     tmp=$(mktemp) || return 1
