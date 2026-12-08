@@ -336,6 +336,21 @@ else
     ((fail+=1))
 fi
 
+# Provenance report: source candidates are informational; sshd -T is authoritative.
+report_file="$TEST_ROOT/provenance-report"
+if ssh_config_directive_report "$match_root/sshd_config" "$match_root" PasswordAuthentication sshd alice example.test 192.0.2.10 > "$report_file"; then
+    if grep -Fq "$match_root/conf.d/10-match.conf" "$report_file" && grep -Fq "$(printf "EFFECTIVE\tno")" "$report_file"; then
+        printf "PASS: provenance report lists source and effective value\n"
+        ((pass+=1))
+    else
+        printf "FAIL: provenance report lists source and effective value\n"
+        ((fail+=1))
+    fi
+else
+    printf "FAIL: provenance report runs successfully\n"
+    ((fail+=1))
+fi
+
 # Transaction tests: accepted edits persist; rejected edits restore original bytes and metadata.
 validator_accept() { [[ -f "$1" ]] && grep -q 'PasswordAuthentication no' "$1"; }
 validator_reject() { return 1; }
