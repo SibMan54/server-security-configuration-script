@@ -823,15 +823,6 @@ main_menu() {
     done
 }
 
-# Source-safe guard: tests can load functions without starting the interactive program.
-if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-    trap 'on_error $LINENO' ERR
-    trap on_interrupt INT TERM
-    check_root
-    check_os
-    initialize
-    main_menu
-fi
 # Report source candidates separately from OpenSSH's effective value.
 ssh_config_directive_report() {
     local config="$1" base_dir="$2" key="$3" sshd_bin="${4:-sshd}"
@@ -1293,6 +1284,15 @@ main_menu() {
     done
 }
 
+# Source-safe guard: tests can load functions without starting the interactive program.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    trap 'on_error $LINENO' ERR
+    trap on_interrupt INT TERM
+    check_root
+    check_os
+    initialize
+    main_menu
+fi
 # Source-safe guard: tests can load functions without starting the interactive program.
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     trap 'on_error $LINENO' ERR
