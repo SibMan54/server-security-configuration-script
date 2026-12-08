@@ -854,6 +854,52 @@ fi
     fi | while IFS= read -r value; do printf 'EFFECTIVE\\t%s\\n' "$value"; done
 }
 
+# Report source candidates separately from OpenSSH's effective value.
+ssh_config_directive_report() {
+    local config="$1" base_dir="$2" key="$3" sshd_bin="${4:-sshd}"
+    local user="${5:-}" host="${6:-}" addr="${7:-}" tmp effective effective_value
+
+    [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*$ ]] || return 2
+    tmp=$(mktemp) || return 1
+    if ! ssh_config_tree_analyze "$config" "$base_dir" > "$tmp"; then
+        rm -f -- "$tmp"
+        return 2
+    fi
+
+    if [[ -n "$user" || -n "$host" || -n "$addr" ]]; then
+        effective=$(ssh_config_effective_dump "$config" "$sshd_bin" "$user" "$host" "$addr") || {
+            rm -f -- "$tmp"
+            return 1
+        }
+    else
+        effective=$(ssh_config_effective_dump "$config" "$sshd_bin") || {
+            rm -f -- "$tmp"
+            return 1
+        }
+    fi
+
+    printf 'REPORT\t%s\n' "$key"
+    awk -F '\t' -v key="$key" '
+        $1 == "DIRECTIVE" && tolower($6) == tolower(key) {
+            printf "SOURCE_CANDIDATE\t%s\t%s\t%s\t%s\t%s\n", $2, $3, $4, $5, $7
+            found=1
+        }
+        END { if (!found) print "SOURCE_CANDIDATE\tNONE" }
+    ' "$tmp"
+    rm -f -- "$tmp"
+
+    effective_value=$(awk -v key="$key" '
+        tolower($1) == tolower(key) {
+            $1=""
+            sub(/^[[:space:]]+/, "")
+            print
+            found=1
+        }
+        END { if (!found) exit 1 }
+    ' <<< "$effective") || return 1
+    printf 'EFFECTIVE\t%s\n' "$effective_value"
+}
+
 # Read-only source-map for sshd_config and its Include tree.
 # This reports parse order and local Match scope; it does NOT decide effective values.
 # OpenSSH remains authoritative for effective settings via ssh_config_effective_dump().
