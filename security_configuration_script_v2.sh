@@ -606,27 +606,6 @@ ssh_config_rewrite_directive() {
     return 1
 }
 
-# Create an isolated candidate beside the original; never modify the source file.
-# Prints the candidate path on stdout. Caller must validate and later commit or discard it.
-ssh_config_editor_stage() {
-    local config="$1" key="$2" value="$3" candidate
-
-    [[ -f "$config" && ! -L "$config" ]] || return 1
-    [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*$ ]] || return 1
-    [[ "$value" =~ ^[A-Za-z0-9-]+$ ]] || return 1
-    candidate=$(mktemp "${config}.candidate.XXXXXX") || return 1
-
-    if ! cp -a -- "$config" "$candidate"; then
-        rm -f -- "$candidate"
-        return 1
-    fi
-    if ! ssh_config_rewrite_directive "$candidate" "$key" "$value"; then
-        rm -f -- "$candidate"
-        return 1
-    fi
-    printf '%s\n' "$candidate"
-}
-
 # Transaction wrapper for SSH directive edits. A caller-supplied validator (function or command)
 # must validate the candidate configuration. On validation failure, restore the exact prior file.
 ssh_config_editor_transaction() {
