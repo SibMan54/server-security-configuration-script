@@ -608,43 +608,113 @@ ssh_config_rewrite_directive() {
 
 # Transaction wrapper for SSH directive edits. A caller-supplied validator (function or command)
 # must validate the candidate configuration. On validation failure, restore the exact prior file.
+# Return a stable fingerprint for optimistic-concurrency checks.
+_ssh_config_file_fingerprint() {
+    local file="$1"
+    stat -c '%d:%i:%s:%Y:%Z:%a:%u:%g' -- "$file" 2>/dev/null &&
+        sha256sum -- "$file" | awk '{print $1}'
+}
+
+# Create an isolated candidate beside the source file; stdout contains its path.
+# The source is never opened for writing by this helper.
+ssh_config_editor_stage() {
+    local config="$1" key="$2" value="$3" candidate
+
+    [[ -f "$config" && ! -L "$config" ]] || return 1
+    [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*$ ]] || return 1
+    [[ "$value" =~ ^[A-Za-z0-9-]+$ ]] || return 1
+    candidate=$(mktemp "${config}.candidate.XXXXXX") || return 1
+
+    if ! cp -a -- "$config" "$candidate"; then
+        rm -f -- "$candidate"
+        return 1
+    fi
+    if ! ssh_config_rewrite_directive "$candidate" "$key" "$value"; then
+        rm -f -- "$candidate"
+        return 1
+    fi
+    printf '%s\\n' "$candidate"
+}
+
+# Transactional SSH edit:
+# 1) lock the target, 2) stage beside it, 3) validate the candidate,
+# 4) create a persistent metadata-preserving backup, 5) recheck the source,
+# 6) atomically rename the validated candidate over the source.
+# The validator receives the candidate path as its only argument.
 ssh_config_editor_transaction() {
     local config="$1" key="$2" value="$3" validator="$4"
-    local backup restore_tmp
+    local candidate="" backup="" lock_file="" before="" after="" dir
+    local lock_fd
+
     [[ -f "$config" && ! -L "$config" ]] || return 1
     [[ -n "$validator" ]] || return 1
     command -v "$validator" >/dev/null 2>&1 || declare -F "$validator" >/dev/null 2>&1 || return 1
+    command -v flock >/dev/null 2>&1 || return 1
 
-    backup=$(mktemp "${config}.backup.XXXXXX") || return 1
-    if ! cp -a -- "$config" "$backup"; then
-        rm -f -- "$backup"
+    dir=$(dirname -- "$config")
+    [[ -d "$dir" && ! -L "$dir" && -w "$dir" ]] || return 1
+    [[ "$(stat -c '%h' -- "$config" 2>/dev/null)" == 1 ]] || return 1
+
+    lock_file="${config}.lock"
+    exec {lock_fd}>"$lock_file" || return 1
+    if ! flock -n "$lock_fd"; then
+        exec {lock_fd}>&-
         return 1
     fi
 
-    if ! ssh_config_rewrite_directive "$config" "$key" "$value"; then
-        rm -f -- "$backup"
-        return 1
-    fi
-
-    if "$validator" "$config"; then
-        rm -f -- "$backup"
-        return 0
-    fi
-
-    restore_tmp=$(mktemp "${config}.restore.XXXXXX") || {
-        cp -a -- "$backup" "$config"
-        rm -f -- "$backup"
-        return 1
+    before=$(_ssh_config_file_fingerprint "$config") || {
+        flock -u "$lock_fd"; exec {lock_fd}>&-; return 1;
     }
-    if cp -a -- "$backup" "$restore_tmp" && mv -f -- "$restore_tmp" "$config"; then
-        rm -f -- "$backup"
+    candidate=$(ssh_config_editor_stage "$config" "$key" "$value") || {
+        flock -u "$lock_fd"; exec {lock_fd}>&-; return 1;
+    }
+
+    if ! "$validator" "$candidate"; then
+        rm -f -- "$candidate"
+        flock -u "$lock_fd"
+        exec {lock_fd}>&-
         return 1
     fi
-    rm -f -- "$restore_tmp"
-    # Last-resort restoration attempt if atomic restoration failed.
-    cp -a -- "$backup" "$config" || true
-    rm -f -- "$backup"
-    return 1
+
+    after=$(_ssh_config_file_fingerprint "$config") || after=""
+    if [[ "$before" != "$after" ]]; then
+        rm -f -- "$candidate"
+        flock -u "$lock_fd"
+        exec {lock_fd}>&-
+        return 1
+    fi
+
+    backup=$(mktemp "${config}.backup.XXXXXX") || {
+        rm -f -- "$candidate"
+        flock -u "$lock_fd"; exec {lock_fd}>&-; return 1;
+    }
+    if ! cp -a -- "$config" "$backup"; then
+        rm -f -- "$candidate" "$backup"
+        flock -u "$lock_fd"
+        exec {lock_fd}>&-
+        return 1
+    fi
+
+    # Detect modifications that happened while the backup was being created.
+    after=$(_ssh_config_file_fingerprint "$config") || after=""
+    if [[ "$before" != "$after" ]]; then
+        rm -f -- "$candidate" "$backup"
+        flock -u "$lock_fd"
+        exec {lock_fd}>&-
+        return 1
+    fi
+
+    if ! mv -fT -- "$candidate" "$config"; then
+        rm -f -- "$candidate" "$backup"
+        flock -u "$lock_fd"
+        exec {lock_fd}>&-
+        return 1
+    fi
+
+    flock -u "$lock_fd"
+    exec {lock_fd}>&-
+    printf 'SSH configuration backup: %s\\n' "$backup" >&2
+    return 0
 }
 
 ssh_editor_safe_mode() {
