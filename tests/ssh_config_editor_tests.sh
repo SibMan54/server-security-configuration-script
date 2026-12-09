@@ -422,5 +422,46 @@ else
     printf 'FAIL: backup preserves original mode\n'; ((fail+=1))
 fi
 
+
+# Real OpenSSH validation of staged candidates (valid and invalid fixtures).
+if command -v sshd >/dev/null 2>&1; then
+    openssh_root="$TEST_ROOT/openssh-validation"
+    mkdir -p "$openssh_root"
+    ssh-keygen -q -t ed25519 -N '' -f "$openssh_root/host_ed25519"
+    cat > "$openssh_root/valid.conf" <<OPENSSH_VALID
+Port 2222
+HostKey $openssh_root/host_ed25519
+PasswordAuthentication yes
+OPENSSH_VALID
+    assert_true "real sshd accepts valid staged candidate" ssh_config_validate_openssh_candidate "$openssh_root/valid.conf"
+    openssh_effective=$(sshd -T -f "$openssh_root/valid.conf" 2>"$TEST_ROOT/openssh-effective-errors")
+    assert_contains "sshd -T reports effective candidate value" "passwordauthentication yes" <(printf '%s\n' "$openssh_effective")
+
+    cat > "$openssh_root/invalid.conf" <<'OPENSSH_INVALID'
+Port 2222
+DefinitelyNotAnSSHDirective yes
+OPENSSH_INVALID
+    assert_false "real sshd rejects invalid staged candidate" ssh_config_validate_openssh_candidate "$openssh_root/invalid.conf"
+else
+    printf 'FAIL: OpenSSH candidate validation requires sshd\n'
+    ((fail+=1))
+fi
+
+# Candidate and backup preserve extended metadata where the runner supports it.
+if command -v setfattr >/dev/null 2>&1 && command -v getfattr >/dev/null 2>&1; then
+    metadata_file="$TEST_ROOT/metadata.conf"
+    printf 'Port 22\n' > "$metadata_file"
+    setfattr -n user.ssh_editor_test -v preserved "$metadata_file"
+    metadata_candidate=$(ssh_config_editor_stage "$metadata_file" Port 2222)
+    if [[ "$(getfattr --only-values -n user.ssh_editor_test "$metadata_candidate" 2>/dev/null)" == preserved ]]; then
+        printf 'PASS: candidate preserves extended attributes\n'; ((pass+=1))
+    else
+        printf 'FAIL: candidate preserves extended attributes\n'; ((fail+=1))
+    fi
+    rm -f -- "$metadata_candidate"
+else
+    printf 'SKIP: extended attribute tools unavailable\n'
+fi
+
 printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
