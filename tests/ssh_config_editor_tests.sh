@@ -351,9 +351,34 @@ else
     ((fail+=1))
 fi
 
-# Transaction tests: accepted edits persist; rejected edits restore original bytes and metadata.
-validator_accept() { [[ -f "$1" ]] && grep -q 'PasswordAuthentication no' "$1"; }
-validator_reject() { return 1; }
+# Transaction tests: validator sees a separate candidate; source replacement occurs only after success.
+
+# Candidate staging never modifies the source and preserves candidate metadata.
+cfg_stage="$TEST_ROOT/stage.conf"
+printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_stage"
+chmod 640 "$cfg_stage"
+stage_hash=$(sha256sum "$cfg_stage")
+stage_candidate=$(ssh_config_editor_stage "$cfg_stage" PasswordAuthentication no)
+if [[ -f "$stage_candidate" && "$stage_candidate" != "$cfg_stage" ]]; then
+    printf 'PASS: candidate is created separately\n'; ((pass+=1))
+else
+    printf 'FAIL: candidate is created separately\n'; ((fail+=1))
+fi
+if [[ "$(sha256sum "$cfg_stage")" == "$stage_hash" ]]; then
+    printf 'PASS: staging leaves source bytes unchanged\n'; ((pass+=1))
+else
+    printf 'FAIL: staging leaves source bytes unchanged\n'; ((fail+=1))
+fi
+assert_contains "candidate contains proposed value" "PasswordAuthentication no" "$stage_candidate"
+if [[ "$(stat -c '%a' "$stage_candidate")" == 640 ]]; then
+    printf 'PASS: candidate preserves source mode\n'; ((pass+=1))
+else
+    printf 'FAIL: candidate preserves source mode\n'; ((fail+=1))
+fi
+rm -f -- "$stage_candidate"
+
+validator_accept() { [[ -f "$1" && "$1" != "$cfg_tx_ok" ]] && grep -q 'PasswordAuthentication no' "$1"; }
+validator_reject() { [[ -f "$1" && "$1" != "$cfg_tx_fail" ]] && return 1; }
 
 cfg_tx_ok="$TEST_ROOT/transaction-success.conf"
 printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_ok"
@@ -385,3 +410,16 @@ assert_contains "symlink target content unchanged" "PasswordAuthentication yes" 
 
 printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
+
+# The successful transaction leaves a durable backup with original bytes and mode.
+backup_path=$(find "$TEST_ROOT" -maxdepth 1 -type f -name 'transaction-success.conf.backup.*' -print -quit)
+if [[ -n "$backup_path" ]] && grep -q 'PasswordAuthentication yes' "$backup_path"; then
+    printf 'PASS: successful transaction keeps original backup\n'; ((pass+=1))
+else
+    printf 'FAIL: successful transaction keeps original backup\n'; ((fail+=1))
+fi
+if [[ -n "$backup_path" && "$(stat -c '%a' "$backup_path")" == 640 ]]; then
+    printf 'PASS: backup preserves original mode\n'; ((pass+=1))
+else
+    printf 'FAIL: backup preserves original mode\n'; ((fail+=1))
+fi
