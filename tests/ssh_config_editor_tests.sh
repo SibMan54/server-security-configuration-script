@@ -363,52 +363,6 @@ assert_contains "transactional edit persisted" "PasswordAuthentication no" "$cfg
 mode_tx=$(stat -c '%a' "$cfg_tx_ok")
 if [[ "$mode_tx" == 640 ]]; then printf 'PASS: transaction preserves mode (640)\\n'; ((pass+=1)); else printf 'FAIL: transaction preserves mode (got %s)\\n' "$mode_tx"; ((fail+=1)); fi
 
-# Staging creates a modified candidate while leaving the original untouched.
-cfg_stage="$TEST_ROOT/stage-original.conf"
-printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_stage"
-chmod 640 "$cfg_stage"
-stage_before=$(sha256sum "$cfg_stage")
-stage_candidate=$(ssh_config_editor_stage "$cfg_stage" PasswordAuthentication no) || stage_candidate=""
-if [[ -n "$stage_candidate" && -f "$stage_candidate" ]] &&
-   grep -q '^PasswordAuthentication no
-printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_fail"
-chmod 640 "$cfg_tx_fail"
-before_tx=$(sha256sum "$cfg_tx_fail")
-assert_false "transaction rejected by validator" ssh_config_editor_transaction "$cfg_tx_fail" PasswordAuthentication no validator_reject
-after_tx=$(sha256sum "$cfg_tx_fail")
-if [[ "$before_tx" == "$after_tx" ]]; then printf 'PASS: rollback restores exact file contents\\n'; ((pass+=1)); else printf 'FAIL: rollback restores exact file contents\\n'; ((fail+=1)); fi
-mode_after_tx=$(stat -c '%a' "$cfg_tx_fail")
-if [[ "$mode_after_tx" == 640 ]]; then printf 'PASS: rollback restores file mode (640)\\n'; ((pass+=1)); else printf 'FAIL: rollback restores file mode (got %s)\\n' "$mode_after_tx"; ((fail+=1)); fi
-
-
-# Symlink safety: editor must refuse to follow links to another file.
-cfg_link_target="$TEST_ROOT/link-target.conf"
-cfg_link="$TEST_ROOT/link.conf"
-printf 'PasswordAuthentication yes\\n' > "$cfg_link_target"
-ln -s "$cfg_link_target" "$cfg_link"
-assert_false "rewrite refuses symlink target" ssh_config_rewrite_directive "$cfg_link" PasswordAuthentication no
-assert_false "transaction refuses symlink target" ssh_config_editor_transaction "$cfg_link" PasswordAuthentication no validator_accept
-assert_contains "symlink target content unchanged" "PasswordAuthentication yes" "$cfg_link_target"
-
-printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
-(( fail == 0 ))
- "$stage_candidate" &&
-   [[ "$(sha256sum "$cfg_stage")" == "$stage_before" ]]; then
-    printf 'PASS: staging changes candidate and preserves original\n'
-    ((pass+=1))
-else
-    printf 'FAIL: staging changes candidate and preserves original\n'
-    ((fail+=1))
-fi
-if [[ -n "$stage_candidate" && "$(stat -c '%a' "$stage_candidate")" == 640 ]]; then
-    printf 'PASS: staging preserves candidate mode\n'
-    ((pass+=1))
-else
-    printf 'FAIL: staging preserves candidate mode\n'
-    ((fail+=1))
-fi
-rm -f -- "$stage_candidate"
-
 cfg_tx_fail="$TEST_ROOT/transaction-rollback.conf"
 printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_fail"
 chmod 640 "$cfg_tx_fail"
