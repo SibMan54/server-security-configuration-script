@@ -641,6 +641,16 @@ ssh_config_editor_stage() {
 # 4) create a persistent metadata-preserving backup, 5) recheck the source,
 # 6) atomically rename the validated candidate over the source.
 # The validator receives the candidate path as its only argument.
+# Validate a staged candidate with the real OpenSSH daemon parser.
+# Optional second argument allows tests to supply an explicit sshd binary.
+ssh_config_validate_openssh_candidate() {
+    local candidate="$1" sshd_bin="${2:-sshd}"
+
+    [[ -f "$candidate" && ! -L "$candidate" ]] || return 1
+    command -v "$sshd_bin" >/dev/null 2>&1 || [[ -x "$sshd_bin" ]] || return 1
+    "$sshd_bin" -t -f "$candidate"
+}
+
 ssh_config_editor_transaction() {
     local config="$1" key="$2" value="$3" validator="$4"
     local candidate="" backup="" lock_file="" before="" after="" dir
