@@ -408,8 +408,6 @@ assert_false "rewrite refuses symlink target" ssh_config_rewrite_directive "$cfg
 assert_false "transaction refuses symlink target" ssh_config_editor_transaction "$cfg_link" PasswordAuthentication no validator_accept
 assert_contains "symlink target content unchanged" "PasswordAuthentication yes" "$cfg_link_target"
 
-printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
-(( fail == 0 ))
 
 # The successful transaction leaves a durable backup with original bytes and mode.
 backup_path=$(find "$TEST_ROOT" -maxdepth 1 -type f -name 'transaction-success.conf.backup.*' -print -quit)
@@ -423,3 +421,6 @@ if [[ -n "$backup_path" && "$(stat -c '%a' "$backup_path")" == 640 ]]; then
 else
     printf 'FAIL: backup preserves original mode\n'; ((fail+=1))
 fi
+
+printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
+(( fail == 0 ))
