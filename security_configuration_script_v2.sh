@@ -633,7 +633,7 @@ ssh_config_editor_stage() {
         rm -f -- "$candidate"
         return 1
     fi
-    printf '%s\\n' "$candidate"
+    printf '%s\n' "$candidate"
 }
 
 # Transactional SSH edit:
@@ -713,7 +713,7 @@ ssh_config_editor_transaction() {
 
     flock -u "$lock_fd"
     exec {lock_fd}>&-
-    printf 'SSH configuration backup: %s\\n' "$backup" >&2
+    printf 'SSH configuration backup: %s\n' "$backup" >&2
     return 0
 }
 
