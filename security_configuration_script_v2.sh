@@ -594,9 +594,12 @@ ssh_config_rewrite_directive() {
         END { if (!found_directive) print key " " val }
     ' "$config" > "$temp" 2>"$temp.awk.err"; then
         rm -f "$temp.awk.err"
-        chown --reference="$config" "$temp" 2>/dev/null || true
-        chmod --reference="$config" "$temp" 2>/dev/null || chmod 600 "$temp"
-        mv -f "$temp" "$config"
+        # Preserve ownership, mode, ACLs, xattrs and security labels before replacement.
+        if ! cp --attributes-only --preserve=all -- "$config" "$temp"; then
+            rm -f -- "$temp" "$temp.awk.err"
+            return 1
+        fi
+        mv -fT -- "$temp" "$config"
         return 0
     fi
     if [[ -s "$temp.awk.err" ]]; then
@@ -661,8 +664,12 @@ ssh_config_editor_transaction() {
     command -v "$validator" >/dev/null 2>&1 || declare -F "$validator" >/dev/null 2>&1 || return 1
     command -v flock >/dev/null 2>&1 || return 1
 
+    # Resolve relative paths and symlinked parent components once; the final file
+    # itself must remain a regular, non-symlink file.
+    config=$(realpath -e -- "$config") || return 1
+    [[ -f "$config" && ! -L "$config" ]] || return 1
     dir=$(dirname -- "$config")
-    [[ -d "$dir" && ! -L "$dir" && -w "$dir" ]] || return 1
+    [[ -d "$dir" && -w "$dir" ]] || return 1
     [[ "$(stat -c '%h' -- "$config" 2>/dev/null)" == 1 ]] || return 1
 
     lock_file="${config}.lock"
