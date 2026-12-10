@@ -447,6 +447,94 @@ else
     ((fail+=1))
 fi
 
+# Metadata preservation: ACL and user xattr must survive staging and transaction replacement.
+if command -v setfattr >/dev/null 2>&1 && command -v getfattr >/dev/null 2>&1 &&
+   command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1; then
+    metadata_file="$TEST_ROOT/metadata-full.conf"
+    printf 'Port 22\n' > "$metadata_file"
+    chmod 640 "$metadata_file"
+    setfattr -n user.ssh_editor_test -v preserved "$metadata_file"
+    setfacl -m u:$(id -un):rw "$metadata_file"
+    metadata_candidate=$(ssh_config_editor_stage "$metadata_file" Port 2222)
+    if [[ "$(getfattr --only-values -n user.ssh_editor_test "$metadata_candidate" 2>/dev/null)" == preserved ]]; then
+        printf 'PASS: staged candidate preserves user xattr\n'; ((pass+=1))
+    else
+        printf 'FAIL: staged candidate preserves user xattr\n'; ((fail+=1))
+    fi
+    if getfacl -cp "$metadata_file" | grep -q '^user:' && getfacl -cp "$metadata_candidate" | grep -q '^user:'; then
+        printf 'PASS: staged candidate preserves ACL entries\n'; ((pass+=1))
+    else
+        printf 'FAIL: staged candidate preserves ACL entries\n'; ((fail+=1))
+    fi
+    rm -f -- "$metadata_candidate"
+
+    validator_metadata() { ssh_config_validate_openssh_candidate "$1"; }
+    metadata_tx="$TEST_ROOT/metadata-transaction.conf"
+    cp -a -- "$metadata_file" "$metadata_tx"
+    ssh_config_editor_transaction "$metadata_tx" Port 2222 validator_metadata
+    if [[ "$(getfattr --only-values -n user.ssh_editor_test "$metadata_tx" 2>/dev/null)" == preserved ]]; then
+        printf 'PASS: atomically replaced file preserves user xattr\n'; ((pass+=1))
+    else
+        printf 'FAIL: atomically replaced file preserves user xattr\n'; ((fail+=1))
+    fi
+    if getfacl -cp "$metadata_file" > "$TEST_ROOT/original.acl" && getfacl -cp "$metadata_tx" > "$TEST_ROOT/replaced.acl" && diff -u "$TEST_ROOT/original.acl" "$TEST_ROOT/replaced.acl"; then
+        printf 'PASS: atomically replaced file preserves ACL entries\n'; ((pass+=1))
+    else
+        printf 'FAIL: atomically replaced file preserves ACL entries\n'; ((fail+=1))
+    fi
+else
+    printf 'FAIL: ACL/xattr tools required by metadata integration tests\n'
+    ((fail+=1))
+fi
+
+# Relative Include resolution must remain stable when candidate is staged beside source.
+relative_root="$TEST_ROOT/relative-paths"
+mkdir -p "$relative_root/conf.d"
+ssh-keygen -q -t ed25519 -N '' -f "$relative_root/host_ed25519"
+cat > "$relative_root/sshd_config" <<'RELATIVE_ROOT'
+Port 2222
+HostKey host_ed25519
+Include conf.d/*.conf
+RELATIVE_ROOT
+printf 'PasswordAuthentication no\n' > "$relative_root/conf.d/10-hardening.conf"
+(
+    cd "$relative_root"
+    assert_true "OpenSSH resolves relative Include in original config directory" ssh_config_validate_openssh_candidate "$relative_root/sshd_config"
+    rel_candidate=$(ssh_config_editor_stage "$relative_root/sshd_config" Port 2223)
+    assert_true "OpenSSH resolves relative Include in staged candidate" ssh_config_validate_openssh_candidate "$rel_candidate"
+    assert_contains "relative Include remains present in candidate" "Include conf.d/*.conf" "$rel_candidate"
+    rm -f -- "$rel_candidate"
+)
+
+# Relative config path and parent symlink are canonicalized for transaction safety.
+relative_tx_dir="$TEST_ROOT/relative-transaction"
+mkdir -p "$relative_tx_dir/real"
+printf 'Port 22\n' > "$relative_tx_dir/real/sshd_config"
+ln -s "$relative_tx_dir/real" "$relative_tx_dir/alias"
+validator_port() { grep -q '^Port 2222if command -v setfattr >/dev/null 2>&1 && command -v getfattr >/dev/null 2>&1; then
+    metadata_file="$TEST_ROOT/metadata.conf"
+    printf 'Port 22\n' > "$metadata_file"
+    setfattr -n user.ssh_editor_test -v preserved "$metadata_file"
+    metadata_candidate=$(ssh_config_editor_stage "$metadata_file" Port 2222)
+    if [[ "$(getfattr --only-values -n user.ssh_editor_test "$metadata_candidate" 2>/dev/null)" == preserved ]]; then
+        printf 'PASS: candidate preserves extended attributes\n'; ((pass+=1))
+    else
+        printf 'FAIL: candidate preserves extended attributes\n'; ((fail+=1))
+    fi
+    rm -f -- "$metadata_candidate"
+else
+    printf 'SKIP: extended attribute tools unavailable\n'
+fi
+
+printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
+(( fail == 0 ))
+ "$1"; }
+(
+    cd "$relative_tx_dir/alias"
+    assert_true "transaction accepts relative path through parent symlink" ssh_config_editor_transaction sshd_config Port 2222 validator_port
+)
+assert_contains "canonical target receives transaction update" "Port 2222" "$relative_tx_dir/real/sshd_config"
+
 # Candidate and backup preserve extended metadata where the runner supports it.
 if command -v setfattr >/dev/null 2>&1 && command -v getfattr >/dev/null 2>&1; then
     metadata_file="$TEST_ROOT/metadata.conf"
