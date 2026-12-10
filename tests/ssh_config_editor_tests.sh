@@ -451,7 +451,8 @@ fi
 if command -v setfattr >/dev/null 2>&1 && command -v getfattr >/dev/null 2>&1 &&
    command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1; then
     metadata_file="$TEST_ROOT/metadata-full.conf"
-    printf 'Port 22\n' > "$metadata_file"
+    ssh-keygen -q -t ed25519 -N '' -f "$TEST_ROOT/metadata-hostkey"
+    printf 'Port 22\nHostKey %s\n' "$TEST_ROOT/metadata-hostkey" > "$metadata_file"
     chmod 640 "$metadata_file"
     setfattr -n user.ssh_editor_test -v preserved "$metadata_file"
     setfacl -m u:$(id -un):rw "$metadata_file"
