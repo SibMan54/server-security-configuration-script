@@ -657,6 +657,26 @@ ssh_config_validate_openssh_candidate() {
     "$sshd_bin" -t -f "$candidate"
 }
 
+ssh_config_validate_openssh_setting() {
+    local candidate="$1" directive="$2" expected="$3" sshd_bin="${4:-sshd}" connection_spec="${5:-}" effective actual expected_lc
+
+    [[ -f "$candidate" && ! -L "$candidate" ]] || return 1
+    [[ "$directive" =~ ^[A-Za-z][A-Za-z0-9]*$ ]] || return 1
+    [[ "$expected" =~ ^[A-Za-z0-9._@:/,-]+$ ]] || return 1
+    command -v "$sshd_bin" >/dev/null 2>&1 || [[ -x "$sshd_bin" ]] || return 1
+
+    "$sshd_bin" -t -f "$candidate" || return 1
+    if [[ -n "$connection_spec" ]]; then
+        effective=$("$sshd_bin" -T -f "$candidate" -C "$connection_spec") || return 1
+    else
+        effective=$("$sshd_bin" -T -f "$candidate") || return 1
+    fi
+
+    actual=$(awk -v key="$directive" 'tolower($1) == tolower(key) { $1=""; sub(/^[[:space:]]+/, ""); print; found=1; exit } END { if (!found) exit 1 }' <<< "$effective") || return 1
+    expected_lc=$(printf "%s" "$expected" | tr "[:upper:]" "[:lower:]")
+    [[ "$(printf "%s" "$actual" | tr "[:upper:]" "[:lower:]")" == "$expected_lc" ]]
+}
+
 ssh_config_editor_transaction() {
     local config="$1" key="$2" value="$3" validator="$4"
     local candidate="" backup="" lock_file="" before="" after="" dir
