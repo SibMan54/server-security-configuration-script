@@ -443,9 +443,14 @@ printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_replace_fail"
 replace_fail_before=$(sha256sum "$cfg_tx_replace_fail")
 replace_stub_dir="$TEST_ROOT/replace-fail-bin"
 mkdir -p "$replace_stub_dir"
-cat > "$replace_stub_dir/mv" <<'EOF'
+real_mv=$(command -v mv)
+cat > "$replace_stub_dir/mv" <<EOF
 #!/usr/bin/env bash
-exit 1
+last_arg="\${!#}"
+case "$last_arg" in
+    "$cfg_tx_replace_fail") exit 1 ;;
+    *) exec "$real_mv" "$@" ;;
+esac
 EOF
 chmod 700 "$replace_stub_dir/mv"
 PATH="$replace_stub_dir:$PATH"
