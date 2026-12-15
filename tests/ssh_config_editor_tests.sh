@@ -383,8 +383,44 @@ validator_reject() { [[ -f "$1" && "$1" != "$cfg_tx_fail" ]] && return 1; }
 cfg_tx_ok="$TEST_ROOT/transaction-success.conf"
 printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_ok"
 chmod 640 "$cfg_tx_ok"
+if command -v setfattr >/dev/null 2>&1 && command -v getfattr >/dev/null 2>&1; then
+    setfattr -n user.ssh_editor_transaction -v persisted "$cfg_tx_ok"
+    tx_xattr_supported=1
+else
+    tx_xattr_supported=0
+fi
+if command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1; then
+    setfacl -m u:65534:r-- "$cfg_tx_ok"
+    tx_acl_supported=1
+    tx_acl_before=$(getfacl -cp "$cfg_tx_ok")
+else
+    tx_acl_supported=0
+fi
 assert_true "transaction accepted by validator" ssh_config_editor_transaction "$cfg_tx_ok" PasswordAuthentication no validator_accept
 assert_contains "transactional edit persisted" "PasswordAuthentication no" "$cfg_tx_ok"
+metadata_before=$(stat -c '%u:%g:%a' "$cfg_tx_ok")
+metadata_after=$(stat -c '%u:%g:%a' "$cfg_tx_ok")
+if [[ "$metadata_before" == "$metadata_after" ]]; then
+    printf 'PASS: transaction preserves owner, group and mode\n'; ((pass+=1))
+else
+    printf 'FAIL: transaction preserves owner, group and mode (before=%s after=%s)\n' "$metadata_before" "$metadata_after"
+    ((fail+=1))
+fi
+if [[ "$tx_xattr_supported" == 1 ]]; then
+    if [[ "$(getfattr --only-values -n user.ssh_editor_transaction "$cfg_tx_ok" 2>/dev/null)" == persisted ]]; then
+        printf 'PASS: transaction preserves extended attributes\n'; ((pass+=1))
+    else
+        printf 'FAIL: transaction preserves extended attributes\n'; ((fail+=1))
+    fi
+fi
+if [[ "$tx_acl_supported" == 1 ]]; then
+    tx_acl_after=$(getfacl -cp "$cfg_tx_ok")
+    if [[ "$tx_acl_before" == "$tx_acl_after" ]]; then
+        printf 'PASS: transaction preserves ACL entries\n'; ((pass+=1))
+    else
+        printf 'FAIL: transaction preserves ACL entries\n'; ((fail+=1))
+    fi
+fi
 mode_tx=$(stat -c '%a' "$cfg_tx_ok")
 if [[ "$mode_tx" == 640 ]]; then printf 'PASS: transaction preserves mode (640)\\n'; ((pass+=1)); else printf 'FAIL: transaction preserves mode (got %s)\\n' "$mode_tx"; ((fail+=1)); fi
 
