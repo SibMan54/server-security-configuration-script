@@ -422,7 +422,7 @@ cat > "$backup_stub_dir/mktemp" <<EOF
 #!/usr/bin/env bash
 case "\${1:-}" in
     *.backup.XXXXXX) exit 1 ;;
-    *) exec "$real_mktemp" "$@" ;;
+    *) exec "$real_mktemp" "\$@" ;;
 esac
 EOF
 chmod 700 "$backup_stub_dir/mktemp"
@@ -447,9 +447,9 @@ real_mv=$(command -v mv)
 cat > "$replace_stub_dir/mv" <<EOF
 #!/usr/bin/env bash
 last_arg="\${!#}"
-case "$last_arg" in
+case "\$last_arg" in
     "$cfg_tx_replace_fail") exit 1 ;;
-    *) exec "$real_mv" "$@" ;;
+    *) exec "$real_mv" "\$@" ;;
 esac
 EOF
 chmod 700 "$replace_stub_dir/mv"
