@@ -566,6 +566,16 @@ Port 2222
 DefinitelyNotAnSSHDirective yes
 OPENSSH_INVALID
     assert_false "real sshd rejects invalid staged candidate" ssh_config_validate_openssh_candidate "$openssh_root/invalid.conf"
+    assert_true "effective validator accepts expected sshd -T value" ssh_config_validate_openssh_setting "$openssh_root/valid.conf" PasswordAuthentication yes
+    assert_false "effective validator rejects unexpected sshd -T value" ssh_config_validate_openssh_setting "$openssh_root/valid.conf" PasswordAuthentication no
+
+    cp -a -- "$openssh_root/valid.conf" "$openssh_root/transaction.conf"
+    validator_openssh_setting() {
+        ssh_config_validate_openssh_setting "$1" PasswordAuthentication no
+    }
+    assert_true "transaction applies only after sshd -t and effective-value validation" ssh_config_editor_transaction "$openssh_root/transaction.conf" PasswordAuthentication no validator_openssh_setting
+    openssh_transaction_effective=$(sshd -T -f "$openssh_root/transaction.conf" 2>"$TEST_ROOT/openssh-transaction-errors")
+    assert_contains "transaction leaves expected effective SSH setting" "passwordauthentication no" <(printf "%s\n" "$openssh_transaction_effective")
 else
     printf 'FAIL: OpenSSH candidate validation requires sshd\n'
     ((fail+=1))
