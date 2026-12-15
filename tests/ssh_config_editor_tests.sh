@@ -571,6 +571,39 @@ else
     ((fail+=1))
 fi
 
+# SELinux labels are tested only when the host has an active SELinux policy.
+if command -v getenforce >/dev/null 2>&1 && command -v ls >/dev/null 2>&1 &&
+   [[ "$(getenforce 2>/dev/null)" != Disabled ]]; then
+    selinux_file="$TEST_ROOT/selinux-transaction.conf"
+    printf 'Port 22\nPasswordAuthentication yes\n' > "$selinux_file"
+    selinux_before=$(ls -Zd -- "$selinux_file" 2>/dev/null | awk '{print $1}')
+    selinux_candidate=$(ssh_config_editor_stage "$selinux_file" PasswordAuthentication no) || selinux_candidate=""
+    if [[ -n "$selinux_candidate" ]]; then
+        selinux_candidate_context=$(ls -Zd -- "$selinux_candidate" 2>/dev/null | awk '{print $1}')
+        if [[ -n "$selinux_before" && "$selinux_before" == "$selinux_candidate_context" ]]; then
+            printf 'PASS: staging preserves SELinux context\n'; ((pass+=1))
+        else
+            printf 'FAIL: staging preserves SELinux context\n'; ((fail+=1))
+        fi
+        rm -f -- "$selinux_candidate"
+    else
+        printf 'FAIL: SELinux staging candidate creation\n'; ((fail+=1))
+    fi
+    validator_selinux_accept() { grep -q 'PasswordAuthentication no' "$1"; }
+    if [[ -n "$selinux_before" ]] && ssh_config_editor_transaction "$selinux_file" PasswordAuthentication no validator_selinux_accept; then
+        selinux_after=$(ls -Zd -- "$selinux_file" 2>/dev/null | awk '{print $1}')
+        if [[ "$selinux_before" == "$selinux_after" ]]; then
+            printf 'PASS: transaction preserves SELinux context\n'; ((pass+=1))
+        else
+            printf 'FAIL: transaction preserves SELinux context\n'; ((fail+=1))
+        fi
+    else
+        printf 'FAIL: SELinux transaction succeeds\n'; ((fail+=1))
+    fi
+else
+    printf 'SKIP: SELinux is unavailable or disabled\n'
+fi
+
 # Candidate and backup preserve extended metadata where the runner supports it.
 if command -v setfattr >/dev/null 2>&1 && command -v getfattr >/dev/null 2>&1; then
     metadata_file="$TEST_ROOT/metadata.conf"
