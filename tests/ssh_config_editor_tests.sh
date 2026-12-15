@@ -396,9 +396,9 @@ if command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1; the
 else
     tx_acl_supported=0
 fi
+metadata_before=$(stat -c '%u:%g:%a' "$cfg_tx_ok")
 assert_true "transaction accepted by validator" ssh_config_editor_transaction "$cfg_tx_ok" PasswordAuthentication no validator_accept
 assert_contains "transactional edit persisted" "PasswordAuthentication no" "$cfg_tx_ok"
-metadata_before=$(stat -c '%u:%g:%a' "$cfg_tx_ok")
 metadata_after=$(stat -c '%u:%g:%a' "$cfg_tx_ok")
 if [[ "$metadata_before" == "$metadata_after" ]]; then
     printf 'PASS: transaction preserves owner, group and mode\n'; ((pass+=1))
