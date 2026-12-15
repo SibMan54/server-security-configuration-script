@@ -69,6 +69,29 @@ cfg_mode="$TEST_ROOT/mode.conf"
 printf 'Port 22\n' > "$cfg_mode"
 chmod 640 "$cfg_mode"
 assert_true "rewrite with permissions" ssh_config_rewrite_directive "$cfg_mode" Port 2222
+
+# A failed final rename must be reported and its temporary file removed.
+cfg_mv_fail="$TEST_ROOT/mv-failure.conf"
+printf "Port 22\n" > "$cfg_mv_fail"
+mv_fail_before=$(sha256sum "$cfg_mv_fail")
+mv_stub_dir="$TEST_ROOT/mv-failure-bin"
+mkdir -p "$mv_stub_dir"
+real_mv=$(command -v mv)
+{
+    printf "#!/usr/bin/env bash\n"
+    printf "target=%q\n" "$cfg_mv_fail"
+    printf "real_mv=%q\n" "$real_mv"
+    printf "%s\n" 'last_arg="${!#}"' 'if [[ "$last_arg" == "$target" ]]; then exit 1; fi' 'exec "$real_mv" "$@"'
+} > "$mv_stub_dir/mv"
+chmod 700 "$mv_stub_dir/mv"
+assert_false "rewrite reports atomic rename failure" env PATH="$mv_stub_dir:$PATH" bash -c 'source "$1"; ssh_config_rewrite_directive "$2" Port 2222' _ "$SCRIPT" "$cfg_mv_fail"
+assert_true "rename failure leaves source bytes unchanged" test "$(sha256sum "$cfg_mv_fail")" = "$mv_fail_before"
+if ! compgen -G "$cfg_mv_fail.tmp.*" >/dev/null; then
+    printf "PASS: rename failure cleans temporary file\n"; ((pass+=1))
+else
+    printf "FAIL: rename failure cleans temporary file\n"; ((fail+=1))
+    rm -f -- "$cfg_mv_fail".tmp.*
+fi
 mode=$(stat -c '%a' "$cfg_mode")
 if [[ "$mode" == 640 ]]; then printf 'PASS: permissions preserved (640)\n'; ((pass+=1)); else printf 'FAIL: permissions preserved (got %s)\n' "$mode"; ((fail+=1)); fi
 
