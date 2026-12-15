@@ -411,6 +411,54 @@ assert_false "transaction aborts when source changes during validation" ssh_conf
 assert_contains "concurrent source edit is preserved" "# concurrent external edit" "$cfg_tx_race"
 assert_contains "original directive is not overwritten after concurrent edit" "PasswordAuthentication yes" "$cfg_tx_race"
 
+# Backup creation failure must abort without touching the source.
+cfg_tx_backup_fail="$TEST_ROOT/transaction-backup-fail.conf"
+printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_backup_fail"
+backup_fail_before=$(sha256sum "$cfg_tx_backup_fail")
+backup_stub_dir="$TEST_ROOT/backup-fail-bin"
+mkdir -p "$backup_stub_dir"
+real_mktemp=$(command -v mktemp)
+cat > "$backup_stub_dir/mktemp" <<EOF
+#!/usr/bin/env bash
+case "\${1:-}" in
+    *.backup.XXXXXX) exit 1 ;;
+    *) exec "$real_mktemp" "$@" ;;
+esac
+EOF
+chmod 700 "$backup_stub_dir/mktemp"
+PATH="$backup_stub_dir:$PATH"
+assert_false "transaction aborts when backup creation fails" ssh_config_editor_transaction "$cfg_tx_backup_fail" PasswordAuthentication no validator_accept
+PATH="${PATH#"$backup_stub_dir:"}"
+assert_true "backup failure leaves source bytes unchanged" test "$(sha256sum "$cfg_tx_backup_fail")" = "$backup_fail_before"
+if ! compgen -G "$cfg_tx_backup_fail.candidate.*" >/dev/null; then
+    printf 'PASS: backup failure cleans candidate\n'; ((pass+=1))
+else
+    printf 'FAIL: backup failure cleans candidate\n'; ((fail+=1))
+    rm -f -- "$cfg_tx_backup_fail".candidate.*
+fi
+
+# Atomic replacement failure must leave the original source untouched.
+cfg_tx_replace_fail="$TEST_ROOT/transaction-replace-fail.conf"
+printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_replace_fail"
+replace_fail_before=$(sha256sum "$cfg_tx_replace_fail")
+replace_stub_dir="$TEST_ROOT/replace-fail-bin"
+mkdir -p "$replace_stub_dir"
+cat > "$replace_stub_dir/mv" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+chmod 700 "$replace_stub_dir/mv"
+PATH="$replace_stub_dir:$PATH"
+assert_false "transaction aborts when atomic replacement fails" ssh_config_editor_transaction "$cfg_tx_replace_fail" PasswordAuthentication no validator_accept
+PATH="${PATH#"$replace_stub_dir:"}"
+assert_true "replacement failure leaves source bytes unchanged" test "$(sha256sum "$cfg_tx_replace_fail")" = "$replace_fail_before"
+if ! compgen -G "$cfg_tx_replace_fail.candidate.*" >/dev/null; then
+    printf 'PASS: replacement failure cleans candidate\n'; ((pass+=1))
+else
+    printf 'FAIL: replacement failure cleans candidate\n'; ((fail+=1))
+    rm -f -- "$cfg_tx_replace_fail".candidate.*
+fi
+
 # Symlink safety: editor must refuse to follow links to another file.
 cfg_link_target="$TEST_ROOT/link-target.conf"
 cfg_link="$TEST_ROOT/link.conf"
