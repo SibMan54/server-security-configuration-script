@@ -599,7 +599,10 @@ ssh_config_rewrite_directive() {
             rm -f -- "$temp" "$temp.awk.err"
             return 1
         fi
-        mv -fT -- "$temp" "$config"
+        if ! mv -fT -- "$temp" "$config"; then
+            rm -f -- "$temp"
+            return 1
+        fi
         return 0
     fi
     if [[ -s "$temp.awk.err" ]]; then
