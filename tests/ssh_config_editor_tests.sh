@@ -399,6 +399,18 @@ mode_after_tx=$(stat -c '%a' "$cfg_tx_fail")
 if [[ "$mode_after_tx" == 640 ]]; then printf 'PASS: rollback restores file mode (640)\\n'; ((pass+=1)); else printf 'FAIL: rollback restores file mode (got %s)\\n' "$mode_after_tx"; ((fail+=1)); fi
 
 
+# A concurrent writer during validation must make the transaction abort.
+validator_mutates_source() {
+    local candidate="$1"
+    printf '# concurrent external edit\n' >> "$cfg_tx_race"
+    grep -q 'PasswordAuthentication no' "$candidate"
+}
+cfg_tx_race="$TEST_ROOT/transaction-concurrent.conf"
+printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_race"
+assert_false "transaction aborts when source changes during validation" ssh_config_editor_transaction "$cfg_tx_race" PasswordAuthentication no validator_mutates_source
+assert_contains "concurrent source edit is preserved" "# concurrent external edit" "$cfg_tx_race"
+assert_contains "original directive is not overwritten after concurrent edit" "PasswordAuthentication yes" "$cfg_tx_race"
+
 # Symlink safety: editor must refuse to follow links to another file.
 cfg_link_target="$TEST_ROOT/link-target.conf"
 cfg_link="$TEST_ROOT/link.conf"
