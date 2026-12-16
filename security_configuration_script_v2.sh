@@ -680,7 +680,7 @@ ssh_config_validate_openssh_setting() {
 # Refuse risky SSH changes unless the required access and network safeguards are confirmed.
 ssh_config_editor_safety_guard() {
     local candidate="$1" directive="$2" expected="$3" key_confirmed="${4:-no}" admin_confirmed="${5:-no}" firewall_confirmed="${6:-no}" sshd_bin="${7:-sshd}" admin_user="${8:-}"
-    local effective pubkey current_port new_port ufw_status socket_state admin_uid
+    local effective pubkey current_port new_port ufw_status socket_state admin_uid admin_groups
 
     ssh_config_validate_openssh_candidate "$candidate" "$sshd_bin" || return 1
     effective=$("$sshd_bin" -T -f "$candidate") || return 1
@@ -695,6 +695,8 @@ ssh_config_editor_safety_guard() {
             [[ "$admin_confirmed" == yes && -n "$admin_user" ]] || return 1
             admin_uid=$(id -u -- "$admin_user" 2>/dev/null) || return 1
             [[ "$admin_uid" =~ ^[0-9]+$ && "$admin_uid" != 0 ]] || return 1
+            admin_groups=$(id -nG -- "$admin_user" 2>/dev/null) || return 1
+            grep -Eq "(^|[[:space:]])(sudo|wheel)([[:space:]]|$)" <<< "$admin_groups" || return 1
             ;;
         port:*)
             [[ "$expected" =~ ^[0-9]{1,5}$ ]] || return 1
