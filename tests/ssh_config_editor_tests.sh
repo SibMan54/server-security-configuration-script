@@ -599,9 +599,12 @@ GUARD_SSHD
     chmod 700 "$guard_bin/sshd"
     cat > "$guard_bin/id" <<'GUARD_ID'
 #!/usr/bin/env bash
-case "$1" in
-    -u) [[ "${2:-}" == nobody ]] && printf "65534\n" || exit 1 ;;
-    -nG) [[ "${2:-}" == nobody ]] && printf "nobody sudo\n" || exit 1 ;;
+operation="$1"
+shift
+[[ "${1:-}" == -- ]] && shift
+case "$operation" in
+    -u) [[ "${1:-}" == nobody ]] && printf "65534\n" || exit 1 ;;
+    -nG) [[ "${1:-}" == nobody ]] && printf "nobody sudo\n" || exit 1 ;;
     *) exit 1 ;;
 esac
 GUARD_ID
