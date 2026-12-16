@@ -640,6 +640,24 @@ OPENSSH_PORT
     assert_true "transaction applies only after sshd -t and effective-value validation" ssh_config_editor_transaction "$openssh_root/transaction.conf" PasswordAuthentication no validator_openssh_setting
     openssh_transaction_effective=$(sshd -T -f "$openssh_root/transaction.conf" 2>"$TEST_ROOT/openssh-transaction-errors")
     assert_contains "transaction leaves expected effective SSH setting" "passwordauthentication no" <(printf "%s\n" "$openssh_transaction_effective")
+
+    # The editor must refuse to commit if the file changes after the user reviewed the diff.
+    stale_config="$openssh_root/stale.conf"
+    cp -a -- "$openssh_root/valid.conf" "$stale_config"
+    stale_fingerprint=$(_ssh_config_file_fingerprint "$stale_config")
+    printf "# external edit after preview\n" >> "$stale_config"
+    stale_before=$(sha256sum "$stale_config")
+    assert_false "transaction rejects stale preview fingerprint" ssh_config_editor_transaction "$stale_config" PasswordAuthentication no validator_openssh_setting "$stale_fingerprint"
+    assert_true "stale fingerprint rejection leaves external edit untouched" test "$(sha256sum "$stale_config")" = "$stale_before"
+
+    # Rollback helper restores the exact backup content and validates it with sshd -t.
+    rollback_config="$openssh_root/rollback.conf"
+    rollback_backup="$openssh_root/rollback.backup"
+    cp -a -- "$openssh_root/valid.conf" "$rollback_config"
+    cp -a -- "$rollback_config" "$rollback_backup"
+    printf "# intentionally modified after backup\n" >> "$rollback_config"
+    assert_true "rollback helper restores validated backup" ssh_config_editor_restore_backup "$rollback_config" "$rollback_backup"
+    assert_true "rollback restores exact original bytes" cmp -s "$rollback_config" "$rollback_backup"
 else
     printf 'FAIL: OpenSSH candidate validation requires sshd\n'
     ((fail+=1))
