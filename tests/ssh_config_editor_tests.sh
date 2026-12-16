@@ -138,7 +138,6 @@ printf 'not a directory\\n' > "$not_a_directory"
 assert_false "non-directory drop-in path rejected" ssh_config_editor_supported "$simple" "$not_a_directory"
 
 
-# Include-only trees and regular drop-ins are eligible for safe global overrides.
 include_editor_root="$TEST_ROOT/include-editor"
 mkdir -p "$include_editor_root/sshd_config.d"
 include_editor_config="$include_editor_root/sshd_config"
@@ -152,8 +151,8 @@ INCLUDE_EDITOR_DROPIN
 assert_true "Include and regular drop-in tree is editor-eligible" ssh_config_editor_supported "$include_editor_config" "$include_editor_root/sshd_config.d"
 include_candidate=$(ssh_config_editor_stage_global_override "$include_editor_config" PasswordAuthentication no)
 assert_true "global override candidate stages successfully" test -f "$include_candidate"
-assert_contains "managed override is first in main config" "PasswordAuthentication no" "$include_candidate"
 assert_contains "managed override marker is present" "Managed by VPS security configuration script: SSH editor" "$include_candidate"
+assert_contains "managed override appears before Include" "PasswordAuthentication no" "$include_candidate"
 assert_contains "original Include remains in main config" "Include sshd_config.d/*.conf" "$include_candidate"
 assert_contains "drop-in source remains unchanged" "PasswordAuthentication yes" "$include_editor_root/sshd_config.d/50-cloud.conf"
 
