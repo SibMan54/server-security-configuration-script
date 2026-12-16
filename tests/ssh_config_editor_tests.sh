@@ -220,7 +220,7 @@ if (( line_first < line_last )); then printf 'PASS: Include glob uses lexical or
 tree_missing="$tree_root/missing-include.conf"
 printf 'Include absent/*.conf\n' > "$tree_missing"
 assert_true "unmatched Include pattern is harmless" ssh_config_tree_analyze "$tree_missing" "$tree_root" > "$TEST_ROOT/missing-dump" 2> "$TEST_ROOT/missing-errors"
-assert_contains "unmatched Include diagnostic emitted" "matched no files" "$TEST_ROOT/missing-errors"
+assert_not_contains "no warning for harmless unmatched Include wildcard" "matched no files" "$TEST_ROOT/missing-errors"
 
 tree_cycle_a="$tree_root/cycle-a.conf"
 tree_cycle_b="$tree_root/cycle-b.conf"
