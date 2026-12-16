@@ -677,6 +677,48 @@ ssh_config_validate_openssh_setting() {
     [[ "$(printf "%s" "$actual" | tr "[:upper:]" "[:lower:]")" == "$expected_lc" ]]
 }
 
+# Refuse risky SSH changes unless the required access and network safeguards are confirmed.
+ssh_config_editor_safety_guard() {
+    local candidate="$1" directive="$2" expected="$3" key_confirmed="${4:-no}" admin_confirmed="${5:-no}" firewall_confirmed="${6:-no}" sshd_bin="${7:-sshd}"
+    local effective pubkey current_port new_port ufw_status
+
+    ssh_config_validate_openssh_candidate "$candidate" "$sshd_bin" || return 1
+    effective=$("$sshd_bin" -T -f "$candidate") || return 1
+
+    case "${directive,,}:${expected,,}" in
+        passwordauthentication:no)
+            [[ "$key_confirmed" == yes ]] || return 1
+            pubkey=$(awk '$1 == "pubkeyauthentication" { print $2; exit }' <<< "$effective")
+            [[ "${pubkey,,}" == yes ]] || return 1
+            ;;
+        permitrootlogin:no)
+            [[ "$admin_confirmed" == yes ]] || return 1
+            ;;
+        port:*)
+            [[ "$expected" =~ ^[0-9]{1,5}$ ]] || return 1
+            new_port=$((10#$expected))
+            (( new_port >= 1 && new_port <= 65535 )) || return 1
+            current_port=$(sshd -T 2>/dev/null | awk '$1 == "port" { print $2; exit }') || current_port=""
+            if [[ "$current_port" != "$expected" ]]; then
+                command -v systemctl >/dev/null 2>&1 || return 1
+                systemctl is-active --quiet ssh.socket 2>/dev/null && return 1
+                if command -v ufw >/dev/null 2>&1; then
+                    ufw_status=$(ufw status 2>/dev/null | head -n1) || return 1
+                    if [[ "$ufw_status" == *active* ]]; then
+                        ufw status 2>/dev/null | awk -v port="$expected" 'tolower($1) == port "/tcp" || tolower($1) == port { found=1 } END { exit !found }' || return 1
+                    else
+                        [[ "$firewall_confirmed" == yes ]] || return 1
+                    fi
+                else
+                    [[ "$firewall_confirmed" == yes ]] || return 1
+                fi
+            fi
+            ;;
+    esac
+
+    ssh_config_validate_openssh_setting "$candidate" "$directive" "$expected" "$sshd_bin"
+}
+
 ssh_config_editor_transaction() {
     local config="$1" key="$2" value="$3" validator="$4"
     local candidate="" backup="" lock_file="" before="" after="" dir
