@@ -899,7 +899,7 @@ ssh_config_editor_transaction() {
 
 
 ssh_config_editor_directive_supported() {
-    case "\${1,,}" in
+    case "${1,,}" in
         permitrootlogin|passwordauthentication|pubkeyauthentication|maxauthtries|logingracetime) return 0 ;;
         *) return 1 ;;
     esac
