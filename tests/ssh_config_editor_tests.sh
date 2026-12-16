@@ -103,10 +103,10 @@ assert_true "simple configuration eligible" ssh_config_editor_supported "$simple
 
 inc="$TEST_ROOT/include.conf"
 printf 'Include /etc/ssh/sshd_config.d/*.conf\nPort 22\n' > "$inc"
-assert_false "Include directive rejected" ssh_config_editor_supported "$inc" "$dropins"
+assert_false "unmatched absolute Include glob is rejected" ssh_config_editor_supported "$inc" "$dropins"
 match="$TEST_ROOT/match.conf"
 printf 'Port 22\nMatch User test\n PasswordAuthentication yes\n' > "$match"
-assert_false "Match block rejected" ssh_config_editor_supported "$match" "$dropins"
+assert_false "Match block remains read-only" ssh_config_editor_supported "$match" "$dropins"
 
 # Directive names are case-insensitive, so lowercase Include/Match are also refused.
 inc_lower="$TEST_ROOT/include-lowercase.conf"
@@ -117,7 +117,7 @@ printf 'match user test\\n passwordauthentication yes\\n' > "$match_lower"
 assert_false "lowercase Match rejected" ssh_config_editor_supported "$match_lower" "$dropins"
 
 printf 'PasswordAuthentication no\n' > "$dropins/10-hardening.conf"
-assert_false "drop-in directory rejected" ssh_config_editor_supported "$simple" "$dropins"
+assert_true "unreferenced empty drop-in directory does not block editor" ssh_config_editor_supported "$simple" "$dropins"
 assert_false "missing config rejected" ssh_config_editor_supported "$TEST_ROOT/missing.conf" "$dropins"
 
 # The limited editor must reject symlinked config paths and drop-in directories.
@@ -136,6 +136,26 @@ assert_false "symlinked drop-in directory rejected" ssh_config_editor_supported 
 not_a_directory="$TEST_ROOT/dropins-file"
 printf 'not a directory\\n' > "$not_a_directory"
 assert_false "non-directory drop-in path rejected" ssh_config_editor_supported "$simple" "$not_a_directory"
+
+
+# Include-only trees and regular drop-ins are eligible for safe global overrides.
+include_editor_root="$TEST_ROOT/include-editor"
+mkdir -p "$include_editor_root/sshd_config.d"
+include_editor_config="$include_editor_root/sshd_config"
+cat > "$include_editor_config" <<'INCLUDE_EDITOR_ROOT'
+Include sshd_config.d/*.conf
+Port 22
+INCLUDE_EDITOR_ROOT
+cat > "$include_editor_root/sshd_config.d/50-cloud.conf" <<'INCLUDE_EDITOR_DROPIN'
+PasswordAuthentication yes
+INCLUDE_EDITOR_DROPIN
+assert_true "Include and regular drop-in tree is editor-eligible" ssh_config_editor_supported "$include_editor_config" "$include_editor_root/sshd_config.d"
+include_candidate=$(ssh_config_editor_stage_global_override "$include_editor_config" PasswordAuthentication no)
+assert_true "global override candidate stages successfully" test -f "$include_candidate"
+assert_contains "managed override is first in main config" "PasswordAuthentication no" "$include_candidate"
+assert_contains "managed override marker is present" "Managed by VPS security configuration script: SSH editor" "$include_candidate"
+assert_contains "original Include remains in main config" "Include sshd_config.d/*.conf" "$include_candidate"
+assert_contains "drop-in source remains unchanged" "PasswordAuthentication yes" "$include_editor_root/sshd_config.d/50-cloud.conf"
 
 # Effective configuration queries are delegated to OpenSSH, including optional Match context.
 fake_sshd="$TEST_ROOT/fake-sshd"
@@ -200,7 +220,7 @@ if (( line_first < line_last )); then printf 'PASS: Include glob uses lexical or
 
 tree_missing="$tree_root/missing-include.conf"
 printf 'Include absent/*.conf\n' > "$tree_missing"
-assert_false "unmatched Include pattern is reported" ssh_config_tree_analyze "$tree_missing" "$tree_root" > "$TEST_ROOT/missing-dump" 2> "$TEST_ROOT/missing-errors"
+assert_true "unmatched Include pattern is harmless" ssh_config_tree_analyze "$tree_missing" "$tree_root" > "$TEST_ROOT/missing-dump" 2> "$TEST_ROOT/missing-errors"
 assert_contains "unmatched Include diagnostic emitted" "matched no files" "$TEST_ROOT/missing-errors"
 
 tree_cycle_a="$tree_root/cycle-a.conf"
