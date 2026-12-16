@@ -574,7 +574,12 @@ OPENSSH_INVALID
     mkdir -p "$guard_bin"
     cat > "$guard_bin/systemctl" <<'GUARD_SYSTEMCTL'
 #!/usr/bin/env bash
-[[ "${SSH_TEST_SOCKET_ACTIVE:-no}" != yes ]]
+[[ "${SSH_TEST_SYSTEMCTL_ERROR:-no}" != yes ]] || exit 1
+if [[ "${SSH_TEST_SOCKET_ACTIVE:-no}" == yes ]]; then
+    printf "active\n"
+else
+    printf "inactive\n"
+fi
 GUARD_SYSTEMCTL
     cat > "$guard_bin/ufw" <<'GUARD_UFW'
 #!/usr/bin/env bash
@@ -586,21 +591,23 @@ else
 fi
 GUARD_UFW
     chmod 700 "$guard_bin/systemctl" "$guard_bin/ufw"
-    assert_false "password auth disable requires key-access confirmation" env PATH="$guard_bin:$PATH" ssh_config_editor_safety_guard "$openssh_root/valid.conf" PasswordAuthentication no no no yes sshd
-    assert_true "password auth disable allowed after key-access confirmation" env PATH="$guard_bin:$PATH" ssh_config_editor_safety_guard "$openssh_root/valid.conf" PasswordAuthentication no yes no yes sshd
-    assert_false "root login disable requires alternate-admin confirmation" env PATH="$guard_bin:$PATH" ssh_config_editor_safety_guard "$openssh_root/valid.conf" PermitRootLogin no yes no yes sshd
-    assert_true "root login disable allowed after alternate-admin confirmation" env PATH="$guard_bin:$PATH" ssh_config_editor_safety_guard "$openssh_root/valid.conf" PermitRootLogin no yes yes yes sshd
+    run_ssh_guard() { local test_path="$1"; shift; PATH="$test_path" ssh_config_editor_safety_guard "$@"; }
+    assert_false "password auth disable requires key-access confirmation" run_ssh_guard "$guard_bin:$PATH" "$openssh_root/valid.conf" PasswordAuthentication no no no yes sshd
+    assert_true "password auth disable allowed after key-access confirmation" run_ssh_guard "$guard_bin:$PATH" "$openssh_root/valid.conf" PasswordAuthentication no yes no yes sshd
+    assert_false "root login disable requires alternate-admin confirmation" run_ssh_guard "$guard_bin:$PATH" "$openssh_root/valid.conf" PermitRootLogin no yes no yes sshd nobody
+    assert_true "root login disable allowed after alternate-admin confirmation and account check" run_ssh_guard "$guard_bin:$PATH" "$openssh_root/valid.conf" PermitRootLogin no yes yes yes sshd nobody
+    assert_false "root login disable rejects nonexistent alternate admin" run_ssh_guard "$guard_bin:$PATH" "$openssh_root/valid.conf" PermitRootLogin no yes yes yes sshd ssh-editor-no-such-user
 
     port_candidate="$openssh_root/port.conf"
     cat > "$port_candidate" <<OPENSSH_PORT
 Port 2222
 HostKey $openssh_root/host_ed25519
 OPENSSH_PORT
-    assert_true "port change allowed with inactive socket and firewall confirmation" env PATH="$guard_bin:$PATH" SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=no ssh_config_editor_safety_guard "$port_candidate" Port 2222 no no yes sshd
-    assert_false "port change blocked when ssh.socket is active" env PATH="$guard_bin:$PATH" SSH_TEST_SOCKET_ACTIVE=yes SSH_TEST_UFW_ACTIVE=no ssh_config_editor_safety_guard "$port_candidate" Port 2222 no no yes sshd
-    assert_false "port change blocked when active UFW lacks allow rule" env PATH="$guard_bin:$PATH" SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=22/tcp ssh_config_editor_safety_guard "$port_candidate" Port 2222 no no yes sshd
-    assert_true "port change allowed when active UFW allows target TCP port" env PATH="$guard_bin:$PATH" SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=2222/tcp ssh_config_editor_safety_guard "$port_candidate" Port 2222 no no no sshd
-    assert_false "port change rejects unavailable socket-state probe" env PATH="/usr/bin:/bin" ssh_config_editor_safety_guard "$port_candidate" Port 2222 no no yes sshd
+    assert_true "port change allowed with inactive socket and firewall confirmation" run_ssh_guard "$guard_bin:$PATH" "$port_candidate" Port 2222 no no yes sshd
+    assert_false "port change blocked when ssh.socket is active" env SSH_TEST_SOCKET_ACTIVE=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
+    assert_false "port change blocked when active UFW lacks allow rule" env SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=22/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
+    assert_true "port change allowed when active UFW allows target TCP port" env SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=2222/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no no sshd
+    assert_false "port change rejects socket-state probe errors" env SSH_TEST_SYSTEMCTL_ERROR=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
 
     cp -a -- "$openssh_root/valid.conf" "$openssh_root/transaction.conf"
     validator_openssh_setting() {
