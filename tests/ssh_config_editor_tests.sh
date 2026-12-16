@@ -591,12 +591,24 @@ else
 fi
 GUARD_UFW
     chmod 700 "$guard_bin/systemctl" "$guard_bin/ufw"
+    cat > "$guard_bin/sshd" <<GUARD_SSHD
+#!/usr/bin/env bash
+if [[ "$1" == -T && "$2" != -f ]]; then printf "port 22\n"; exit 0; fi
+exec /usr/sbin/sshd "$@"
+GUARD_SSHD
+    chmod 700 "$guard_bin/sshd"
     run_ssh_guard() { local test_path="$1"; shift; PATH="$test_path" ssh_config_editor_safety_guard "$@"; }
-    assert_false "password auth disable requires key-access confirmation" run_ssh_guard "$guard_bin:$PATH" "$openssh_root/valid.conf" PasswordAuthentication no no no yes sshd
-    assert_true "password auth disable allowed after key-access confirmation" run_ssh_guard "$guard_bin:$PATH" "$openssh_root/valid.conf" PasswordAuthentication no yes no yes sshd
-    assert_false "root login disable requires alternate-admin confirmation" run_ssh_guard "$guard_bin:$PATH" "$openssh_root/valid.conf" PermitRootLogin no yes no yes sshd nobody
-    assert_true "root login disable allowed after alternate-admin confirmation and account check" run_ssh_guard "$guard_bin:$PATH" "$openssh_root/valid.conf" PermitRootLogin no yes yes yes sshd nobody
-    assert_false "root login disable rejects nonexistent alternate admin" run_ssh_guard "$guard_bin:$PATH" "$openssh_root/valid.conf" PermitRootLogin no yes yes yes sshd ssh-editor-no-such-user
+    password_candidate="$openssh_root/password-no.conf"
+    cp -a "$openssh_root/valid.conf" "$password_candidate"
+    printf "PubkeyAuthentication yes\nPasswordAuthentication no\n" >> "$password_candidate"
+    root_candidate="$openssh_root/root-no.conf"
+    cp -a "$openssh_root/valid.conf" "$root_candidate"
+    printf "PermitRootLogin no\n" >> "$root_candidate"
+    assert_false "password auth disable requires key-access confirmation" run_ssh_guard "$guard_bin:$PATH" "$password_candidate" PasswordAuthentication no no no yes sshd
+    assert_true "password auth disable allowed after key-access confirmation" run_ssh_guard "$guard_bin:$PATH" "$password_candidate" PasswordAuthentication no yes no yes sshd
+    assert_false "root login disable requires alternate-admin confirmation" run_ssh_guard "$guard_bin:$PATH" "$root_candidate" PermitRootLogin no yes no yes sshd nobody
+    assert_true "root login disable allowed after alternate-admin confirmation and account check" run_ssh_guard "$guard_bin:$PATH" "$root_candidate" PermitRootLogin no yes yes yes sshd nobody
+    assert_false "root login disable rejects nonexistent alternate admin" run_ssh_guard "$guard_bin:$PATH" "$root_candidate" PermitRootLogin no yes yes yes sshd ssh-editor-no-such-user
 
     port_candidate="$openssh_root/port.conf"
     cat > "$port_candidate" <<OPENSSH_PORT
