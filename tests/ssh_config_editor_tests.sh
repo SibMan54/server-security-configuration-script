@@ -297,6 +297,16 @@ if command -v sshd >/dev/null 2>&1; then
         printf 'FAIL: OpenSSH keeps global value for bob\n'
         ((fail+=1))
     fi
+
+    # Context report must distinguish global defaults from a Match-specific result.
+    match_report=$(ssh_config_match_context_report "$match_config" "$match_root" sshd alice example.test 192.0.2.10)
+    assert_contains "Match report identifies selected user context" "user=alice" <(printf '%s\n' "$match_report")
+    assert_contains "Match report shows Alice-specific password policy" "passwordauthentication" <(printf '%s\n' "$match_report")
+    assert_contains "Match report marks contextual override" "MATCH_OVERRIDE" <(printf '%s\n' "$match_report")
+    bob_report=$(ssh_config_match_context_report "$match_config" "$match_root" sshd bob example.test 192.0.2.10)
+    assert_contains "Match report identifies Bob context" "user=bob" <(printf '%s\n' "$bob_report")
+    assert_contains "Match report shows global value for Bob" "CONTEXT=yes" <(printf '%s\n' "$bob_report")
+
 else
     printf 'FAIL: OpenSSH integration tests require sshd\n'
     ((fail+=1))
