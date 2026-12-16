@@ -700,7 +700,7 @@ ssh_config_editor_safety_guard() {
             [[ "$expected" =~ ^[0-9]{1,5}$ ]] || return 1
             new_port=$((10#$expected))
             (( new_port >= 1 && new_port <= 65535 )) || return 1
-            current_port=$(sshd -T 2>/dev/null | awk '$1 == "port" { print $2; exit }') || current_port=""
+            current_port=$("$sshd_bin" -T 2>/dev/null | awk '$1 == "port" { print $2; exit }') || current_port=""
             if [[ "$current_port" != "$expected" ]]; then
                 command -v systemctl >/dev/null 2>&1 || return 1
                 socket_state=$(systemctl show -p ActiveState --value ssh.socket 2>/dev/null) || return 1
