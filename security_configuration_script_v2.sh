@@ -826,7 +826,7 @@ ssh_config_editor_pending_validator() {
 ssh_config_editor_restore_backup() {
     local config="$1" backup="$2" tmp
     [[ -f "$backup" && ! -L "$backup" && -f "$config" && ! -L "$config" ]] || return 1
-    tmp=$(mktemp "\${config}.rollback.XXXXXX") || return 1
+    tmp=$(mktemp "${config}.rollback.XXXXXX") || return 1
     if ! cp -a -- "$backup" "$tmp" || ! mv -fT -- "$tmp" "$config"; then
         rm -f -- "$tmp"; return 1
     fi
@@ -835,7 +835,7 @@ ssh_config_editor_restore_backup() {
 
 ssh_editor_interactive() {
     show_header
-    printf '%b' "\${CYAN}INTERACTIVE SSH CONFIGURATION EDITOR\${NC}\n\n"
+    printf '%b' "${CYAN}INTERACTIVE SSH CONFIGURATION EDITOR${NC}\n\n"
     local config="/etc/ssh/sshd_config" dropins="/etc/ssh/sshd_config.d"
     local effective directive value current choice candidate before answer
     local key_ok=no admin_ok=no firewall_ok=no admin_user=""
@@ -852,14 +852,14 @@ ssh_editor_interactive() {
     if ! sshd -t -f "$config"; then error "Current SSH configuration is invalid."; pause_menu; return; fi
     socket_state=$(systemctl show -p ActiveState --value ssh.socket 2>/dev/null) || socket_state=""
     if [[ "$socket_state" != inactive ]]; then
-        warning "ssh.socket is active or its state is unknown (\${socket_state:-unknown}); editing is blocked."
+        warning "ssh.socket is active or its state is unknown (${socket_state:-unknown}); editing is blocked."
         pause_menu; return
     fi
     effective=$(sshd -T -f "$config" 2>/dev/null) || { error "Cannot read effective SSH settings."; pause_menu; return; }
     printf "Current effective settings:\n"
     for directive in PermitRootLogin PasswordAuthentication PubkeyAuthentication MaxAuthTries LoginGraceTime Port; do
-        current=$(awk -v key="\${directive,,}" 'tolower($1)==key {print $2; exit}' <<< "$effective")
-        printf "  %-24s %s\n" "$directive" "\${current:-unknown}"
+        current=$(awk -v key="${directive,,}" 'tolower($1)==key {print $2; exit}' <<< "$effective")
+        printf "  %-24s %s\n" "$directive" "${current:-unknown}"
     done
     printf "\n1 PermitRootLogin (no/prohibit-password)\n2 PasswordAuthentication (yes/no)\n3 PubkeyAuthentication (yes only)\n4 MaxAuthTries (3/4/5)\n5 LoginGraceTime (30/60)\n6 Port (1-65535)\n0 Cancel\n"
     read -r -p "Choice: " choice || { pause_menu; return; }
@@ -873,7 +873,7 @@ ssh_editor_interactive() {
         0) return ;;
         *) warning "Invalid selection."; pause_menu; return ;;
     esac
-    case "\${directive,,}:\${value,,}" in
+    case "${directive,,}:${value,,}" in
         passwordauthentication:no)
             read -r -p "Verified key login in a separate session? Type YES: " answer || return
             [[ "$answer" == YES ]] || { warning "Not confirmed."; pause_menu; return; }; key_ok=yes ;;
