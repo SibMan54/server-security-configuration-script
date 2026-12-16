@@ -713,10 +713,12 @@ ssh_config_editor_safety_guard() {
                 esac
                 if command -v ufw >/dev/null 2>&1; then
                     ufw_status=$(ufw status 2>/dev/null | head -n1) || return 1
-                    if [[ "$ufw_status" == *active* ]]; then
+                    if [[ "$ufw_status" =~ ^Status:[[:space:]]*active$ ]]; then
                         ufw status 2>/dev/null | awk -v port="$expected" 'tolower($1) == port "/tcp" || tolower($1) == port { found=1 } END { exit !found }' || return 1
-                    else
+                    elif [[ "$ufw_status" =~ ^Status:[[:space:]]*inactive$ ]]; then
                         [[ "$firewall_confirmed" == yes ]] || return 1
+                    else
+                        return 1
                     fi
                 else
                     [[ "$firewall_confirmed" == yes ]] || return 1
