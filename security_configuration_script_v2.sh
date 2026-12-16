@@ -675,7 +675,7 @@ _ssh_config_tree_fingerprint() {
     local config="$1" base_dir record record_type file metadata digest payload=""
     base_dir=$(dirname -- "$config") || return 1
     ssh_config_tree_analyze "$config" "$base_dir" >/dev/null 2>&1 || return 1
-    for record in "\${SSH_CONFIG_TREE_RECORDS[@]}"; do
+    for record in "${SSH_CONFIG_TREE_RECORDS[@]}"; do
         IFS=$'\t' read -r record_type file <<< "$record"
         [[ "$record_type" == FILE ]] || continue
         [[ -f "$file" && ! -L "$file" ]] || return 1
