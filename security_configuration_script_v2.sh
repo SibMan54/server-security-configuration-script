@@ -990,7 +990,8 @@ ssh_editor_interactive() {
         error "sshd and systemctl are required."; pause_menu; return
     fi
     if ! ssh_config_editor_supported "$config" "$dropins"; then
-        local tree_tmp="/tmp/ssh-editor-tree.$"
+        local tree_tmp=""
+        tree_tmp=$(mktemp) || { error "Cannot create a temporary inspection file."; pause_menu; return; }
         if ssh_config_tree_analyze "$config" "$(dirname -- "$config")" > "$tree_tmp" 2>/dev/null &&
            grep -q '^MATCH[[:space:]]' "$tree_tmp"; then
             warning "Match blocks detected. Write operations remain disabled for this configuration."
