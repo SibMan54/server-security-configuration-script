@@ -680,7 +680,18 @@ _ssh_config_tree_fingerprint() {
     base_dir=$(dirname -- "$config") || return 1
     ssh_config_tree_analyze "$config" "$base_dir" >/dev/null 2>&1 || return 1
     for record in "${SSH_CONFIG_TREE_RECORDS[@]}"; do
-        IFS=# 1) lock the target, 2) stage beside it, 3) validate the candidate,
+        IFS=$'\t' read -r record_type file <<< "$record"
+        [[ "$record_type" == FILE ]] || continue
+        [[ -f "$file" && ! -L "$file" ]] || return 1
+        metadata=$(stat -c '%a:%u:%g:%s:%Y:%Z' -- "$file") || return 1
+        digest=$(sha256sum -- "$file" | awk '{print $1}') || return 1
+        payload+="$file"$'\t'"$metadata"$'\t'"$digest"$'\n'
+    done
+    printf '%s' "$payload" | sha256sum | awk '{print $1}'
+}
+
+# Transactional SSH edit:
+# 1) lock the target, 2) stage beside it, 3) validate the candidate,
 # 4) create a persistent metadata-preserving backup, 5) recheck the source,
 # 6) atomically rename the validated candidate over the source.
 # The validator receives the candidate path as its only argument.
