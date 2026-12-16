@@ -869,7 +869,14 @@ ssh_editor_interactive() {
         3) directive=PubkeyAuthentication; value=yes ;;
         4) directive=MaxAuthTries; read -r -p "Value (3/4/5): " value || return; [[ "$value" == 3 || "$value" == 4 || "$value" == 5 ]] || { warning "Invalid value."; pause_menu; return; } ;;
         5) directive=LoginGraceTime; read -r -p "Seconds (30/60): " value || return; [[ "$value" == 30 || "$value" == 60 ]] || { warning "Invalid value."; pause_menu; return; } ;;
-        6) directive=Port; read -r -p "TCP port: " value || return; [[ "$value" =~ ^[0-9]{1,5}$ ]] && (( 10#$value >= 1 && 10#$value <= 65535 )) || { warning "Invalid port."; pause_menu; return; }; value=$((10#$value)) ;;
+        6)
+            directive=Port
+            read -r -p "TCP port: " value || return
+            if [[ ! "$value" =~ ^[0-9]{1,5}$ ]] || (( 10#$value < 1 || 10#$value > 65535 )); then
+                warning "Invalid port."; pause_menu; return
+            fi
+            value=$((10#$value))
+            ;;
         0) return ;;
         *) warning "Invalid selection."; pause_menu; return ;;
     esac
