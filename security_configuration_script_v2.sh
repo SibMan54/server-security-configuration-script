@@ -560,14 +560,14 @@ ssh_config_directive_report() {
 
 # SSH config editor safety helpers. Designed to accept alternate paths for isolated tests.
 ssh_config_editor_supported() {
-    local config="\${1:-/etc/ssh/sshd_config}" dropin_dir="\${2:-/etc/ssh/sshd_config.d}"
+    local config="${1:-/etc/ssh/sshd_config}" dropin_dir="${2:-/etc/ssh/sshd_config.d}"
     local base_dir record record_type
     [[ -f "$config" && ! -L "$config" ]] || return 1
     [[ ! -L "$dropin_dir" ]] || return 1
     if [[ -e "$dropin_dir" && ! -d "$dropin_dir" ]]; then return 1; fi
     base_dir=$(dirname -- "$config") || return 1
     ssh_config_tree_analyze "$config" "$base_dir" >/dev/null 2>&1 || return 1
-    for record in "\${SSH_CONFIG_TREE_RECORDS[@]}"; do
+    for record in "${SSH_CONFIG_TREE_RECORDS[@]}"; do
         IFS=$'\t' read -r record_type _ <<< "$record"
         [[ "$record_type" != MATCH ]] || return 1
     done
