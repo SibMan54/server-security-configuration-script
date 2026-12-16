@@ -559,6 +559,45 @@ ssh_config_directive_report() {
 }
 
 # SSH config editor safety helpers. Designed to accept alternate paths for isolated tests.
+ssh_config_match_context_report() {
+    local config="$1" base_dir="$2" sshd_bin="${3:-sshd}"
+    local user="$4" host="$5" addr="$6"
+    local global_dump context_dump key global_value context_value
+    local -a keys=(permitrootlogin passwordauthentication pubkeyauthentication authenticationmethods maxauthtries logingracetime x11forwarding allowtcpforwarding permittty)
+
+    [[ -f "$config" && ! -L "$config" ]] || return 1
+    ssh_config_tree_analyze "$config" "$base_dir" >/dev/null 2>&1 || return 1
+    "$sshd_bin" -t -f "$config" >/dev/null 2>&1 || return 1
+    global_dump=$(ssh_config_effective_dump "$config" "$sshd_bin") || return 1
+    context_dump=$(ssh_config_effective_dump "$config" "$sshd_bin" "$user" "$host" "$addr") || return 1
+
+    printf 'CONTEXT\tuser=%s\thost=%s\taddr=%s\n' "$user" "$host" "$addr"
+    for key in "${keys[@]}"; do
+        global_value=$(awk -v key="$key" '
+            tolower($1) == key {
+                $1=""
+                sub(/^[[:space:]]+/, "")
+                value = value (value == "" ? "" : ", ") $0
+            }
+            END { print (value == "" ? "unknown" : value) }
+        ' <<< "$global_dump")
+        context_value=$(awk -v key="$key" '
+            tolower($1) == key {
+                $1=""
+                sub(/^[[:space:]]+/, "")
+                value = value (value == "" ? "" : ", ") $0
+            }
+            END { print (value == "" ? "unknown" : value) }
+        ' <<< "$context_dump")
+        printf 'SETTING\t%s\tGLOBAL=%s\tCONTEXT=%s\t' "$key" "$global_value" "$context_value"
+        if [[ "$global_value" == "$context_value" ]]; then
+            printf 'UNCHANGED\n'
+        else
+            printf 'MATCH_OVERRIDE\n'
+        fi
+    done
+}
+
 ssh_config_editor_supported() {
     local config="${1:-/etc/ssh/sshd_config}" dropin_dir="${2:-/etc/ssh/sshd_config.d}"
     local base_dir record record_type
@@ -924,6 +963,20 @@ ssh_config_editor_restore_backup() {
     sshd -t -f "$config"
 }
 
+ssh_editor_match_inspect() {
+    local config="$1" base_dir user host addr
+    base_dir=$(dirname -- "$config") || return 1
+    printf '\nRead-only Match context inspection\n'
+    printf 'This operation only evaluates effective settings; it does not edit files.\n\n'
+    read -r -p "Connection username: " user || return 1
+    read -r -p "Client hostname (as seen by sshd): " host || return 1
+    read -r -p "Client address: " addr || return 1
+    if ! ssh_config_match_context_report "$config" "$base_dir" sshd "$user" "$host" "$addr"; then
+        error "Cannot evaluate this Match context. Check the values and OpenSSH diagnostics."
+        return 1
+    fi
+}
+
 ssh_editor_interactive() {
     show_header
     printf '%b' "${CYAN}INTERACTIVE SSH CONFIGURATION EDITOR${NC}\n\n"
@@ -937,8 +990,17 @@ ssh_editor_interactive() {
         error "sshd and systemctl are required."; pause_menu; return
     fi
     if ! ssh_config_editor_supported "$config" "$dropins"; then
-        warning "Unsupported Include tree or Match block detected."
-        info "Include/drop-in files are supported; Match-based configurations remain read-only. No changes made."; pause_menu; return
+        local tree_tmp="/tmp/ssh-editor-tree.$"
+        if ssh_config_tree_analyze "$config" "$(dirname -- "$config")" > "$tree_tmp" 2>/dev/null &&
+           grep -q '^MATCH[[:space:]]' "$tree_tmp"; then
+            warning "Match blocks detected. Write operations remain disabled for this configuration."
+            ssh_editor_match_inspect "$config" || true
+        else
+            warning "Unsupported Include tree detected."
+            info "No changes made."
+        fi
+        rm -f -- "$tree_tmp"
+        pause_menu; return
     fi
     if ! sshd -t -f "$config"; then error "Current SSH configuration is invalid."; pause_menu; return; fi
     socket_state=$(systemctl show -p ActiveState --value ssh.socket 2>/dev/null) || socket_state=""
