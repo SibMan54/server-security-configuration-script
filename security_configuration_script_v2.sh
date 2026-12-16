@@ -644,33 +644,68 @@ ssh_config_editor_stage() {
 }
 
 ssh_config_editor_stage_global_override() {
-    local config="$1" key="$2" value="$3" candidate="" work="" marker marker_count
+    local config="$1" key="$2" value="$3" candidate="" retained="" original="" output=""
+    local begin="# BEGIN Managed by VPS security configuration script: SSH editor"
+    local end="# END Managed by VPS security configuration script: SSH editor"
+
     [[ -f "$config" && ! -L "$config" ]] || return 1
     [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*$ && "$value" =~ ^[A-Za-z0-9-]+$ ]] || return 1
-    marker="# Managed by VPS security configuration script: SSH editor"
-    marker_count=$(grep -Fxc -- "$marker" "$config" || true)
-    (( marker_count <= 1 )) || return 1
-    candidate=$(mktemp "\${config}.candidate.XXXXXX") || return 1
-    work=$(mktemp "\${config}.work.XXXXXX") || { rm -f -- "$candidate"; return 1; }
-    if ! cp -a -- "$config" "$candidate"; then rm -f -- "$candidate" "$work"; return 1; fi
-    if (( marker_count == 1 )); then
-        if ! awk -v marker="$marker" '$0 == marker { if (getline <= 0) exit 2; next } { print }' "$candidate" > "$work"; then
-            rm -f -- "$candidate" "$work"; return 1
-        fi
-    else
-        if ! cat -- "$candidate" > "$work"; then rm -f -- "$candidate" "$work"; return 1; fi
+    candidate=$(mktemp "${config}.candidate.XXXXXX") || return 1
+    retained=$(mktemp "${config}.retained.XXXXXX") || { rm -f -- "$candidate"; return 1; }
+    original=$(mktemp "${config}.original.XXXXXX") || { rm -f -- "$candidate" "$retained"; return 1; }
+    output=$(mktemp "${config}.output.XXXXXX") || { rm -f -- "$candidate" "$retained" "$original"; return 1; }
+
+    if ! cp -a -- "$config" "$candidate"; then
+        rm -f -- "$candidate" "$retained" "$original" "$output"
+        return 1
     fi
-    if ! { printf '%s\n%s %s\n' "$marker" "$key" "$value"; cat -- "$work"; } > "\${work}.new"; then
-        rm -f -- "$candidate" "$work" "\${work}.new"; return 1
+
+    if ! awk -v begin="$begin" -v end="$end" -v key="$key" -v retained="$retained" -v original="$original" '
+        $0 == begin {
+            if (in_block || seen_begin) exit 2
+            in_block=1
+            seen_begin++
+            next
+        }
+        $0 == end {
+            if (!in_block || seen_end) exit 2
+            in_block=0
+            seen_end++
+            next
+        }
+        in_block {
+            if ($0 !~ /^[A-Za-z][A-Za-z0-9]*[[:space:]]+[A-Za-z0-9-]+[[:space:]]*$/) exit 2
+            field=$1
+            if (tolower(field) != tolower(key)) print $0 >> retained
+            next
+        }
+        { print $0 >> original }
+        END {
+            if (in_block || seen_begin != seen_end) exit 2
+        }
+    ' "$candidate"; then
+        rm -f -- "$candidate" "$retained" "$original" "$output"
+        return 1
     fi
-    if ! cp --attributes-only --preserve=all -- "$config" "\${work}.new" ||
-       ! mv -fT -- "\${work}.new" "$candidate"; then
-        rm -f -- "$candidate" "$work" "\${work}.new"; return 1
+
+    if ! {
+        printf '%s\n' "$begin"
+        cat -- "$retained"
+        printf '%s %s\n' "$key" "$value"
+        printf '%s\n' "$end"
+        cat -- "$original"
+    } > "$output"; then
+        rm -f -- "$candidate" "$retained" "$original" "$output"
+        return 1
     fi
-    rm -f -- "$work"
+    if ! cp --attributes-only --preserve=all -- "$config" "$output" ||
+       ! mv -fT -- "$output" "$candidate"; then
+        rm -f -- "$candidate" "$retained" "$original" "$output"
+        return 1
+    fi
+    rm -f -- "$retained" "$original"
     printf '%s\n' "$candidate"
 }
-
 _ssh_config_tree_fingerprint() {
     local config="$1" base_dir record record_type file metadata digest payload=""
     base_dir=$(dirname -- "$config") || return 1
@@ -862,6 +897,14 @@ ssh_config_editor_transaction() {
 }
 
 
+
+ssh_config_editor_directive_supported() {
+    case "\${1,,}" in
+        permitrootlogin|passwordauthentication|pubkeyauthentication|maxauthtries|logingracetime) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 ssh_config_editor_pending_validator() {
     local current_tree
     current_tree=$(_ssh_config_tree_fingerprint "$SSH_EDITOR_CONFIG_PATH") || return 1
@@ -909,7 +952,7 @@ ssh_editor_interactive() {
         current=$(awk -v key="${directive,,}" 'tolower($1)==key {print $2; exit}' <<< "$effective")
         printf "  %-24s %s\n" "$directive" "${current:-unknown}"
     done
-    printf "\n1 PermitRootLogin (no/prohibit-password)\n2 PasswordAuthentication (yes/no)\n3 PubkeyAuthentication (yes only)\n4 MaxAuthTries (3/4/5)\n5 LoginGraceTime (30/60)\n6 Port (1-65535)\n0 Cancel\n"
+    printf "\n1 PermitRootLogin (no/prohibit-password)\n2 PasswordAuthentication (yes/no)\n3 PubkeyAuthentication (yes only)\n4 MaxAuthTries (3/4/5)\n5 LoginGraceTime (30/60)\n6 Port changes (temporarily disabled)\n0 Cancel\n"
     read -r -p "Choice: " choice || { pause_menu; return; }
     case "$choice" in
         1) directive=PermitRootLogin; read -r -p "Value: " value || return; [[ "$value" == no || "$value" == prohibit-password ]] || { warning "Invalid value."; pause_menu; return; } ;;
@@ -918,12 +961,9 @@ ssh_editor_interactive() {
         4) directive=MaxAuthTries; read -r -p "Value (3/4/5): " value || return; [[ "$value" == 3 || "$value" == 4 || "$value" == 5 ]] || { warning "Invalid value."; pause_menu; return; } ;;
         5) directive=LoginGraceTime; read -r -p "Seconds (30/60): " value || return; [[ "$value" == 30 || "$value" == 60 ]] || { warning "Invalid value."; pause_menu; return; } ;;
         6)
-            directive=Port
-            read -r -p "TCP port: " value || return
-            if [[ ! "$value" =~ ^[0-9]{1,5}$ ]] || (( 10#$value < 1 || 10#$value > 65535 )); then
-                warning "Invalid port."; pause_menu; return
-            fi
-            value=$((10#$value))
+            warning "Port changes are temporarily disabled in the Include-aware editor: Port is multi-valued and needs a dedicated migration of all source files."
+            info "No changes made. Existing SSH listening ports are preserved."
+            pause_menu; return
             ;;
         0) return ;;
         *) warning "Invalid selection."; pause_menu; return ;;
@@ -942,6 +982,7 @@ ssh_editor_interactive() {
             [[ "$answer" == YES ]] || { warning "Not confirmed."; pause_menu; return; }; firewall_ok=yes ;;
     esac
 
+    ssh_config_editor_directive_supported "$directive" || { warning "This directive is not supported by the global override editor."; pause_menu; return; }
     before=$(_ssh_config_file_fingerprint "$config") || { error "Cannot fingerprint configuration."; pause_menu; return; }
     SSH_EDITOR_CONFIG_PATH="$config"
     SSH_EDITOR_TREE_FINGERPRINT=$(_ssh_config_tree_fingerprint "$config") || { error "Cannot fingerprint Include tree."; pause_menu; return; }
