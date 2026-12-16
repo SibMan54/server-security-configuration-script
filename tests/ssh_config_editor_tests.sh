@@ -591,16 +591,25 @@ else
 fi
 GUARD_UFW
     chmod 700 "$guard_bin/systemctl" "$guard_bin/ufw"
-    cat > "$guard_bin/sshd" <<GUARD_SSHD
+    cat > "$guard_bin/sshd" <<'GUARD_SSHD'
 #!/usr/bin/env bash
 if [[ "$1" == -T && "$2" != -f ]]; then printf "port 22\n"; exit 0; fi
 exec /usr/sbin/sshd "$@"
 GUARD_SSHD
     chmod 700 "$guard_bin/sshd"
+    cat > "$guard_bin/id" <<'GUARD_ID'
+#!/usr/bin/env bash
+case "$1" in
+    -u) [[ "${2:-}" == nobody ]] && printf "65534\n" || exit 1 ;;
+    -nG) [[ "${2:-}" == nobody ]] && printf "nobody sudo\n" || exit 1 ;;
+    *) exit 1 ;;
+esac
+GUARD_ID
+    chmod 700 "$guard_bin/id"
     run_ssh_guard() { local test_path="$1"; shift; PATH="$test_path" ssh_config_editor_safety_guard "$@"; }
     password_candidate="$openssh_root/password-no.conf"
     cp -a "$openssh_root/valid.conf" "$password_candidate"
-    printf "PubkeyAuthentication yes\nPasswordAuthentication no\n" >> "$password_candidate"
+    sed -i "s/^PasswordAuthentication yes$/PasswordAuthentication no/" "$password_candidate"
     root_candidate="$openssh_root/root-no.conf"
     cp -a "$openssh_root/valid.conf" "$root_candidate"
     printf "PermitRootLogin no\n" >> "$root_candidate"
