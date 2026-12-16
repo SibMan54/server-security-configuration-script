@@ -158,6 +158,14 @@ assert_contains "managed override appears before Include" "PasswordAuthenticatio
 assert_contains "original Include remains in main config" "Include sshd_config.d/*.conf" "$include_candidate"
 assert_contains "drop-in source remains unchanged" "PasswordAuthentication yes" "$include_editor_root/sshd_config.d/50-cloud.conf"
 
+include_candidate_second=$(ssh_config_editor_stage_global_override "$include_candidate" PermitRootLogin no)
+assert_true "second managed override stages successfully" test -f "$include_candidate_second"
+assert_contains "second managed override is retained" "PermitRootLogin no" "$include_candidate_second"
+assert_contains "first managed override is retained" "PasswordAuthentication no" "$include_candidate_second"
+assert_true "managed block has one begin marker" test "$(grep -Fc "# BEGIN Managed by VPS security configuration script: SSH editor" "$include_candidate_second")" -eq 1
+assert_true "managed block has one end marker" test "$(grep -Fc "# END Managed by VPS security configuration script: SSH editor" "$include_candidate_second")" -eq 1
+assert_true "Port is excluded from global override editor" ! ssh_config_editor_directive_supported Port
+
 # Effective configuration queries are delegated to OpenSSH, including optional Match context.
 fake_sshd="$TEST_ROOT/fake-sshd"
 fake_sshd_args="$TEST_ROOT/fake-sshd-args"
