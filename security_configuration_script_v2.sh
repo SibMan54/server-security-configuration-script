@@ -731,7 +731,7 @@ ssh_config_editor_safety_guard() {
 }
 
 ssh_config_editor_transaction() {
-    local config="$1" key="$2" value="$3" validator="$4"
+    local config="$1" key="$2" value="$3" validator="$4" expected_before="${5:-}"
     local candidate="" backup="" lock_file="" before="" after="" dir
     local lock_fd
 
@@ -758,6 +758,11 @@ ssh_config_editor_transaction() {
     before=$(_ssh_config_file_fingerprint "$config") || {
         flock -u "$lock_fd"; exec {lock_fd}>&-; return 1;
     }
+    if [[ -n "$expected_before" && "$before" != "$expected_before" ]]; then
+        flock -u "$lock_fd"
+        exec {lock_fd}>&-
+        return 1
+    fi
     candidate=$(ssh_config_editor_stage "$config" "$key" "$value") || {
         flock -u "$lock_fd"; exec {lock_fd}>&-; return 1;
     }
@@ -804,10 +809,134 @@ ssh_config_editor_transaction() {
         return 1
     fi
 
+    SSH_CONFIG_LAST_BACKUP="$backup"
     flock -u "$lock_fd"
     exec {lock_fd}>&-
     printf 'SSH configuration backup: %s\n' "$backup" >&2
     return 0
+}
+
+
+ssh_config_editor_pending_validator() {
+    ssh_config_editor_safety_guard "$1" "$SSH_EDITOR_PENDING_DIRECTIVE" "$SSH_EDITOR_PENDING_VALUE" \
+        "$SSH_EDITOR_KEY_CONFIRMED" "$SSH_EDITOR_ADMIN_CONFIRMED" \
+        "$SSH_EDITOR_FIREWALL_CONFIRMED" "$SSH_EDITOR_SSHD_BIN" "$SSH_EDITOR_ADMIN_USER"
+}
+
+ssh_config_editor_restore_backup() {
+    local config="$1" backup="$2" tmp
+    [[ -f "$backup" && ! -L "$backup" && -f "$config" && ! -L "$config" ]] || return 1
+    tmp=$(mktemp "\${config}.rollback.XXXXXX") || return 1
+    if ! cp -a -- "$backup" "$tmp" || ! mv -fT -- "$tmp" "$config"; then
+        rm -f -- "$tmp"; return 1
+    fi
+    sshd -t -f "$config"
+}
+
+ssh_editor_interactive() {
+    show_header
+    printf '%b' "\${CYAN}INTERACTIVE SSH CONFIGURATION EDITOR\${NC}\n\n"
+    local config="/etc/ssh/sshd_config" dropins="/etc/ssh/sshd_config.d"
+    local effective directive value current choice candidate before answer
+    local key_ok=no admin_ok=no firewall_ok=no admin_user=""
+    local socket_state service_name="" rollback_ok=yes diff_status backup
+
+    if (( EUID != 0 )); then error "Run as root to edit SSH configuration."; pause_menu; return; fi
+    if ! command -v sshd >/dev/null 2>&1 || ! command -v systemctl >/dev/null 2>&1; then
+        error "sshd and systemctl are required."; pause_menu; return
+    fi
+    if ! ssh_config_editor_supported "$config" "$dropins"; then
+        warning "Include, Match, or drop-in files detected. This editor supports only a simple global configuration."
+        info "No changes made; complex layouts remain read-only."; pause_menu; return
+    fi
+    if ! sshd -t -f "$config"; then error "Current SSH configuration is invalid."; pause_menu; return; fi
+    socket_state=$(systemctl show -p ActiveState --value ssh.socket 2>/dev/null) || socket_state=""
+    if [[ "$socket_state" != inactive ]]; then
+        warning "ssh.socket is active or its state is unknown (\${socket_state:-unknown}); editing is blocked."
+        pause_menu; return
+    fi
+    effective=$(sshd -T -f "$config" 2>/dev/null) || { error "Cannot read effective SSH settings."; pause_menu; return; }
+    printf "Current effective settings:\n"
+    for directive in PermitRootLogin PasswordAuthentication PubkeyAuthentication MaxAuthTries LoginGraceTime Port; do
+        current=$(awk -v key="\${directive,,}" 'tolower($1)==key {print $2; exit}' <<< "$effective")
+        printf "  %-24s %s\n" "$directive" "\${current:-unknown}"
+    done
+    printf "\n1 PermitRootLogin (no/prohibit-password)\n2 PasswordAuthentication (yes/no)\n3 PubkeyAuthentication (yes only)\n4 MaxAuthTries (3/4/5)\n5 LoginGraceTime (30/60)\n6 Port (1-65535)\n0 Cancel\n"
+    read -r -p "Choice: " choice || { pause_menu; return; }
+    case "$choice" in
+        1) directive=PermitRootLogin; read -r -p "Value: " value || return; [[ "$value" == no || "$value" == prohibit-password ]] || { warning "Invalid value."; pause_menu; return; } ;;
+        2) directive=PasswordAuthentication; read -r -p "Value (yes/no): " value || return; [[ "$value" == yes || "$value" == no ]] || { warning "Invalid value."; pause_menu; return; } ;;
+        3) directive=PubkeyAuthentication; value=yes ;;
+        4) directive=MaxAuthTries; read -r -p "Value (3/4/5): " value || return; [[ "$value" == 3 || "$value" == 4 || "$value" == 5 ]] || { warning "Invalid value."; pause_menu; return; } ;;
+        5) directive=LoginGraceTime; read -r -p "Seconds (30/60): " value || return; [[ "$value" == 30 || "$value" == 60 ]] || { warning "Invalid value."; pause_menu; return; } ;;
+        6) directive=Port; read -r -p "TCP port: " value || return; [[ "$value" =~ ^[0-9]{1,5}$ ]] && (( 10#$value >= 1 && 10#$value <= 65535 )) || { warning "Invalid port."; pause_menu; return; }; value=$((10#$value)) ;;
+        0) return ;;
+        *) warning "Invalid selection."; pause_menu; return ;;
+    esac
+    case "\${directive,,}:\${value,,}" in
+        passwordauthentication:no)
+            read -r -p "Verified key login in a separate session? Type YES: " answer || return
+            [[ "$answer" == YES ]] || { warning "Not confirmed."; pause_menu; return; }; key_ok=yes ;;
+        permitrootlogin:no)
+            read -r -p "Existing sudo/wheel administrator username: " admin_user || return
+            [[ -n "$admin_user" ]] || { warning "Username required."; pause_menu; return; }
+            read -r -p "Confirmed this account can administer the server? Type YES: " answer || return
+            [[ "$answer" == YES ]] || { warning "Not confirmed."; pause_menu; return; }; admin_ok=yes ;;
+        port:*)
+            read -r -p "Confirmed target TCP port is allowed by firewall policy? Type YES: " answer || return
+            [[ "$answer" == YES ]] || { warning "Not confirmed."; pause_menu; return; }; firewall_ok=yes ;;
+    esac
+
+    before=$(_ssh_config_file_fingerprint "$config") || { error "Cannot fingerprint configuration."; pause_menu; return; }
+    candidate=$(ssh_config_editor_stage "$config" "$directive" "$value") || { error "Cannot stage change."; pause_menu; return; }
+    SSH_EDITOR_PENDING_DIRECTIVE="$directive"
+    SSH_EDITOR_PENDING_VALUE="$value"
+    SSH_EDITOR_KEY_CONFIRMED="$key_ok"
+    SSH_EDITOR_ADMIN_CONFIRMED="$admin_ok"
+    SSH_EDITOR_FIREWALL_CONFIRMED="$firewall_ok"
+    SSH_EDITOR_SSHD_BIN=sshd
+    SSH_EDITOR_ADMIN_USER="$admin_user"
+    if ! ssh_config_editor_pending_validator "$candidate"; then
+        rm -f -- "$candidate"
+        error "Safety or effective-value validation failed; no changes made."; pause_menu; return
+    fi
+    printf "\nProposed change:\n"
+    if diff -u -- "$config" "$candidate"; then :; else
+        diff_status=$?
+        if (( diff_status > 1 )); then rm -f -- "$candidate"; error "Diff failed."; pause_menu; return; fi
+    fi
+    rm -f -- "$candidate"
+    read -r -p "Type APPLY to back up, commit, and reload SSH: " answer || return
+    if [[ "$answer" != APPLY ]]; then info "Cancelled; no changes made."; pause_menu; return; fi
+    if [[ "$(_ssh_config_file_fingerprint "$config")" != "$before" ]]; then
+        error "Configuration changed after preview; reopen the editor."; pause_menu; return
+    fi
+    SSH_CONFIG_LAST_BACKUP=""
+    if ! ssh_config_editor_transaction "$config" "$directive" "$value" ssh_config_editor_pending_validator "$before"; then
+        error "Transaction failed; no change was committed."; pause_menu; return
+    fi
+    backup="$SSH_CONFIG_LAST_BACKUP"
+    if ! sshd -t -f "$config"; then rollback_ok=no; fi
+    if [[ "$rollback_ok" == yes ]]; then
+        if systemctl show -p LoadState --value ssh.service 2>/dev/null | grep -qx loaded; then service_name=ssh
+        elif systemctl show -p LoadState --value sshd.service 2>/dev/null | grep -qx loaded; then service_name=sshd
+        else service_name=""; fi
+        if [[ -z "$service_name" ]] || ! systemctl reload "$service_name"; then rollback_ok=no; fi
+    fi
+    if [[ "$rollback_ok" != yes ]]; then
+        error "Post-apply validation or reload failed; rolling back."
+        if ssh_config_editor_restore_backup "$config" "$backup"; then
+            if [[ -n "$service_name" ]]; then systemctl reload "$service_name" || warning "File restored but reload failed; inspect SSH service."; fi
+            warning "Original file restored from $backup"
+        else
+            error "CRITICAL: rollback failed. Restore manually from $backup"
+        fi
+        pause_menu; return
+    fi
+    success "SSH setting applied and service reloaded."
+    info "Backup: $backup"
+    log_action "SSH directive changed: $directive=$value; backup=$backup"
+    pause_menu
 }
 
 ssh_editor_safe_mode() {
@@ -880,7 +1009,7 @@ ssh_configuration_menu() {
         printf "3. Inspect user authorized_keys (root included)\n"
         printf "4. Inspect server Host Keys\n"
         printf "5. Editor preflight (read-only)\n"
-        printf "6. Apply interactive SSH hardening\n"
+        printf "6. Interactive SSH configuration editor\n"
         printf "7. Create SSH configuration backup\n\n"
         separator
         printf "0. Back\n\n"
@@ -891,7 +1020,7 @@ ssh_configuration_menu() {
             3) ssh_keys_audit_screen ;;
             4) ssh_hostkeys_screen ;;
             5) ssh_editor_safe_mode ;;
-            6) ssh_hardening_profile_preview ;;
+            6) ssh_editor_interactive ;;
             7) ssh_backup_configs ;;
             0) return ;;
             *) warning "Invalid selection."; sleep 1 ;;
