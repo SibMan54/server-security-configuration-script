@@ -679,8 +679,8 @@ ssh_config_validate_openssh_setting() {
 
 # Refuse risky SSH changes unless the required access and network safeguards are confirmed.
 ssh_config_editor_safety_guard() {
-    local candidate="$1" directive="$2" expected="$3" key_confirmed="${4:-no}" admin_confirmed="${5:-no}" firewall_confirmed="${6:-no}" sshd_bin="${7:-sshd}"
-    local effective pubkey current_port new_port ufw_status
+    local candidate="$1" directive="$2" expected="$3" key_confirmed="${4:-no}" admin_confirmed="${5:-no}" firewall_confirmed="${6:-no}" sshd_bin="${7:-sshd}" admin_user="${8:-}"
+    local effective pubkey current_port new_port ufw_status socket_state admin_uid
 
     ssh_config_validate_openssh_candidate "$candidate" "$sshd_bin" || return 1
     effective=$("$sshd_bin" -T -f "$candidate") || return 1
@@ -692,7 +692,9 @@ ssh_config_editor_safety_guard() {
             [[ "${pubkey,,}" == yes ]] || return 1
             ;;
         permitrootlogin:no)
-            [[ "$admin_confirmed" == yes ]] || return 1
+            [[ "$admin_confirmed" == yes && -n "$admin_user" ]] || return 1
+            admin_uid=$(id -u -- "$admin_user" 2>/dev/null) || return 1
+            [[ "$admin_uid" =~ ^[0-9]+$ && "$admin_uid" != 0 ]] || return 1
             ;;
         port:*)
             [[ "$expected" =~ ^[0-9]{1,5}$ ]] || return 1
@@ -701,7 +703,12 @@ ssh_config_editor_safety_guard() {
             current_port=$(sshd -T 2>/dev/null | awk '$1 == "port" { print $2; exit }') || current_port=""
             if [[ "$current_port" != "$expected" ]]; then
                 command -v systemctl >/dev/null 2>&1 || return 1
-                systemctl is-active --quiet ssh.socket 2>/dev/null && return 1
+                socket_state=$(systemctl show -p ActiveState --value ssh.socket 2>/dev/null) || return 1
+                case "$socket_state" in
+                    inactive) ;;
+                    active) return 1 ;;
+                    *) return 1 ;;
+                esac
                 if command -v ufw >/dev/null 2>&1; then
                     ufw_status=$(ufw status 2>/dev/null | head -n1) || return 1
                     if [[ "$ufw_status" == *active* ]]; then
