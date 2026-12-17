@@ -559,6 +559,94 @@ ssh_config_directive_report() {
 }
 
 # SSH config editor safety helpers. Designed to accept alternate paths for isolated tests.
+ssh_config_match_user_supported() {
+    local config="$1" user="$2"
+    [[ -f "$config" && ! -L "$config" ]] || return 1
+    [[ "$user" =~ ^[A-Za-z_][A-Za-z0-9_.-]*[$]?$ ]] || return 1
+    awk -v user="$user" '
+        {
+            line=$0
+            sub(/[[:space:]]*#.*/, "", line)
+            if (line ~ /^[[:space:]]*$/) next
+            n=split(line, fields, /[[:space:]]+/)
+            first=tolower(fields[1])
+            if (first == "include") invalid=1
+            if (first == "match") {
+                matches++
+                if (n != 3 || tolower(fields[2]) != "user" || fields[3] != user) invalid=1
+            }
+        }
+        END { if (invalid || matches != 1) exit 1 }
+    ' "$config"
+}
+
+# Stage one exact Match User block in a standalone file. Include trees and
+# compound/wildcard Match criteria deliberately remain outside this first safe subset.
+ssh_config_match_user_stage() {
+    local config="$1" user="$2" key="$3" value="$4"
+    local candidate="" output=""
+    [[ -f "$config" && ! -L "$config" ]] || return 1
+    ssh_config_match_user_supported "$config" "$user" || return 1
+    ssh_config_editor_directive_supported "$key" || return 1
+    [[ "$value" =~ ^[A-Za-z0-9-]+$ ]] || return 1
+
+    candidate=$(mktemp "\${config}.match-candidate.XXXXXX") || return 1
+    output=$(mktemp "\${config}.match-output.XXXXXX") || { rm -f -- "$candidate"; return 1; }
+    if ! cp -a -- "$config" "$candidate"; then
+        rm -f -- "$candidate" "$output"
+        return 1
+    fi
+
+    if ! awk -v user="$user" -v key="$key" -v value="$value" '
+        function is_target_match(line, fields, n) {
+            n=split(line, fields, /[[:space:]]+/)
+            return n == 3 && tolower(fields[1]) == "match" &&
+                   tolower(fields[2]) == "user" && fields[3] == user
+        }
+        {
+            raw=$0
+            clean=raw
+            sub(/[[:space:]]*#.*/, "", clean)
+            trimmed=clean
+            sub(/^[[:space:]]+/, "", trimmed)
+            if (tolower(substr(trimmed,1,5)) == "match" &&
+                (trimmed ~ /^match[[:space:]]/ || trimmed ~ /^MATCH[[:space:]]/)) {
+                if (in_target && !changed) {
+                    print key, value
+                    changed=1
+                }
+                in_target=is_target_match(trimmed)
+                if (in_target) target_count++
+                print raw
+                next
+            }
+            if (in_target && trimmed != "") {
+                split(trimmed, fields, /[[:space:]]+/)
+                if (tolower(fields[1]) == tolower(key)) {
+                    if (directive_count++) exit 2
+                    print key, value
+                    changed=1
+                    next
+                }
+            }
+            print raw
+        }
+        END {
+            if (in_target && !changed) print key, value
+            if (target_count != 1 || directive_count > 1) exit 2
+        }
+    ' "$candidate" > "$output"; then
+        rm -f -- "$candidate" "$output"
+        return 1
+    fi
+    if ! cp --attributes-only --preserve=all -- "$candidate" "$output" ||
+       ! mv -fT -- "$output" "$candidate"; then
+        rm -f -- "$candidate" "$output"
+        return 1
+    fi
+    printf '%s\n' "$candidate"
+}
+
 ssh_config_match_context_report() {
     local config="$1" base_dir="$2" sshd_bin="${3:-sshd}"
     local user="$4" host="$5" addr="$6"
