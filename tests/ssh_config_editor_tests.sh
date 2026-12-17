@@ -383,6 +383,8 @@ if command -v sshd >/dev/null 2>&1; then
 
     # Match User updates use the same guarded atomic transaction path.
     SSH_MATCH_EDIT_USER=alice
+    SSH_MATCH_EDIT_CRITERIA="User alice"
+    SSH_MATCH_EDIT_SOURCE_CONFIG="$match_user_config"
     SSH_MATCH_EDIT_HOST=localhost
     SSH_MATCH_EDIT_ADDR=127.0.0.1
     SSH_MATCH_EDIT_DIRECTIVE=PasswordAuthentication
@@ -401,6 +403,8 @@ if command -v sshd >/dev/null 2>&1; then
     assert_true "Match User transaction creates backup" test -f "$match_user_backup"
     assert_contains "Match User backup contains original value" "PasswordAuthentication yes" "$match_user_backup"
     SSH_MATCH_EDIT_USER=""
+    SSH_MATCH_EDIT_CRITERIA=""
+    SSH_MATCH_EDIT_SOURCE_CONFIG=""
     SSH_MATCH_EDIT_HOST=""
     SSH_MATCH_EDIT_ADDR=""
     SSH_MATCH_EDIT_DIRECTIVE=""
