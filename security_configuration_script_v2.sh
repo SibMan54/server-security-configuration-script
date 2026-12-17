@@ -1196,18 +1196,82 @@ ssh_config_editor_pending_validator() {
 }
 
 ssh_config_editor_restore_backup() {
-    local config="$1" backup="$2" tmp
+    local config="$1" backup="$2" sshd_bin="${3:-sshd}" tmp
     [[ -f "$backup" && ! -L "$backup" && -f "$config" && ! -L "$config" ]] || return 1
-    tmp=$(mktemp "${config}.rollback.XXXXXX") || return 1
-    if ! cp -a -- "$backup" "$tmp" || ! mv -fT -- "$tmp" "$config"; then
-        rm -f -- "$tmp"; return 1
+    command -v "$sshd_bin" >/dev/null 2>&1 || [[ -x "$sshd_bin" ]] || return 1
+
+    # Validate the recovery point before replacing the current configuration.
+    if ! ssh_config_validate_openssh_candidate "$backup" "$sshd_bin"; then
+        printf 'CRITICAL: recovery backup failed sshd validation; current file was not replaced. Backup: %s\\n' "$backup" >&2
+        return 1
     fi
-    sshd -t -f "$config"
+
+    tmp=$(mktemp "${config}.rollback.XXXXXX") || return 1
+    if ! cp -a -- "$backup" "$tmp"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+    if ! mv -fT -- "$tmp" "$config"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+    if ! ssh_config_validate_openssh_candidate "$config" "$sshd_bin"; then
+        printf 'CRITICAL: backup was copied into place but restored path failed validation: %s\\n' "$config" >&2
+        return 2
+    fi
+    return 0
+}
+
+# Post-apply validation and service reload shared by both SSH editor modes.
+# Return codes: 0=applied and reloaded, 1=original restored, 2=manual intervention required.
+ssh_config_editor_finalize_apply() {
+    local config="$1" backup="$2" sshd_bin="${3:-sshd}" service_name=""
+
+    if ! ssh_config_validate_openssh_candidate "$config" "$sshd_bin"; then
+        if ssh_config_editor_restore_backup "$config" "$backup" "$sshd_bin"; then
+            printf 'ERROR: post-apply sshd validation failed. Original configuration restored; recovery copy retained at %s\\n' "$backup" >&2
+            return 1
+        fi
+        printf 'CRITICAL: post-apply sshd validation failed and automatic rollback was unsuccessful. Restore manually from %s\\n' "$backup" >&2
+        return 2
+    fi
+
+    if systemctl show -p LoadState --value ssh.service 2>/dev/null | grep -qx loaded; then
+        service_name=ssh
+    elif systemctl show -p LoadState --value sshd.service 2>/dev/null | grep -qx loaded; then
+        service_name=sshd
+    fi
+
+    if [[ -z "$service_name" ]]; then
+        if ssh_config_editor_restore_backup "$config" "$backup" "$sshd_bin"; then
+            printf 'ERROR: no reloadable SSH service was detected. Original configuration restored; backup retained at %s\\n' "$backup" >&2
+            return 1
+        fi
+        printf 'CRITICAL: no reloadable SSH service was detected and rollback failed. Restore manually from %s\\n' "$backup" >&2
+        return 2
+    fi
+
+    if systemctl reload "$service_name"; then
+        return 0
+    fi
+
+    if ! ssh_config_editor_restore_backup "$config" "$backup" "$sshd_bin"; then
+        printf 'CRITICAL: SSH reload failed and automatic rollback failed. Restore manually from %s\\n' "$backup" >&2
+        return 2
+    fi
+
+    if systemctl reload "$service_name"; then
+        printf 'ERROR: SSH reload failed. Original configuration was restored and reloaded; backup retained at %s\\n' "$backup" >&2
+        return 1
+    fi
+
+    printf 'CRITICAL: original configuration was restored, but SSH service reload also failed. Inspect %s and service %s; backup: %s\\n' "$config" "$service_name" "$backup" >&2
+    return 2
 }
 
 ssh_editor_match_user_interactive() {
     local config="$1" base_dir user host addr directive value choice report candidate before answer backup
-    local criteria_choice cidr service_name="" rollback_ok=yes
+    local criteria_choice cidr
     base_dir=$(dirname -- "$config") || return 1
     printf '\nMATCH CONDITION EDITOR — LIMITED MODE\n'
     warning "Only one exact Match block in the main file is supported. Include, wildcard, negation, IPv6 and compound conditions beyond User+Address are refused."
@@ -1305,21 +1369,8 @@ ssh_editor_match_user_interactive() {
         return 1
     fi
     backup="$SSH_CONFIG_LAST_BACKUP"
-    if ! sshd -t -f "$config"; then rollback_ok=no; fi
-    if [[ "$rollback_ok" == yes ]]; then
-        if systemctl show -p LoadState --value ssh.service 2>/dev/null | grep -qx loaded; then service_name=ssh
-        elif systemctl show -p LoadState --value sshd.service 2>/dev/null | grep -qx loaded; then service_name=sshd
-        else service_name=""; fi
-        if [[ -z "$service_name" ]] || ! systemctl reload "$service_name"; then rollback_ok=no; fi
-    fi
-    if [[ "$rollback_ok" != yes ]]; then
-        error "Post-apply validation or reload failed; rolling back."
-        if ssh_config_editor_restore_backup "$config" "$backup"; then
-            if [[ -n "$service_name" ]]; then systemctl reload "$service_name" || warning "File restored but reload failed; inspect SSH service."; fi
-            warning "Original file restored from $backup"
-        else
-            error "CRITICAL: rollback failed. Restore manually from $backup"
-        fi
+    if ! ssh_config_editor_finalize_apply "$config" "$backup" "${SSH_EDITOR_SSHD_BIN:-sshd}"; then
+        error "Match condition post-apply processing did not complete successfully."
         return 1
     fi
     success "Match condition setting applied and SSH service reloaded."
@@ -1355,7 +1406,7 @@ ssh_editor_interactive() {
     local config="/etc/ssh/sshd_config" dropins="/etc/ssh/sshd_config.d"
     local effective directive value current choice candidate before answer
     local key_ok=no admin_ok=no firewall_ok=no admin_user=""
-    local socket_state service_name="" rollback_ok=yes diff_status backup
+    local socket_state diff_status backup
 
     if (( EUID != 0 )); then error "Run as root to edit SSH configuration."; pause_menu; return; fi
     if ! command -v sshd >/dev/null 2>&1 || ! command -v systemctl >/dev/null 2>&1; then
@@ -1449,21 +1500,8 @@ ssh_editor_interactive() {
         error "Transaction failed; no change was committed."; pause_menu; return
     fi
     backup="$SSH_CONFIG_LAST_BACKUP"
-    if ! sshd -t -f "$config"; then rollback_ok=no; fi
-    if [[ "$rollback_ok" == yes ]]; then
-        if systemctl show -p LoadState --value ssh.service 2>/dev/null | grep -qx loaded; then service_name=ssh
-        elif systemctl show -p LoadState --value sshd.service 2>/dev/null | grep -qx loaded; then service_name=sshd
-        else service_name=""; fi
-        if [[ -z "$service_name" ]] || ! systemctl reload "$service_name"; then rollback_ok=no; fi
-    fi
-    if [[ "$rollback_ok" != yes ]]; then
-        error "Post-apply validation or reload failed; rolling back."
-        if ssh_config_editor_restore_backup "$config" "$backup"; then
-            if [[ -n "$service_name" ]]; then systemctl reload "$service_name" || warning "File restored but reload failed; inspect SSH service."; fi
-            warning "Original file restored from $backup"
-        else
-            error "CRITICAL: rollback failed. Restore manually from $backup"
-        fi
+    if ! ssh_config_editor_finalize_apply "$config" "$backup" "${SSH_EDITOR_SSHD_BIN:-sshd}"; then
+        error "SSH post-apply processing did not complete successfully."
         pause_menu; return
     fi
     success "SSH setting applied and service reloaded."
