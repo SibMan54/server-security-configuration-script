@@ -927,6 +927,92 @@ OPENSSH_PORT
     printf "# intentionally modified after backup\n" >> "$rollback_config"
     assert_true "rollback helper restores validated backup" ssh_config_editor_restore_backup "$rollback_config" "$rollback_backup"
     assert_true "rollback restores exact original bytes" cmp -s "$rollback_config" "$rollback_backup"
+
+    # Post-apply validation failure: restore the verified original file without reloading.
+    finalize_root="$openssh_root/finalize-recovery"
+    mkdir -p "$finalize_root"
+    finalize_invalid="$finalize_root/postapply-invalid.conf"
+    finalize_invalid_backup="$finalize_root/postapply-invalid.backup"
+    cp -a -- "$openssh_root/valid.conf" "$finalize_invalid"
+    cp -a -- "$finalize_invalid" "$finalize_invalid_backup"
+    printf 'DefinitelyNotAnSSHDirective yes\n' >> "$finalize_invalid"
+    assert_false "post-apply validation failure reports recovered state" ssh_config_editor_finalize_apply "$finalize_invalid" "$finalize_invalid_backup" "$(command -v sshd)"
+    assert_true "post-apply validation failure restores original bytes" cmp -s "$finalize_invalid" "$finalize_invalid_backup"
+    assert_true "post-apply validation failure retains backup" test -f "$finalize_invalid_backup"
+    assert_true "restored config passes real sshd validation" ssh_config_validate_openssh_candidate "$finalize_invalid" "$(command -v sshd)"
+
+    # Reload failure: first reload fails, rollback restores the original file, second reload succeeds.
+    finalize_reload="$finalize_root/reload-failure.conf"
+    finalize_reload_backup="$finalize_root/reload-failure.backup"
+    cp -a -- "$openssh_root/valid.conf" "$finalize_reload_backup"
+    cp -a -- "$openssh_root/valid.conf" "$finalize_reload"
+    sed -i 's/^PasswordAuthentication yes$/PasswordAuthentication no/' "$finalize_reload"
+    finalize_bin="$finalize_root/bin"
+    mkdir -p "$finalize_bin"
+    finalize_reload_count="$finalize_root/reload-count"
+    cat > "$finalize_bin/systemctl" <<'FINALIZE_SYSTEMCTL'
+#!/usr/bin/env bash
+case "$1" in
+    show)
+        printf 'loaded\n'
+        ;;
+    reload)
+        count=0
+        [[ ! -f "$SSH_FINALIZE_RELOAD_COUNT" ]] || read -r count < "$SSH_FINALIZE_RELOAD_COUNT"
+        ((count+=1))
+        printf '%s\n' "$count" > "$SSH_FINALIZE_RELOAD_COUNT"
+        [[ "$count" -ne 1 ]]
+        ;;
+    *)
+        exit 1
+        ;;
+esac
+FINALIZE_SYSTEMCTL
+    chmod 700 "$finalize_bin/systemctl"
+    SSH_FINALIZE_RELOAD_COUNT="$finalize_reload_count" PATH="$finalize_bin:$PATH" \
+        assert_false "reload failure with successful rollback is reported" \
+        ssh_config_editor_finalize_apply "$finalize_reload" "$finalize_reload_backup" "$(command -v sshd)"
+    assert_true "reload failure restores original bytes" cmp -s "$finalize_reload" "$finalize_reload_backup"
+    assert_true "reload failure retains recovery backup" test -f "$finalize_reload_backup"
+    assert_true "restored file is valid after reload failure" ssh_config_validate_openssh_candidate "$finalize_reload" "$(command -v sshd)"
+    assert_true "restored service reload is retried" test "$(<"$finalize_reload_count")" -eq 2
+
+    # Rollback failure: an invalid recovery backup must never overwrite the applied file.
+    finalize_rollback_fail="$finalize_root/rollback-failure.conf"
+    finalize_bad_backup="$finalize_root/rollback-failure.bad-backup"
+    cp -a -- "$openssh_root/valid.conf" "$finalize_rollback_fail"
+    sed -i 's/^PasswordAuthentication yes$/PasswordAuthentication no/' "$finalize_rollback_fail"
+    cp -a -- "$openssh_root/valid.conf" "$finalize_bad_backup"
+    printf 'DefinitelyNotAnSSHDirective yes\n' >> "$finalize_bad_backup"
+    finalize_fail_bin="$finalize_root/fail-bin"
+    mkdir -p "$finalize_fail_bin"
+    cat > "$finalize_fail_bin/systemctl" <<'FINALIZE_SYSTEMCTL_FAIL'
+#!/usr/bin/env bash
+case "$1" in
+    show) printf 'loaded\n' ;;
+    reload) exit 1 ;;
+    *) exit 1 ;;
+esac
+FINALIZE_SYSTEMCTL_FAIL
+    chmod 700 "$finalize_fail_bin/systemctl"
+    finalize_applied_before=$(sha256sum "$finalize_rollback_fail")
+    FINALIZE_SYSTEMCTL_FAIL=yes PATH="$finalize_fail_bin:$PATH" \
+        assert_false "invalid backup causes manual-intervention status" \
+        ssh_config_editor_finalize_apply "$finalize_rollback_fail" "$finalize_bad_backup" "$(command -v sshd)"
+    assert_true "failed rollback does not overwrite applied config" test "$(sha256sum "$finalize_rollback_fail")" = "$finalize_applied_before"
+    assert_true "failed rollback preserves recovery backup" test -f "$finalize_bad_backup"
+    assert_true "failed rollback leaves applied config syntactically valid" ssh_config_validate_openssh_candidate "$finalize_rollback_fail" "$(command -v sshd)"
+
+    # File rollback may succeed even when reloading the restored service fails again.
+    finalize_second_reload="$finalize_root/second-reload-failure.conf"
+    finalize_second_backup="$finalize_root/second-reload-failure.backup"
+    cp -a -- "$openssh_root/valid.conf" "$finalize_second_backup"
+    cp -a -- "$openssh_root/valid.conf" "$finalize_second_reload"
+    sed -i 's/^PasswordAuthentication yes$/PasswordAuthentication no/' "$finalize_second_reload"
+    assert_false "second reload failure requests manual service inspection" \
+        env PATH="$finalize_fail_bin:$PATH" ssh_config_editor_finalize_apply "$finalize_second_reload" "$finalize_second_backup" "$(command -v sshd)"
+    assert_true "second reload failure still restores original file" cmp -s "$finalize_second_reload" "$finalize_second_backup"
+    assert_true "second reload failure retains backup" test -f "$finalize_second_backup"
 else
     printf 'FAIL: OpenSSH candidate validation requires sshd\n'
     ((fail+=1))
