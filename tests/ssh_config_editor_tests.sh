@@ -18,6 +18,12 @@ assert_false() {
  local name="$1"; shift
  if "$@"; then printf 'FAIL: %s\n' "$name"; ((fail+=1)); else printf 'PASS: %s\n' "$name"; ((pass+=1)); fi
 }
+assert_status() {
+ local expected="$1" name="$2" actual
+ shift 2
+ if "$@"; then actual=0; else actual=$?; fi
+ if [[ "$actual" == "$expected" ]]; then printf 'PASS: %s (status %s)\n' "$name" "$actual"; ((pass+=1)); else printf 'FAIL: %s (expected %s, got %s)\n' "$name" "$expected" "$actual"; ((fail+=1)); fi
+}
 assert_contains() {
  local name="$1" expected="$2" file="$3"
  if grep -Fq -- "$expected" "$file"; then printf 'PASS: %s\n' "$name"; ((pass+=1)); else printf 'FAIL: %s\n' "$name"; ((fail+=1)); fi
@@ -936,7 +942,8 @@ OPENSSH_PORT
     cp -a -- "$openssh_root/valid.conf" "$finalize_invalid"
     cp -a -- "$finalize_invalid" "$finalize_invalid_backup"
     printf 'DefinitelyNotAnSSHDirective yes\n' >> "$finalize_invalid"
-    assert_false "post-apply validation failure reports recovered state" ssh_config_editor_finalize_apply "$finalize_invalid" "$finalize_invalid_backup" "$(command -v sshd)"
+    finalize_invalid_applied=$(_ssh_config_file_fingerprint "$finalize_invalid")
+    assert_false "post-apply validation failure reports recovered state" ssh_config_editor_finalize_apply "$finalize_invalid" "$finalize_invalid_backup" "$(command -v sshd)" "$finalize_invalid_applied"
     assert_true "post-apply validation failure restores original bytes" cmp -s "$finalize_invalid" "$finalize_invalid_backup"
     assert_true "post-apply validation failure retains backup" test -f "$finalize_invalid_backup"
     assert_true "restored config passes real sshd validation" ssh_config_validate_openssh_candidate "$finalize_invalid" "$(command -v sshd)"
@@ -969,9 +976,10 @@ case "$1" in
 esac
 FINALIZE_SYSTEMCTL
     chmod 700 "$finalize_bin/systemctl"
+    finalize_reload_applied=$(_ssh_config_file_fingerprint "$finalize_reload")
     SSH_FINALIZE_RELOAD_COUNT="$finalize_reload_count" PATH="$finalize_bin:$PATH" \
         assert_false "reload failure with successful rollback is reported" \
-        ssh_config_editor_finalize_apply "$finalize_reload" "$finalize_reload_backup" "$(command -v sshd)"
+        ssh_config_editor_finalize_apply "$finalize_reload" "$finalize_reload_backup" "$(command -v sshd)" "$finalize_reload_applied"
     assert_true "reload failure restores original bytes" cmp -s "$finalize_reload" "$finalize_reload_backup"
     assert_true "reload failure retains recovery backup" test -f "$finalize_reload_backup"
     assert_true "restored file is valid after reload failure" ssh_config_validate_openssh_candidate "$finalize_reload" "$(command -v sshd)"
@@ -996,9 +1004,10 @@ esac
 FINALIZE_SYSTEMCTL_FAIL
     chmod 700 "$finalize_fail_bin/systemctl"
     finalize_applied_before=$(sha256sum "$finalize_rollback_fail")
+    finalize_rollback_applied=$(_ssh_config_file_fingerprint "$finalize_rollback_fail")
     FINALIZE_SYSTEMCTL_FAIL=yes PATH="$finalize_fail_bin:$PATH" \
-        assert_false "invalid backup causes manual-intervention status" \
-        ssh_config_editor_finalize_apply "$finalize_rollback_fail" "$finalize_bad_backup" "$(command -v sshd)"
+        assert_status 2 "invalid backup causes manual-intervention status" \
+        ssh_config_editor_finalize_apply "$finalize_rollback_fail" "$finalize_bad_backup" "$(command -v sshd)" "$finalize_rollback_applied"
     assert_true "failed rollback does not overwrite applied config" test "$(sha256sum "$finalize_rollback_fail")" = "$finalize_applied_before"
     assert_true "failed rollback preserves recovery backup" test -f "$finalize_bad_backup"
     assert_true "failed rollback leaves applied config syntactically valid" ssh_config_validate_openssh_candidate "$finalize_rollback_fail" "$(command -v sshd)"
@@ -1009,10 +1018,89 @@ FINALIZE_SYSTEMCTL_FAIL
     cp -a -- "$openssh_root/valid.conf" "$finalize_second_backup"
     cp -a -- "$openssh_root/valid.conf" "$finalize_second_reload"
     sed -i 's/^PasswordAuthentication yes$/PasswordAuthentication no/' "$finalize_second_reload"
-    PATH="$finalize_fail_bin:$PATH" assert_false "second reload failure requests manual service inspection" \
-        ssh_config_editor_finalize_apply "$finalize_second_reload" "$finalize_second_backup" "$(command -v sshd)"
+    finalize_second_applied=$(_ssh_config_file_fingerprint "$finalize_second_reload")
+    PATH="$finalize_fail_bin:$PATH" assert_status 2 "second reload failure requests manual service inspection" \
+        ssh_config_editor_finalize_apply "$finalize_second_reload" "$finalize_second_backup" "$(command -v sshd)" "$finalize_second_applied"
     assert_true "second reload failure still restores original file" cmp -s "$finalize_second_reload" "$finalize_second_backup"
     assert_true "second reload failure retains backup" test -f "$finalize_second_backup"
+ 
+    # An administrator changes the file after our atomic commit but before finalization.
+    finalize_concurrent="$finalize_root/concurrent-after-commit.conf"
+    finalize_concurrent_backup="$finalize_root/concurrent-after-commit.backup"
+    cp -a -- "$openssh_root/valid.conf" "$finalize_concurrent_backup"
+    cp -a -- "$openssh_root/valid.conf" "$finalize_concurrent"
+    sed -i 's/^PasswordAuthentication yes$/PasswordAuthentication no/' "$finalize_concurrent"
+    finalize_concurrent_applied=$(_ssh_config_file_fingerprint "$finalize_concurrent")
+    printf '# administrator change after commit\n' >> "$finalize_concurrent"
+    finalize_concurrent_before=$(sha256sum "$finalize_concurrent")
+    assert_status 3 "post-commit external edit blocks automatic rollback" \
+        ssh_config_editor_finalize_apply "$finalize_concurrent" "$finalize_concurrent_backup" "$(command -v sshd)" "$finalize_concurrent_applied"
+    assert_true "post-commit external edit remains untouched" test "$(sha256sum "$finalize_concurrent")" = "$finalize_concurrent_before"
+    assert_true "post-commit external edit backup is retained" test -f "$finalize_concurrent_backup"
+    assert_contains "post-commit external edit marker remains" "# administrator change after commit" "$finalize_concurrent"
+
+    # A non-cooperating writer edits the config while systemctl state is queried.
+    finalize_during_probe="$finalize_root/concurrent-during-probe.conf"
+    finalize_probe_backup="$finalize_root/concurrent-during-probe.backup"
+    cp -a -- "$openssh_root/valid.conf" "$finalize_probe_backup"
+    cp -a -- "$openssh_root/valid.conf" "$finalize_during_probe"
+    sed -i 's/^PasswordAuthentication yes$/PasswordAuthentication no/' "$finalize_during_probe"
+    finalize_probe_applied=$(_ssh_config_file_fingerprint "$finalize_during_probe")
+    finalize_probe_bin="$finalize_root/probe-bin"
+    mkdir -p "$finalize_probe_bin"
+    cat > "$finalize_probe_bin/systemctl" <<'FINALIZE_PROBE_SYSTEMCTL'
+#!/usr/bin/env bash
+case "$1" in
+    show)
+        printf '# administrator edit during service probe\n' >> "$SSH_FINALIZE_MUTATE_FILE"
+        printf 'loaded\n'
+        ;;
+    reload)
+        : > "$SSH_FINALIZE_RELOAD_MARKER"
+        exit 0
+        ;;
+    *) exit 1 ;;
+esac
+FINALIZE_PROBE_SYSTEMCTL
+    chmod 700 "$finalize_probe_bin/systemctl"
+    finalize_probe_reload_marker="$finalize_root/probe-reload-called"
+    SSH_FINALIZE_MUTATE_FILE="$finalize_during_probe" SSH_FINALIZE_RELOAD_MARKER="$finalize_probe_reload_marker" \
+        PATH="$finalize_probe_bin:$PATH" \
+        assert_status 3 "edit during service probe aborts finalization" \
+        ssh_config_editor_finalize_apply "$finalize_during_probe" "$finalize_probe_backup" "$(command -v sshd)" "$finalize_probe_applied"
+    assert_contains "service-probe external edit is preserved" "# administrator edit during service probe" "$finalize_during_probe"
+    assert_true "reload is not called after probe detects changed file" test ! -e "$finalize_probe_reload_marker"
+    assert_true "service-probe backup remains available" test -f "$finalize_probe_backup"
+
+    # A writer edits the file during a failed reload; rollback must detect the new version and stop.
+    finalize_during_reload="$finalize_root/concurrent-during-reload.conf"
+    finalize_reload_race_backup="$finalize_root/concurrent-during-reload.backup"
+    cp -a -- "$openssh_root/valid.conf" "$finalize_reload_race_backup"
+    cp -a -- "$openssh_root/valid.conf" "$finalize_during_reload"
+    sed -i 's/^PasswordAuthentication yes$/PasswordAuthentication no/' "$finalize_during_reload"
+    finalize_reload_race_applied=$(_ssh_config_file_fingerprint "$finalize_during_reload")
+    finalize_reload_race_bin="$finalize_root/reload-race-bin"
+    mkdir -p "$finalize_reload_race_bin"
+    cat > "$finalize_reload_race_bin/systemctl" <<'FINALIZE_RELOAD_RACE_SYSTEMCTL'
+#!/usr/bin/env bash
+case "$1" in
+    show) printf 'loaded\n' ;;
+    reload)
+        printf '# administrator edit during reload\n' >> "$SSH_FINALIZE_MUTATE_FILE"
+        exit 1
+        ;;
+    *) exit 1 ;;
+esac
+FINALIZE_RELOAD_RACE_SYSTEMCTL
+    chmod 700 "$finalize_reload_race_bin/systemctl"
+    finalize_reload_race_before="$finalize_root/reload-race-before"
+    cp -a -- "$finalize_during_reload" "$finalize_reload_race_before"
+    SSH_FINALIZE_MUTATE_FILE="$finalize_during_reload" PATH="$finalize_reload_race_bin:$PATH" \
+        assert_status 3 "edit during failed reload prevents stale rollback" \
+        ssh_config_editor_finalize_apply "$finalize_during_reload" "$finalize_reload_race_backup" "$(command -v sshd)" "$finalize_reload_race_applied"
+    assert_contains "edit made during reload is preserved" "# administrator edit during reload" "$finalize_during_reload"
+    assert_not_contains "stale backup content was not restored" "PasswordAuthentication yes" "$finalize_during_reload"
+    assert_true "reload-race recovery backup is retained" test -f "$finalize_reload_race_backup"
 else
     printf 'FAIL: OpenSSH candidate validation requires sshd\n'
     ((fail+=1))
