@@ -1200,13 +1200,8 @@ ssh_editor_interactive() {
         tree_tmp=$(mktemp) || { error "Cannot create a temporary inspection file."; pause_menu; return; }
         if ssh_config_tree_analyze "$config" "$(dirname -- "$config")" > "$tree_tmp" 2>/dev/null &&
            grep -q '^MATCH[[:space:]]' "$tree_tmp"; then
-            if ssh_config_match_user_supported "$config" "${USER:-root}"; then
-                warning "A simple Match User block is available for limited editing."
-                ssh_editor_match_user_interactive "$config" || true
-            else
-                warning "Match blocks detected. Only exact Match User blocks are eligible for limited editing."
-                ssh_editor_match_inspect "$config" || true
-            fi
+            warning "Match blocks detected. The editor will ask for the exact Match User account; unsupported layouts remain read-only."
+            ssh_editor_match_user_interactive "$config" || ssh_editor_match_inspect "$config" || true
         else
             warning "Unsupported Include tree detected."
             info "No changes made."
