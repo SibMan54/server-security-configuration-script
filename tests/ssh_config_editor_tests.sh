@@ -654,8 +654,11 @@ fi
 
 # Atomic replacement failure must leave the original source untouched.
 cfg_tx_replace_fail="$TEST_ROOT/transaction-replace-fail.conf"
+cfg_tx_replace_original="$TEST_ROOT/transaction-replace-original.conf"
 printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_replace_fail"
+cp -a -- "$cfg_tx_replace_fail" "$cfg_tx_replace_original"
 replace_fail_before=$(sha256sum "$cfg_tx_replace_fail")
+SSH_CONFIG_LAST_BACKUP=""
 replace_stub_dir="$TEST_ROOT/replace-fail-bin"
 mkdir -p "$replace_stub_dir"
 real_mv=$(command -v mv)
@@ -677,6 +680,18 @@ if ! compgen -G "$cfg_tx_replace_fail.candidate.*" >/dev/null; then
 else
     printf 'FAIL: replacement failure cleans candidate\n'; ((fail+=1))
     rm -f -- "$cfg_tx_replace_fail".candidate.*
+fi
+replace_fail_backup="${SSH_CONFIG_LAST_BACKUP:-}"
+assert_true "replacement failure retains recovery backup" test -n "$replace_fail_backup" -a -f "$replace_fail_backup"
+if [[ -n "$replace_fail_backup" ]] && cmp -s -- "$cfg_tx_replace_original" "$replace_fail_backup"; then
+    printf 'PASS: retained backup matches original bytes\n'; ((pass+=1))
+else
+    printf 'FAIL: retained backup matches original bytes\n'; ((fail+=1))
+fi
+if [[ -n "$replace_fail_backup" && "$(stat -c '%a' "$replace_fail_backup" 2>/dev/null)" == "$(stat -c '%a' "$cfg_tx_replace_original")" ]]; then
+    printf 'PASS: retained backup preserves original mode\n'; ((pass+=1))
+else
+    printf 'FAIL: retained backup preserves original mode\n'; ((fail+=1))
 fi
 
 # Symlink safety: editor must refuse to follow links to another file.
