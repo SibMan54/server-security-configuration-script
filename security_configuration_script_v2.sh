@@ -1179,17 +1179,45 @@ ssh_config_editor_restore_backup() {
 }
 
 ssh_editor_match_user_interactive() {
-    local config="$1" base_dir user host addr directive value choice report candidate before answer backup service_name="" rollback_ok=yes effective
+    local config="$1" base_dir user host addr directive value choice report candidate before answer backup
+    local criteria_choice cidr criteria_label service_name="" rollback_ok=yes
     base_dir=$(dirname -- "$config") || return 1
-    printf '\nMATCH USER EDITOR — LIMITED MODE\n'
-    warning "Only one exact Match User block in the main file is supported. Include and compound Match rules are refused."
-    read -r -p "Exact username from Match User: " user || return 1
-    if ! ssh_config_match_user_supported "$config" "$user"; then
-        error "This configuration is outside the supported Match User subset."
+    printf '\nMATCH CONDITION EDITOR — LIMITED MODE\n'
+    warning "Only one exact Match block in the main file is supported. Include, wildcard, negation, IPv6 and compound conditions beyond User+Address are refused."
+    printf '\n1 Match User\n2 Match Address (IPv4 CIDR)\n3 Match User + Address\n0 Cancel\n'
+    read -r -p "Condition type: " criteria_choice || return 1
+    case "$criteria_choice" in
+        1)
+            read -r -p "Exact username in Match User: " user || return 1
+            criteria="User $user"
+            ;;
+        2)
+            read -r -p "IPv4 CIDR in Match Address (e.g. 192.0.2.0/24): " cidr || return 1
+            criteria="Address $cidr"
+            ;;
+        3)
+            read -r -p "Exact username in Match User: " user || return 1
+            read -r -p "IPv4 CIDR in Address: " cidr || return 1
+            criteria="User $user Address $cidr"
+            ;;
+        0) return 0 ;;
+        *) warning "Invalid selection."; return 1 ;;
+    esac
+    if ! ssh_config_match_condition_supported "$config" "$criteria"; then
+        error "This Match condition or configuration layout is outside the supported subset."
         return 1
     fi
+    read -r -p "Username for effective-configuration checks: " user || return 1
+    [[ "$user" =~ ^[A-Za-z_][A-Za-z0-9_.-]*[$]?$ ]] || { warning "Invalid username."; return 1; }
     read -r -p "Client hostname (as seen by sshd): " host || return 1
-    read -r -p "Client address: " addr || return 1
+    read -r -p "Client address for target context: " addr || return 1
+    if [[ "$criteria" == Address\ * || "$criteria" == User\ *Address\ * ]]; then
+        cidr="${criteria##*Address }"
+        ssh_config_ipv4_in_cidr "$addr" "$cidr" || {
+            error "The target client address must belong to $cidr."
+            return 1
+        }
+    fi
     report=$(ssh_config_match_context_report "$config" "$base_dir" sshd "$user" "$host" "$addr") || {
         error "Cannot evaluate this connection context."
         return 1
@@ -1210,6 +1238,8 @@ ssh_editor_match_user_interactive() {
     SSH_MATCH_EDIT_USER="$user"
     SSH_MATCH_EDIT_HOST="$host"
     SSH_MATCH_EDIT_ADDR="$addr"
+    SSH_MATCH_EDIT_CRITERIA="$criteria"
+    SSH_MATCH_EDIT_SOURCE_CONFIG="$config"
     SSH_MATCH_EDIT_DIRECTIVE="$directive"
     SSH_MATCH_EDIT_VALUE="$value"
     SSH_MATCH_EDIT_KEY_CONFIRMED=no
@@ -1220,13 +1250,13 @@ ssh_editor_match_user_interactive() {
         SSH_MATCH_EDIT_KEY_CONFIRMED=yes
     fi
     before=$(_ssh_config_file_fingerprint "$config") || return 1
-    candidate=$(ssh_config_match_user_stage "$config" "$user" "$directive" "$value") || {
-        error "Cannot prepare Match User candidate."
+    candidate=$(ssh_config_match_condition_stage "$config" "$criteria" "$directive" "$value") || {
+        error "Cannot prepare Match condition candidate."
         return 1
     }
     if ! ssh_config_match_user_pending_validator "$candidate"; then
         rm -f -- "$candidate"
-        error "Context validation or safety check failed; no changes made."
+        error "Target or control-context validation failed; no changes made."
         return 1
     fi
     printf '\nProposed change:\n'
@@ -1244,7 +1274,7 @@ ssh_editor_match_user_interactive() {
     SSH_CONFIG_LAST_BACKUP=""
     if ! ssh_config_editor_transaction "$config" "$directive" "$value" \
         ssh_config_match_user_pending_validator "$before" ssh_config_match_user_stage_for_transaction; then
-        error "Match User transaction failed; no change was committed."
+        error "Match condition transaction failed; no change was committed."
         return 1
     fi
     backup="$SSH_CONFIG_LAST_BACKUP"
@@ -1265,12 +1295,14 @@ ssh_editor_match_user_interactive() {
         fi
         return 1
     fi
-    success "Match User setting applied and SSH service reloaded."
+    success "Match condition setting applied and SSH service reloaded."
     info "Backup: $backup"
-    log_action "SSH Match User directive changed: user=$user $directive=$value; backup=$backup"
+    log_action "SSH Match condition changed: criteria=$criteria user=$user $directive=$value; backup=$backup"
     SSH_MATCH_EDIT_USER=""
     SSH_MATCH_EDIT_HOST=""
     SSH_MATCH_EDIT_ADDR=""
+    SSH_MATCH_EDIT_CRITERIA=""
+    SSH_MATCH_EDIT_SOURCE_CONFIG=""
     SSH_MATCH_EDIT_DIRECTIVE=""
     SSH_MATCH_EDIT_VALUE=""
     SSH_MATCH_EDIT_KEY_CONFIRMED=""
