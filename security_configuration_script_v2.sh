@@ -400,7 +400,7 @@ ssh_config_effective_dump() {
 
     if [[ -n "$user" || -n "$host" || -n "$addr" ]]; then
         [[ -n "$user" && -n "$host" && -n "$addr" ]] || return 2
-        [[ "$user" =~ ^[A-Za-z0-9._$-]+$ ]] || return 2
+        [[ "$user" =~ ^[A-Za-z0-9._-]+[$]?$ ]] || return 2
         [[ "$host" =~ ^[A-Za-z0-9._:-]+$ ]] || return 2
         [[ "$addr" =~ ^[A-Fa-f0-9:.%]+$ ]] || return 2
         args+=(-C "user=$user,host=$host,addr=$addr")
