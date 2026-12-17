@@ -1114,19 +1114,46 @@ ssh_config_editor_directive_supported() {
 
 ssh_config_match_user_stage_for_transaction() {
     local config="$1" key="$2" value="$3"
-    ssh_config_match_user_stage "$config" "$SSH_MATCH_EDIT_USER" "$key" "$value"
+    local criteria="${SSH_MATCH_EDIT_CRITERIA:-User ${SSH_MATCH_EDIT_USER:-}}"
+    ssh_config_match_condition_stage "$config" "$criteria" "$key" "$value"
 }
-
 ssh_config_match_user_pending_validator() {
-    local candidate="$1" effective pubkey
+    local candidate="$1" source_config="${SSH_MATCH_EDIT_SOURCE_CONFIG:-}" criteria="${SSH_MATCH_EDIT_CRITERIA:-User ${SSH_MATCH_EDIT_USER:-}}"
+    local effective source_effective target_value source_value control_user control_addr context
     [[ -n "${SSH_MATCH_EDIT_USER:-}" && -n "${SSH_MATCH_EDIT_HOST:-}" && -n "${SSH_MATCH_EDIT_ADDR:-}" ]] || return 1
+    [[ -f "$source_config" && ! -L "$source_config" ]] || return 1
+    ssh_config_match_condition_supported "$candidate" "$criteria" || return 1
     ssh_config_validate_openssh_setting "$candidate" "$SSH_MATCH_EDIT_DIRECTIVE" "$SSH_MATCH_EDIT_VALUE" \
         "${SSH_EDITOR_SSHD_BIN:-sshd}" \
         "user=$SSH_MATCH_EDIT_USER,host=$SSH_MATCH_EDIT_HOST,addr=$SSH_MATCH_EDIT_ADDR" || return 1
+
+    # Compare contexts that must NOT match the edited condition against the untouched source.
+    case "$criteria" in
+        "User "*) control_user="vps-editor-control-user"; control_addr="$SSH_MATCH_EDIT_ADDR"
+            context="user=$control_user,host=$SSH_MATCH_EDIT_HOST,addr=$control_addr"
+            ;;
+        "Address "*) control_user="$SSH_MATCH_EDIT_USER"; control_addr="198.51.100.10"
+            ssh_config_ipv4_in_cidr "$control_addr" "${criteria#Address }" && return 1
+            context="user=$control_user,host=$SSH_MATCH_EDIT_HOST,addr=$control_addr"
+            ;;
+        "User "* " Address "*)
+            control_user="vps-editor-control-user"
+            control_addr="$SSH_MATCH_EDIT_ADDR"
+            context="user=$control_user,host=$SSH_MATCH_EDIT_HOST,addr=$control_addr"
+            ;;
+        *) return 1 ;;
+    esac
+    effective=$(ssh_config_effective_dump "$candidate" "${SSH_EDITOR_SSHD_BIN:-sshd}" "$control_user" "$SSH_MATCH_EDIT_HOST" "$control_addr") || return 1
+    source_effective=$(ssh_config_effective_dump "$source_config" "${SSH_EDITOR_SSHD_BIN:-sshd}" "$control_user" "$SSH_MATCH_EDIT_HOST" "$control_addr") || return 1
+    target_value=$(awk -v key="$SSH_MATCH_EDIT_DIRECTIVE" 'tolower($1)==tolower(key) {$1=""; sub(/^[[:space:]]+/,""); print; exit}' <<< "$effective")
+    source_value=$(awk -v key="$SSH_MATCH_EDIT_DIRECTIVE" 'tolower($1)==tolower(key) {$1=""; sub(/^[[:space:]]+/,""); print; exit}' <<< "$source_effective")
+    [[ -n "$target_value" && "$target_value" == "$source_value" ]] || return 1
+
     if [[ "${SSH_MATCH_EDIT_DIRECTIVE,,}:${SSH_MATCH_EDIT_VALUE,,}" == passwordauthentication:no ]]; then
         [[ "${SSH_MATCH_EDIT_KEY_CONFIRMED:-no}" == yes ]] || return 1
         effective=$(ssh_config_effective_dump "$candidate" "${SSH_EDITOR_SSHD_BIN:-sshd}" \
             "$SSH_MATCH_EDIT_USER" "$SSH_MATCH_EDIT_HOST" "$SSH_MATCH_EDIT_ADDR") || return 1
+        local pubkey
         pubkey=$(awk 'tolower($1)=="pubkeyauthentication" {print tolower($2); exit}' <<< "$effective")
         [[ "$pubkey" == yes ]] || return 1
     fi
