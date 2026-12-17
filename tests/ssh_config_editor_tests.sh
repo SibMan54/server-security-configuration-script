@@ -267,6 +267,57 @@ assert_false "Match User rejects wildcard account patterns" ssh_config_match_use
 assert_false "Match User rejects Include directives" bash -c 'printf "Include other.conf\nMatch User alice\n" > "$1"; source "$2"; ssh_config_match_user_supported "$1" alice' _ "$match_user_root/with-include.conf" "$SCRIPT"
 assert_false "Match User rejects compound Match criteria" bash -c 'printf "Match User alice Address 192.0.2.0/24\n" > "$1"; source "$2"; ssh_config_match_user_supported "$1" alice' _ "$match_user_root/compound.conf" "$SCRIPT"
 
+match_address_config="$match_user_root/address.conf"
+cat > "$match_address_config" <<MATCH_ADDRESS_CONFIG
+Port 2222
+HostKey $match_user_root/host_ed25519
+PasswordAuthentication yes
+Match Address 192.0.2.0/24
+    PasswordAuthentication yes
+MATCH_ADDRESS_CONFIG
+assert_true "exact IPv4 Match Address CIDR is supported" ssh_config_match_condition_supported "$match_address_config" "Address 192.0.2.0/24"
+assert_true "address inside CIDR is detected" ssh_config_ipv4_in_cidr 192.0.2.10 192.0.2.0/24
+assert_false "address outside CIDR is rejected" ssh_config_ipv4_in_cidr 198.51.100.10 192.0.2.0/24
+assert_false "invalid IPv4 octet is rejected" ssh_config_ipv4_cidr_valid 192.0.2.999/24
+assert_false "IPv6 CIDR remains unsupported in this phase" ssh_config_match_condition_supported "$match_address_config" "Address 2001:db8::/32"
+assert_false "multiple Match blocks remain unsupported" bash -c 'printf "Match Address 192.0.2.0/24\\nPasswordAuthentication no\\nMatch User alice\\nPasswordAuthentication yes\\n" > "$1"; source "$2"; ssh_config_match_condition_supported "$1" "Address 192.0.2.0/24"' _ "$match_user_root/multiple.conf" "$SCRIPT"
+
+match_address_candidate=$(ssh_config_match_condition_stage "$match_address_config" "Address 192.0.2.0/24" PasswordAuthentication no)
+assert_true "Match Address candidate is staged" test -f "$match_address_candidate"
+assert_contains "Match Address candidate changes requested directive" "PasswordAuthentication no" "$match_address_candidate"
+if command -v sshd >/dev/null 2>&1; then
+    assert_true "sshd accepts Match Address candidate" sshd -t -f "$match_address_candidate"
+    address_match_effective=$(sshd -T -f "$match_address_candidate" -C 'user=alice,host=localhost,addr=192.0.2.10')
+    address_control_effective=$(sshd -T -f "$match_address_candidate" -C 'user=alice,host=localhost,addr=198.51.100.10')
+    assert_contains "Match Address applies inside CIDR" "passwordauthentication no" <(printf '%s\\n' "$address_match_effective")
+    assert_contains "Match Address does not apply outside CIDR" "passwordauthentication yes" <(printf '%s\\n' "$address_control_effective")
+fi
+rm -f -- "$match_address_candidate"
+
+match_combined_config="$match_user_root/combined.conf"
+cat > "$match_combined_config" <<MATCH_COMBINED_CONFIG
+Port 2222
+HostKey $match_user_root/host_ed25519
+PasswordAuthentication yes
+Match User alice Address 192.0.2.0/24
+    PasswordAuthentication yes
+MATCH_COMBINED_CONFIG
+assert_true "exact combined User and Address criteria are supported" ssh_config_match_condition_supported "$match_combined_config" "User alice Address 192.0.2.0/24"
+match_combined_candidate=$(ssh_config_match_condition_stage "$match_combined_config" "User alice Address 192.0.2.0/24" PasswordAuthentication no)
+assert_true "combined Match candidate is staged" test -f "$match_combined_candidate"
+if command -v sshd >/dev/null 2>&1; then
+    assert_true "sshd accepts combined Match candidate" sshd -t -f "$match_combined_candidate"
+    combined_match_effective=$(sshd -T -f "$match_combined_candidate" -C 'user=alice,host=localhost,addr=192.0.2.10')
+    combined_user_control=$(sshd -T -f "$match_combined_candidate" -C 'user=bob,host=localhost,addr=192.0.2.10')
+    combined_addr_control=$(sshd -T -f "$match_combined_candidate" -C 'user=alice,host=localhost,addr=198.51.100.10')
+    assert_contains "combined Match applies only to matching user and address" "passwordauthentication no" <(printf '%s\\n' "$combined_match_effective")
+    assert_contains "combined Match excludes another user" "passwordauthentication yes" <(printf '%s\\n' "$combined_user_control")
+    assert_contains "combined Match excludes address outside CIDR" "passwordauthentication yes" <(printf '%s\\n' "$combined_addr_control")
+fi
+rm -f -- "$match_combined_candidate"
+
+
+
 match_user_candidate=$(ssh_config_match_user_stage "$match_user_config" alice PasswordAuthentication no)
 assert_true "Match User candidate is staged separately" test -f "$match_user_candidate"
 assert_contains "Match User candidate contains requested directive" "PasswordAuthentication no" "$match_user_candidate"
