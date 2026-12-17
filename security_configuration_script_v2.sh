@@ -1125,6 +1125,7 @@ ssh_config_editor_transaction() {
     fi
 
     SSH_CONFIG_LAST_BACKUP="$backup"
+    SSH_CONFIG_LAST_APPLIED_FINGERPRINT=$(_ssh_config_file_fingerprint "$config") || SSH_CONFIG_LAST_APPLIED_FINGERPRINT=""
     flock -u "$lock_fd"
     exec {lock_fd}>&-
     printf 'SSH configuration backup: %s\n' "$backup" >&2
@@ -1196,44 +1197,98 @@ ssh_config_editor_pending_validator() {
 }
 
 ssh_config_editor_restore_backup() {
-    local config="$1" backup="$2" sshd_bin="${3:-sshd}" tmp
+    local config="$1" backup="$2" sshd_bin="${3:-sshd}"
+    local expected_current="${4:-}" lock_held="${5:-no}" tmp current lock_fd own_lock=no
+
     [[ -f "$backup" && ! -L "$backup" && -f "$config" && ! -L "$config" ]] || return 1
     command -v "$sshd_bin" >/dev/null 2>&1 || [[ -x "$sshd_bin" ]] || return 1
+    if [[ -z "$expected_current" ]]; then
+        expected_current=$(_ssh_config_file_fingerprint "$config") || return 1
+    fi
 
-    # Validate the recovery point before replacing the current configuration.
+    if [[ "$lock_held" != yes ]]; then
+        exec {lock_fd}>"${config}.lock" || return 1
+        if ! flock -n "$lock_fd"; then
+            exec {lock_fd}>&-
+            return 1
+        fi
+        own_lock=yes
+    fi
+
+    current=$(_ssh_config_file_fingerprint "$config") || current=""
+    if [[ -z "$current" || "$current" != "$expected_current" ]]; then
+        printf 'WARNING: refusing rollback because SSH configuration changed after the expected version. Current changes were preserved; backup: %s\\n' "$backup" >&2
+        if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
+        return 3
+    fi
+
     if ! ssh_config_validate_openssh_candidate "$backup" "$sshd_bin"; then
         printf 'CRITICAL: recovery backup failed sshd validation; current file was not replaced. Backup: %s\\n' "$backup" >&2
+        if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
         return 1
     fi
 
-    tmp=$(mktemp "${config}.rollback.XXXXXX") || return 1
+    tmp=$(mktemp "${config}.rollback.XXXXXX") || {
+        if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
+        return 1
+    }
     if ! cp -a -- "$backup" "$tmp"; then
         rm -f -- "$tmp"
+        if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
         return 1
     fi
+
+    # Recheck immediately before the atomic replacement. This prevents a stale
+    # rollback from overwriting edits made while the recovery copy was prepared.
+    current=$(_ssh_config_file_fingerprint "$config") || current=""
+    if [[ -z "$current" || "$current" != "$expected_current" ]]; then
+        rm -f -- "$tmp"
+        printf 'WARNING: refusing rollback at commit point: configuration changed concurrently. Backup retained at %s\\n' "$backup" >&2
+        if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
+        return 3
+    fi
+
     if ! mv -fT -- "$tmp" "$config"; then
         rm -f -- "$tmp"
+        if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
         return 1
     fi
     if ! ssh_config_validate_openssh_candidate "$config" "$sshd_bin"; then
         printf 'CRITICAL: backup was copied into place but restored path failed validation: %s\\n' "$config" >&2
+        if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
         return 2
     fi
+    if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
     return 0
 }
 
 # Post-apply validation and service reload shared by both SSH editor modes.
-# Return codes: 0=applied and reloaded, 1=original restored, 2=manual intervention required.
+# Return codes: 0=applied, 1=rolled back, 2=manual intervention required,
+# 3=a newer external edit was detected and deliberately left untouched.
 ssh_config_editor_finalize_apply() {
-    local config="$1" backup="$2" sshd_bin="${3:-sshd}" service_name=""
+    local config="$1" backup="$2" sshd_bin="${3:-sshd}" expected_applied="${4:-}"
+    local service_name="" current="" restored_fingerprint="" lock_fd restore_status=0
 
-    if ! ssh_config_validate_openssh_candidate "$config" "$sshd_bin"; then
-        if ssh_config_editor_restore_backup "$config" "$backup" "$sshd_bin"; then
-            printf 'ERROR: post-apply sshd validation failed. Original configuration restored; recovery copy retained at %s\\n' "$backup" >&2
-            return 1
-        fi
-        printf 'CRITICAL: post-apply sshd validation failed and automatic rollback was unsuccessful. Restore manually from %s\\n' "$backup" >&2
+    [[ -n "$expected_applied" ]] || {
+        printf 'CRITICAL: applied-version fingerprint is missing; refusing automatic finalization/rollback. Backup: %s\\n' "$backup" >&2
         return 2
+    }
+
+    # Hold the same advisory lock used by transactions through validation,
+    # reload and any rollback. External writers that ignore flock are detected
+    # by comparing the content/metadata fingerprint at each phase boundary.
+    exec {lock_fd}>"${config}.lock" || return 2
+    if ! flock -n "$lock_fd"; then
+        exec {lock_fd}>&-
+        printf 'WARNING: another SSH editor transaction is active; finalization aborted. Backup: %s\\n' "$backup" >&2
+        return 2
+    fi
+
+    current=$(_ssh_config_file_fingerprint "$config") || current=""
+    if [[ -z "$current" || "$current" != "$expected_applied" ]]; then
+        printf 'WARNING: SSH configuration changed after our atomic replacement. Newer edits were preserved; no automatic rollback was attempted. Recovery backup: %s\\n' "$backup" >&2
+        flock -u "$lock_fd"; exec {lock_fd}>&-
+        return 3
     fi
 
     if systemctl show -p LoadState --value ssh.service 2>/dev/null | grep -qx loaded; then
@@ -1242,32 +1297,86 @@ ssh_config_editor_finalize_apply() {
         service_name=sshd
     fi
 
-    if [[ -z "$service_name" ]]; then
-        if ssh_config_editor_restore_backup "$config" "$backup" "$sshd_bin"; then
-            printf 'ERROR: no reloadable SSH service was detected. Original configuration restored; backup retained at %s\\n' "$backup" >&2
-            return 1
+    # A non-cooperating administrator may have edited the file while systemd
+    # state was queried. Recheck before any further action.
+    current=$(_ssh_config_file_fingerprint "$config") || current=""
+    if [[ -z "$current" || "$current" != "$expected_applied" ]]; then
+        printf 'WARNING: SSH configuration changed during post-apply checks. Newer edits were preserved; inspect service state manually. Backup: %s\\n' "$backup" >&2
+        flock -u "$lock_fd"; exec {lock_fd}>&-
+        return 3
+    fi
+
+    if ! ssh_config_validate_openssh_candidate "$config" "$sshd_bin"; then
+        restore_status=1
+    elif [[ -z "$service_name" ]]; then
+        restore_status=1
+        printf 'ERROR: no reloadable SSH service was detected; restoring the previous configuration.\\n' >&2
+    else
+        current=$(_ssh_config_file_fingerprint "$config") || current=""
+        if [[ -z "$current" || "$current" != "$expected_applied" ]]; then
+            printf 'WARNING: SSH configuration changed before reload. Newer edits were preserved; no rollback was attempted. Backup: %s\\n' "$backup" >&2
+            flock -u "$lock_fd"; exec {lock_fd}>&-
+            return 3
         fi
-        printf 'CRITICAL: no reloadable SSH service was detected and rollback failed. Restore manually from %s\\n' "$backup" >&2
+        if systemctl reload "$service_name"; then
+            current=$(_ssh_config_file_fingerprint "$config") || current=""
+            if [[ "$current" == "$expected_applied" ]]; then
+                flock -u "$lock_fd"; exec {lock_fd}>&-
+                return 0
+            fi
+            printf 'WARNING: SSH configuration changed while reload was running. No rollback was attempted; inspect the active service and newer file contents. Backup: %s\\n' "$backup" >&2
+            flock -u "$lock_fd"; exec {lock_fd}>&-
+            return 3
+        fi
+        restore_status=1
+    fi
+
+    # Roll back only if the file is still exactly the version committed by this
+    # transaction. The restore helper checks the fingerprint twice.
+    if ! ssh_config_editor_restore_backup "$config" "$backup" "$sshd_bin" "$expected_applied" yes; then
+        local rollback_rc=$?
+        if (( rollback_rc == 3 )); then
+            printf 'WARNING: rollback skipped because a newer configuration was detected. Backup retained at %s\\n' "$backup" >&2
+            flock -u "$lock_fd"; exec {lock_fd}>&-
+            return 3
+        fi
+        printf 'CRITICAL: automatic rollback failed. Inspect SSH configuration and restore manually from %s\\n' "$backup" >&2
+        flock -u "$lock_fd"; exec {lock_fd}>&-
         return 2
     fi
 
-    if systemctl reload "$service_name"; then
-        return 0
-    fi
-
-    if ! ssh_config_editor_restore_backup "$config" "$backup" "$sshd_bin"; then
-        printf 'CRITICAL: SSH reload failed and automatic rollback failed. Restore manually from %s\\n' "$backup" >&2
+    restored_fingerprint=$(_ssh_config_file_fingerprint "$config") || restored_fingerprint=""
+    if [[ -z "$restored_fingerprint" ]]; then
+        printf 'CRITICAL: original file was restored but its fingerprint could not be verified. Backup: %s\\n' "$backup" >&2
+        flock -u "$lock_fd"; exec {lock_fd}>&-
         return 2
     fi
 
-    if systemctl reload "$service_name"; then
-        printf 'ERROR: SSH reload failed. Original configuration was restored and reloaded; backup retained at %s\\n' "$backup" >&2
-        return 1
+    if [[ -n "$service_name" ]]; then
+        current=$(_ssh_config_file_fingerprint "$config") || current=""
+        if [[ "$current" != "$restored_fingerprint" ]]; then
+            printf 'WARNING: configuration changed after rollback and before reload. Newer edits were preserved; inspect service manually. Backup: %s\\n' "$backup" >&2
+            flock -u "$lock_fd"; exec {lock_fd}>&-
+            return 3
+        fi
+        if ! systemctl reload "$service_name"; then
+            printf 'CRITICAL: original configuration was restored, but SSH service reload also failed. Inspect service %s; backup: %s\\n' "$service_name" "$backup" >&2
+            flock -u "$lock_fd"; exec {lock_fd}>&-
+            return 2
+        fi
+        current=$(_ssh_config_file_fingerprint "$config") || current=""
+        if [[ "$current" != "$restored_fingerprint" ]]; then
+            printf 'WARNING: configuration changed while reloading the restored version. Newer edits were preserved; inspect service manually. Backup: %s\\n' "$backup" >&2
+            flock -u "$lock_fd"; exec {lock_fd}>&-
+            return 3
+        fi
     fi
 
-    printf 'CRITICAL: original configuration was restored, but SSH service reload also failed. Inspect %s and service %s; backup: %s\\n' "$config" "$service_name" "$backup" >&2
-    return 2
+    printf 'ERROR: post-apply validation or reload failed. Original configuration restored%s; recovery copy retained at %s\\n'         "$([[ -n "$service_name" ]] && printf ' and reloaded' || printf '')" "$backup" >&2
+    flock -u "$lock_fd"; exec {lock_fd}>&-
+    return 1
 }
+
 
 ssh_editor_match_user_interactive() {
     local config="$1" base_dir user host addr directive value choice report candidate before answer backup
@@ -1369,7 +1478,7 @@ ssh_editor_match_user_interactive() {
         return 1
     fi
     backup="$SSH_CONFIG_LAST_BACKUP"
-    if ! ssh_config_editor_finalize_apply "$config" "$backup" "${SSH_EDITOR_SSHD_BIN:-sshd}"; then
+    if ! ssh_config_editor_finalize_apply "$config" "$backup" "${SSH_EDITOR_SSHD_BIN:-sshd}" "$SSH_CONFIG_LAST_APPLIED_FINGERPRINT"; then
         error "Match condition post-apply processing did not complete successfully."
         return 1
     fi
@@ -1500,7 +1609,7 @@ ssh_editor_interactive() {
         error "Transaction failed; no change was committed."; pause_menu; return
     fi
     backup="$SSH_CONFIG_LAST_BACKUP"
-    if ! ssh_config_editor_finalize_apply "$config" "$backup" "${SSH_EDITOR_SSHD_BIN:-sshd}"; then
+    if ! ssh_config_editor_finalize_apply "$config" "$backup" "${SSH_EDITOR_SSHD_BIN:-sshd}" "$SSH_CONFIG_LAST_APPLIED_FINGERPRINT"; then
         error "SSH post-apply processing did not complete successfully."
         pause_menu; return
     fi
