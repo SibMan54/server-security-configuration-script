@@ -1107,7 +1107,7 @@ ssh_editor_match_user_interactive() {
     SSH_MATCH_EDIT_VALUE="$value"
     SSH_MATCH_EDIT_KEY_CONFIRMED=no
     SSH_EDITOR_SSHD_BIN=sshd
-    if [[ "\${directive,,}:\${value,,}" == passwordauthentication:no ]]; then
+    if [[ "${directive,,}:${value,,}" == passwordauthentication:no ]]; then
         read -r -p "Verified key login in a separate session for this user? Type YES: " answer || return 1
         [[ "$answer" == YES ]] || { warning "Key access not confirmed; no changes made."; return 1; }
         SSH_MATCH_EDIT_KEY_CONFIRMED=yes
