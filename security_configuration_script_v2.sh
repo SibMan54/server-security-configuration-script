@@ -1016,6 +1016,18 @@ ssh_config_editor_safety_guard() {
     ssh_config_validate_openssh_setting "$candidate" "$directive" "$expected" "$sshd_bin"
 }
 
+# Remove abandoned candidates left by an uncatchable process termination.
+# This runs only after the per-config flock is held, so another editor cannot
+# have an active transaction candidate for this configuration.
+_ssh_config_editor_cleanup_orphan_candidates() {
+    local config="$1" dir base
+    dir=$(dirname -- "$config") || return 1
+    base=$(basename -- "$config") || return 1
+    find "$dir" -maxdepth 1 -type f \\( \
+        -name "${base}.candidate.*" -o \
+        -name "${base}.match-candidate.*" \\) -delete
+}
+
 ssh_config_editor_transaction() {
     local config="$1" key="$2" value="$3" validator="$4" expected_before="${5:-}" stage_function="${6:-ssh_config_editor_stage}"
     local candidate="" backup="" lock_file="" before="" after="" dir
@@ -1038,6 +1050,14 @@ ssh_config_editor_transaction() {
     lock_file="${config}.lock"
     exec {lock_fd}>"$lock_file" || return 1
     if ! flock -n "$lock_fd"; then
+        exec {lock_fd}>&-
+        return 1
+    fi
+
+    # A previous SIGKILL cannot run cleanup traps. Reclaim only transaction
+    # candidates while holding the same lock used by every editor instance.
+    if ! _ssh_config_editor_cleanup_orphan_candidates "$config"; then
+        flock -u "$lock_fd"
         exec {lock_fd}>&-
         return 1
     fi
