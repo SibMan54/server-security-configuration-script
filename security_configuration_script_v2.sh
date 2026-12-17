@@ -1038,11 +1038,18 @@ ssh_config_match_user_stage_for_transaction() {
 }
 
 ssh_config_match_user_pending_validator() {
-    local candidate="$1"
+    local candidate="$1" effective pubkey
     [[ -n "${SSH_MATCH_EDIT_USER:-}" && -n "${SSH_MATCH_EDIT_HOST:-}" && -n "${SSH_MATCH_EDIT_ADDR:-}" ]] || return 1
     ssh_config_validate_openssh_setting "$candidate" "$SSH_MATCH_EDIT_DIRECTIVE" "$SSH_MATCH_EDIT_VALUE" \
         "${SSH_EDITOR_SSHD_BIN:-sshd}" \
-        "user=$SSH_MATCH_EDIT_USER,host=$SSH_MATCH_EDIT_HOST,addr=$SSH_MATCH_EDIT_ADDR"
+        "user=$SSH_MATCH_EDIT_USER,host=$SSH_MATCH_EDIT_HOST,addr=$SSH_MATCH_EDIT_ADDR" || return 1
+    if [[ "${SSH_MATCH_EDIT_DIRECTIVE,,}:${SSH_MATCH_EDIT_VALUE,,}" == passwordauthentication:no ]]; then
+        [[ "${SSH_MATCH_EDIT_KEY_CONFIRMED:-no}" == yes ]] || return 1
+        effective=$(ssh_config_effective_dump "$candidate" "${SSH_EDITOR_SSHD_BIN:-sshd}" \
+            "$SSH_MATCH_EDIT_USER" "$SSH_MATCH_EDIT_HOST" "$SSH_MATCH_EDIT_ADDR") || return 1
+        pubkey=$(awk 'tolower($1)=="pubkeyauthentication" {print tolower($2); exit}' <<< "$effective")
+        [[ "$pubkey" == yes ]] || return 1
+    fi
 }
 
 ssh_config_editor_pending_validator() {
@@ -1062,6 +1069,104 @@ ssh_config_editor_restore_backup() {
         rm -f -- "$tmp"; return 1
     fi
     sshd -t -f "$config"
+}
+
+ssh_editor_match_user_interactive() {
+    local config="$1" base_dir user host addr directive value choice report candidate before answer backup service_name="" rollback_ok=yes effective
+    base_dir=$(dirname -- "$config") || return 1
+    printf '\nMATCH USER EDITOR — LIMITED MODE\n'
+    warning "Only one exact Match User block in the main file is supported. Include and compound Match rules are refused."
+    read -r -p "Exact username from Match User: " user || return 1
+    if ! ssh_config_match_user_supported "$config" "$user"; then
+        error "This configuration is outside the supported Match User subset."
+        return 1
+    fi
+    read -r -p "Client hostname (as seen by sshd): " host || return 1
+    read -r -p "Client address: " addr || return 1
+    report=$(ssh_config_match_context_report "$config" "$base_dir" sshd "$user" "$host" "$addr") || {
+        error "Cannot evaluate this connection context."
+        return 1
+    }
+    printf '\nEffective settings for selected context:\n%s\n' "$report"
+    printf '\n1 MaxAuthTries (3/4/5)\n2 LoginGraceTime (30/60)\n3 PasswordAuthentication (yes/no)\n0 Cancel\n'
+    read -r -p "Choice: " choice || return 1
+    case "$choice" in
+        1) directive=MaxAuthTries; read -r -p "Value (3/4/5): " value || return 1
+           [[ "$value" == 3 || "$value" == 4 || "$value" == 5 ]] || { warning "Invalid value."; return 1; } ;;
+        2) directive=LoginGraceTime; read -r -p "Seconds (30/60): " value || return 1
+           [[ "$value" == 30 || "$value" == 60 ]] || { warning "Invalid value."; return 1; } ;;
+        3) directive=PasswordAuthentication; read -r -p "Value (yes/no): " value || return 1
+           [[ "$value" == yes || "$value" == no ]] || { warning "Invalid value."; return 1; } ;;
+        0) return 0 ;;
+        *) warning "Invalid selection."; return 1 ;;
+    esac
+    SSH_MATCH_EDIT_USER="$user"
+    SSH_MATCH_EDIT_HOST="$host"
+    SSH_MATCH_EDIT_ADDR="$addr"
+    SSH_MATCH_EDIT_DIRECTIVE="$directive"
+    SSH_MATCH_EDIT_VALUE="$value"
+    SSH_MATCH_EDIT_KEY_CONFIRMED=no
+    SSH_EDITOR_SSHD_BIN=sshd
+    if [[ "\${directive,,}:\${value,,}" == passwordauthentication:no ]]; then
+        read -r -p "Verified key login in a separate session for this user? Type YES: " answer || return 1
+        [[ "$answer" == YES ]] || { warning "Key access not confirmed; no changes made."; return 1; }
+        SSH_MATCH_EDIT_KEY_CONFIRMED=yes
+    fi
+    before=$(_ssh_config_file_fingerprint "$config") || return 1
+    candidate=$(ssh_config_match_user_stage "$config" "$user" "$directive" "$value") || {
+        error "Cannot prepare Match User candidate."
+        return 1
+    }
+    if ! ssh_config_match_user_pending_validator "$candidate"; then
+        rm -f -- "$candidate"
+        error "Context validation or safety check failed; no changes made."
+        return 1
+    fi
+    printf '\nProposed change:\n'
+    if diff -u -- "$config" "$candidate"; then :; else
+        local diff_status=$?
+        if (( diff_status > 1 )); then rm -f -- "$candidate"; error "Diff failed."; return 1; fi
+    fi
+    rm -f -- "$candidate"
+    read -r -p "Type APPLY to back up, commit and reload SSH: " answer || return 1
+    [[ "$answer" == APPLY ]] || { info "Cancelled; no changes made."; return 0; }
+    if [[ "$(_ssh_config_file_fingerprint "$config")" != "$before" ]]; then
+        error "Configuration changed after preview; reopen the editor."
+        return 1
+    fi
+    SSH_CONFIG_LAST_BACKUP=""
+    if ! ssh_config_editor_transaction "$config" "$directive" "$value" \
+        ssh_config_match_user_pending_validator "$before" ssh_config_match_user_stage_for_transaction; then
+        error "Match User transaction failed; no change was committed."
+        return 1
+    fi
+    backup="$SSH_CONFIG_LAST_BACKUP"
+    if ! sshd -t -f "$config"; then rollback_ok=no; fi
+    if [[ "$rollback_ok" == yes ]]; then
+        if systemctl show -p LoadState --value ssh.service 2>/dev/null | grep -qx loaded; then service_name=ssh
+        elif systemctl show -p LoadState --value sshd.service 2>/dev/null | grep -qx loaded; then service_name=sshd
+        else service_name=""; fi
+        if [[ -z "$service_name" ]] || ! systemctl reload "$service_name"; then rollback_ok=no; fi
+    fi
+    if [[ "$rollback_ok" != yes ]]; then
+        error "Post-apply validation or reload failed; rolling back."
+        if ssh_config_editor_restore_backup "$config" "$backup"; then
+            if [[ -n "$service_name" ]]; then systemctl reload "$service_name" || warning "File restored but reload failed; inspect SSH service."; fi
+            warning "Original file restored from $backup"
+        else
+            error "CRITICAL: rollback failed. Restore manually from $backup"
+        fi
+        return 1
+    fi
+    success "Match User setting applied and SSH service reloaded."
+    info "Backup: $backup"
+    log_action "SSH Match User directive changed: user=$user $directive=$value; backup=$backup"
+    SSH_MATCH_EDIT_USER=""
+    SSH_MATCH_EDIT_HOST=""
+    SSH_MATCH_EDIT_ADDR=""
+    SSH_MATCH_EDIT_DIRECTIVE=""
+    SSH_MATCH_EDIT_VALUE=""
+    SSH_MATCH_EDIT_KEY_CONFIRMED=""
 }
 
 ssh_editor_match_inspect() {
@@ -1095,8 +1200,13 @@ ssh_editor_interactive() {
         tree_tmp=$(mktemp) || { error "Cannot create a temporary inspection file."; pause_menu; return; }
         if ssh_config_tree_analyze "$config" "$(dirname -- "$config")" > "$tree_tmp" 2>/dev/null &&
            grep -q '^MATCH[[:space:]]' "$tree_tmp"; then
-            warning "Match blocks detected. Write operations remain disabled for this configuration."
-            ssh_editor_match_inspect "$config" || true
+            if ssh_config_match_user_supported "$config" "${USER:-root}"; then
+                warning "A simple Match User block is available for limited editing."
+                ssh_editor_match_user_interactive "$config" || true
+            else
+                warning "Match blocks detected. Only exact Match User blocks are eligible for limited editing."
+                ssh_editor_match_inspect "$config" || true
+            fi
         else
             warning "Unsupported Include tree detected."
             info "No changes made."
