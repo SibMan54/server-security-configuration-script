@@ -172,8 +172,8 @@ fake_sshd_args="$TEST_ROOT/fake-sshd-args"
 export SSHD_TEST_ARGS="$fake_sshd_args"
 cat > "$fake_sshd" <<'FAKE_SSHD'
 #!/usr/bin/env bash
-printf '%s\\n' "$@" >> "$SSHD_TEST_ARGS"
-printf 'port 22\\npasswordauthentication no\\n'
+printf '%s\n' "$@" >> "$SSHD_TEST_ARGS"
+printf 'port 22\npasswordauthentication no\n'
 FAKE_SSHD
 chmod 700 "$fake_sshd"
 
@@ -194,7 +194,9 @@ assert_false "unsafe host context rejected" ssh_config_effective_dump "$simple" 
 assert_false "unsafe address context rejected" ssh_config_effective_dump "$simple" "$fake_sshd" testuser client.example.test '192.0.2.10,other'
 
 assert_true "effective dump accepts hyphenated control username" ssh_config_effective_dump "$simple" "$fake_sshd" vps-editor-control-user client.example.test 192.0.2.10
-assert_true "effective dump accepts trailing-dollar system username" ssh_config_effective_dump "$simple" "$fake_sshd" 'service
+printf -v dollar_user 'service%c' 36
+assert_true "effective dump accepts trailing-dollar system username" ssh_config_effective_dump "$simple" "$fake_sshd" "$dollar_user" client.example.test 192.0.2.10
+assert_false "effective dump rejects symlinked config" ssh_config_effective_dump "$symlink_config" "$fake_sshd"
 
 # Read-only Include tree source map: lexical glob order, nested includes and Match labels.
 tree_root="$TEST_ROOT/tree"
