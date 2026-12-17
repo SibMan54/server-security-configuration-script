@@ -631,12 +631,10 @@ cfg_tx_locked="$TEST_ROOT/transaction-locked.conf"
 printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_locked"
 lock_ready="$TEST_ROOT/transaction-lock-ready"
 lock_release="$TEST_ROOT/transaction-lock-release"
-(
-    exec {held_lock_fd}>"\${cfg_tx_locked}.lock"
-    flock -n "$held_lock_fd"
-    : > "$lock_ready"
-    while [[ ! -e "$lock_release" ]]; do sleep 0.05; done
-) &
+flock -n "${cfg_tx_locked}.lock" bash -c '
+    : > "$1"
+    while [[ ! -e "$2" ]]; do sleep 0.05; done
+' _ "$lock_ready" "$lock_release" &
 lock_holder_pid=$!
 for _ in {1..100}; do
     [[ -e "$lock_ready" ]] && break
