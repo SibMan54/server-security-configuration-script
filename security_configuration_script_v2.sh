@@ -1023,9 +1023,8 @@ _ssh_config_editor_cleanup_orphan_candidates() {
     local config="$1" dir base
     dir=$(dirname -- "$config") || return 1
     base=$(basename -- "$config") || return 1
-    find "$dir" -maxdepth 1 -type f \\( \
-        -name "${base}.candidate.*" -o \
-        -name "${base}.match-candidate.*" \\) -delete
+    find "$dir" -maxdepth 1 -type f -name "${base}.candidate.*" -delete &&
+        find "$dir" -maxdepth 1 -type f -name "${base}.match-candidate.*" -delete
 }
 
 ssh_config_editor_transaction() {
