@@ -1119,7 +1119,7 @@ ssh_config_match_user_stage_for_transaction() {
 }
 ssh_config_match_user_pending_validator() {
     local candidate="$1" source_config="${SSH_MATCH_EDIT_SOURCE_CONFIG:-}" criteria="${SSH_MATCH_EDIT_CRITERIA:-User ${SSH_MATCH_EDIT_USER:-}}"
-    local effective source_effective target_value source_value control_user control_addr context
+    local effective source_effective target_value source_value control_user control_addr
     [[ -n "${SSH_MATCH_EDIT_USER:-}" && -n "${SSH_MATCH_EDIT_HOST:-}" && -n "${SSH_MATCH_EDIT_ADDR:-}" ]] || return 1
     [[ -f "$source_config" && ! -L "$source_config" ]] || return 1
     ssh_config_match_condition_supported "$candidate" "$criteria" || return 1
@@ -1132,7 +1132,6 @@ ssh_config_match_user_pending_validator() {
         User\ *Address\ *)
             control_user="vps-editor-control-user"
             control_addr="$SSH_MATCH_EDIT_ADDR"
-            context="user=$control_user,host=$SSH_MATCH_EDIT_HOST,addr=$control_addr"
             ;;
         User\ *)
             control_user="vps-editor-control-user"; control_addr="$SSH_MATCH_EDIT_ADDR"
@@ -1182,7 +1181,7 @@ ssh_config_editor_restore_backup() {
 
 ssh_editor_match_user_interactive() {
     local config="$1" base_dir user host addr directive value choice report candidate before answer backup
-    local criteria_choice cidr criteria_label service_name="" rollback_ok=yes
+    local criteria_choice cidr service_name="" rollback_ok=yes
     base_dir=$(dirname -- "$config") || return 1
     printf '\nMATCH CONDITION EDITOR — LIMITED MODE\n'
     warning "Only one exact Match block in the main file is supported. Include, wildcard, negation, IPv6 and compound conditions beyond User+Address are refused."
