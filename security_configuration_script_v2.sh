@@ -559,11 +559,68 @@ ssh_config_directive_report() {
 }
 
 # SSH config editor safety helpers. Designed to accept alternate paths for isolated tests.
-ssh_config_match_user_supported() {
-    local config="$1" user="$2"
+ssh_config_ipv4_address_valid() {
+    local address="$1" octet
+    local -a octets=()
+    [[ "$address" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
+    IFS=. read -r -a octets <<< "$address"
+    for octet in "${octets[@]}"; do
+        (( 10#$octet <= 255 )) || return 1
+    done
+}
+
+ssh_config_ipv4_cidr_valid() {
+    local cidr="$1" address prefix
+    [[ "$cidr" == */* ]] || return 1
+    address="${cidr%/*}"
+    prefix="${cidr#*/}"
+    [[ "$prefix" =~ ^([0-9]|[12][0-9]|3[0-2])$ ]] || return 1
+    ssh_config_ipv4_address_valid "$address"
+}
+
+ssh_config_ipv4_in_cidr() {
+    local address="$1" cidr="$2" network prefix address_int network_int mask
+    local -a address_octets=() network_octets=()
+    ssh_config_ipv4_address_valid "$address" || return 1
+    ssh_config_ipv4_cidr_valid "$cidr" || return 1
+    network="${cidr%/*}"
+    prefix="${cidr#*/}"
+    IFS=. read -r -a address_octets <<< "$address"
+    IFS=. read -r -a network_octets <<< "$network"
+    address_int=$(( (10#${address_octets[0]} << 24) | (10#${address_octets[1]} << 16) | (10#${address_octets[2]} << 8) | 10#${address_octets[3]} ))
+    network_int=$(( (10#${network_octets[0]} << 24) | (10#${network_octets[1]} << 16) | (10#${network_octets[2]} << 8) | 10#${network_octets[3]} ))
+    if (( prefix == 0 )); then mask=0; else mask=$(( (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF )); fi
+    (( (address_int & mask) == (network_int & mask) ))
+}
+
+# Supported condition grammar is deliberately narrow:
+#   User <exact-name>
+#   Address <IPv4-CIDR>
+#   User <exact-name> Address <IPv4-CIDR>
+# Wildcards, negation, Groups, Host, IPv6 and Include trees remain read-only.
+ssh_config_match_condition_supported() {
+    local config="$1" criteria="$2"
+    local -a parts=()
     [[ -f "$config" && ! -L "$config" ]] || return 1
-    [[ "$user" =~ ^[A-Za-z_][A-Za-z0-9_.-]*[$]?$ ]] || return 1
-    awk -v user="$user" '
+    read -r -a parts <<< "$criteria"
+    case "${#parts[@]}:${parts[0],,}" in
+        2:user)
+            [[ "${parts[1]}" =~ ^[A-Za-z_][A-Za-z0-9_.-]*[$]?$ ]] || return 1
+            ;;
+        2:address)
+            ssh_config_ipv4_cidr_valid "${parts[1]}" || return 1
+            ;;
+        4:user)
+            [[ "${parts[1]}" =~ ^[A-Za-z_][A-Za-z0-9_.-]*[$]?$ ]] || return 1
+            [[ "${parts[2],,}" == address ]] || return 1
+            ssh_config_ipv4_cidr_valid "${parts[3]}" || return 1
+            ;;
+        *) return 1 ;;
+    esac
+    awk -v criteria="$criteria" '
+        BEGIN {
+            wanted_count=split(criteria, wanted, /[[:space:]]+/)
+        }
         {
             line=$0
             sub(/[[:space:]]*#.*/, "", line)
@@ -573,20 +630,31 @@ ssh_config_match_user_supported() {
             if (first == "include") invalid=1
             if (first == "match") {
                 matches++
-                if (n != 3 || tolower(fields[2]) != "user" || fields[3] != user) invalid=1
+                if (n != wanted_count + 1 || tolower(fields[1]) != "match") {
+                    invalid=1
+                } else {
+                    for (i=1; i<=wanted_count; i++) {
+                        if (i % 2 == 1) {
+                            if (tolower(fields[i+1]) != tolower(wanted[i])) invalid=1
+                        } else if (fields[i+1] != wanted[i]) invalid=1
+                    }
+                }
             }
         }
         END { if (invalid || matches != 1) exit 1 }
     ' "$config"
 }
 
-# Stage one exact Match User block in a standalone file. Include trees and
-# compound/wildcard Match criteria deliberately remain outside this first safe subset.
-ssh_config_match_user_stage() {
-    local config="$1" user="$2" key="$3" value="$4"
+ssh_config_match_user_supported() {
+    local config="$1" user="$2"
+    ssh_config_match_condition_supported "$config" "User $user"
+}
+
+ssh_config_match_condition_stage() {
+    local config="$1" criteria="$2" key="$3" value="$4"
     local candidate="" output=""
     [[ -f "$config" && ! -L "$config" ]] || return 1
-    ssh_config_match_user_supported "$config" "$user" || return 1
+    ssh_config_match_condition_supported "$config" "$criteria" || return 1
     ssh_config_editor_directive_supported "$key" || return 1
     [[ "$value" =~ ^[A-Za-z0-9-]+$ ]] || return 1
 
@@ -597,11 +665,17 @@ ssh_config_match_user_stage() {
         return 1
     fi
 
-    if ! awk -v user="$user" -v key="$key" -v value="$value" '
-        function is_target(line, fields, n) {
+    if ! awk -v criteria="$criteria" -v key="$key" -v value="$value" '
+        BEGIN { wanted_count=split(criteria, wanted, /[[:space:]]+/) }
+        function is_target(line, fields, n, i) {
             n=split(line, fields, /[[:space:]]+/)
-            return n == 3 && tolower(fields[1]) == "match" &&
-                   tolower(fields[2]) == "user" && fields[3] == user
+            if (n != wanted_count + 1 || tolower(fields[1]) != "match") return 0
+            for (i=1; i<=wanted_count; i++) {
+                if (i % 2 == 1) {
+                    if (tolower(fields[i+1]) != tolower(wanted[i])) return 0
+                } else if (fields[i+1] != wanted[i]) return 0
+            }
+            return 1
         }
         {
             raw=$0
@@ -647,6 +721,12 @@ ssh_config_match_user_stage() {
     fi
     printf '%s\n' "$candidate"
 }
+
+ssh_config_match_user_stage() {
+    local config="$1" user="$2" key="$3" value="$4"
+    ssh_config_match_condition_stage "$config" "User $user" "$key" "$value"
+}
+
 ssh_config_match_context_report() {
     local config="$1" base_dir="$2" sshd_bin="${3:-sshd}"
     local user="$4" host="$5" addr="$6"
