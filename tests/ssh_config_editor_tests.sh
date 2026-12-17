@@ -626,6 +626,106 @@ assert_false "transaction aborts when source changes during validation" ssh_conf
 assert_contains "concurrent source edit is preserved" "# concurrent external edit" "$cfg_tx_race"
 assert_contains "original directive is not overwritten after concurrent edit" "PasswordAuthentication yes" "$cfg_tx_race"
 
+# Per-config flock: a second editor must fail fast while another process owns the lock.
+cfg_tx_locked="$TEST_ROOT/transaction-locked.conf"
+printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_locked"
+lock_ready="$TEST_ROOT/transaction-lock-ready"
+lock_release="$TEST_ROOT/transaction-lock-release"
+(
+    exec {held_lock_fd}>"\${cfg_tx_locked}.lock"
+    flock -n "$held_lock_fd"
+    : > "$lock_ready"
+    while [[ ! -e "$lock_release" ]]; do sleep 0.05; done
+) &
+lock_holder_pid=$!
+for _ in {1..100}; do
+    [[ -e "$lock_ready" ]] && break
+    sleep 0.05
+done
+assert_true "lock holder acquired per-config lock" test -f "$lock_ready"
+locked_before=$(sha256sum "$cfg_tx_locked")
+assert_false "second transaction refuses a held lock" ssh_config_editor_transaction "$cfg_tx_locked" PasswordAuthentication no validator_accept
+assert_true "busy-lock rejection leaves source unchanged" test "$(sha256sum "$cfg_tx_locked")" = "$locked_before"
+: > "$lock_release"
+wait "$lock_holder_pid"
+assert_true "transaction succeeds after lock is released" ssh_config_editor_transaction "$cfg_tx_locked" PasswordAuthentication no validator_accept
+
+# SIGKILL after backup creation but before final rename leaves recoverable state.
+cfg_tx_interrupt="$TEST_ROOT/transaction-interrupt.conf"
+cfg_tx_interrupt_original="$TEST_ROOT/transaction-interrupt-original.conf"
+printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_interrupt"
+cp -a -- "$cfg_tx_interrupt" "$cfg_tx_interrupt_original"
+interrupt_stub_dir="$TEST_ROOT/interrupt-mv-bin"
+mkdir -p "$interrupt_stub_dir"
+interrupt_marker="$TEST_ROOT/interrupt-final-mv-reached"
+interrupt_release="$TEST_ROOT/interrupt-final-mv-release"
+interrupt_pgid_file="$TEST_ROOT/interrupt-process-group"
+interrupt_real_mv=$(command -v mv)
+cat > "$interrupt_stub_dir/mv" <<EOF
+#!/usr/bin/env bash
+last_arg="\${!#}"
+if [[ "\$last_arg" == "$cfg_tx_interrupt" ]]; then
+    : > "$interrupt_marker"
+    while [[ ! -e "$interrupt_release" ]]; do sleep 0.05; done
+fi
+exec "$interrupt_real_mv" "\$@"
+EOF
+chmod 700 "$interrupt_stub_dir/mv"
+if command -v setsid >/dev/null 2>&1; then
+    setsid bash -c '
+        source "$1"
+        stub_dir="$2"
+        config="$3"
+        pgid_file="$4"
+        validator_interrupt() { grep -q "PasswordAuthentication no" "$1"; }
+        printf "%s\n" "$BASHPID" > "$pgid_file"
+        PATH="$stub_dir:$PATH"
+        ssh_config_editor_transaction "$config" PasswordAuthentication no validator_interrupt
+    ' _ "$SCRIPT" "$interrupt_stub_dir" "$cfg_tx_interrupt" "$interrupt_pgid_file" \
+        > "$TEST_ROOT/interrupt-transaction.log" 2>&1 &
+    interrupt_launcher_pid=$!
+    for _ in {1..200}; do
+        [[ -e "$interrupt_marker" ]] && break
+        kill -0 "$interrupt_launcher_pid" 2>/dev/null || break
+        sleep 0.05
+    done
+    assert_true "transaction reaches final rename after backup creation" test -f "$interrupt_marker"
+    interrupt_backup=$(find "$TEST_ROOT" -maxdepth 1 -type f -name 'transaction-interrupt.conf.backup.*' -print -quit)
+    assert_true "backup exists before simulated interruption" test -n "$interrupt_backup" -a -f "$interrupt_backup"
+    if [[ -n "$interrupt_backup" ]] && cmp -s -- "$cfg_tx_interrupt_original" "$interrupt_backup"; then
+        printf 'PASS: pre-interruption backup matches original bytes\n'; ((pass+=1))
+    else
+        printf 'FAIL: pre-interruption backup matches original bytes\n'; ((fail+=1))
+    fi
+    if [[ -e "$interrupt_marker" && -s "$interrupt_pgid_file" ]]; then
+        interrupt_pgid=$(<"$interrupt_pgid_file")
+        kill -KILL -- "-$interrupt_pgid" 2>/dev/null || true
+        wait "$interrupt_launcher_pid" 2>/dev/null || true
+    else
+        : > "$interrupt_release"
+        wait "$interrupt_launcher_pid" 2>/dev/null || true
+        printf 'FAIL: interrupted transaction process group was started\n'; ((fail+=1))
+    fi
+    assert_true "interruption leaves original source unchanged" cmp -s -- "$cfg_tx_interrupt" "$cfg_tx_interrupt_original"
+    if compgen -G "$cfg_tx_interrupt.candidate.*" >/dev/null; then
+        printf 'PASS: interruption leaves an orphan candidate for recovery\n'; ((pass+=1))
+    else
+        printf 'FAIL: interruption leaves an orphan candidate for recovery\n'; ((fail+=1))
+    fi
+    # The next locked transaction reclaims only candidates, keeps backups and proceeds.
+    assert_true "next transaction recovers after SIGKILL" ssh_config_editor_transaction "$cfg_tx_interrupt" PasswordAuthentication no validator_accept
+    if ! compgen -G "$cfg_tx_interrupt.candidate.*" >/dev/null; then
+        printf 'PASS: next transaction removes orphan candidate\n'; ((pass+=1))
+    else
+        printf 'FAIL: next transaction removes orphan candidate\n'; ((fail+=1))
+        rm -f -- "$cfg_tx_interrupt".candidate.*
+    fi
+    assert_true "recovery backup remains available after next transaction" test -n "$interrupt_backup" -a -f "$interrupt_backup"
+else
+    printf 'FAIL: setsid is required for SIGKILL recovery integration test\n'
+    ((fail+=1))
+fi
+
 # Backup creation failure must abort without touching the source.
 cfg_tx_backup_fail="$TEST_ROOT/transaction-backup-fail.conf"
 printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_backup_fail"
