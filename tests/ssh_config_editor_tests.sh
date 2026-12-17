@@ -329,6 +329,31 @@ if command -v sshd >/dev/null 2>&1; then
         ((fail+=1))
     fi
 
+
+    # Match User updates use the same guarded atomic transaction path.
+    SSH_MATCH_EDIT_USER=alice
+    SSH_MATCH_EDIT_HOST=localhost
+    SSH_MATCH_EDIT_ADDR=127.0.0.1
+    SSH_MATCH_EDIT_DIRECTIVE=PasswordAuthentication
+    SSH_MATCH_EDIT_VALUE=no
+    SSH_EDITOR_SSHD_BIN=sshd
+    match_user_before=$(_ssh_config_file_fingerprint "$match_user_config")
+    assert_true "Match User transaction commits only after contextual sshd validation" \
+        ssh_config_editor_transaction "$match_user_config" PasswordAuthentication no \
+        ssh_config_match_user_pending_validator "$match_user_before" ssh_config_match_user_stage_for_transaction
+    alice_transaction_effective=$(sshd -T -f "$match_user_config" -C 'user=alice,host=localhost,addr=127.0.0.1')
+    bob_transaction_effective=$(sshd -T -f "$match_user_config" -C 'user=bob,host=localhost,addr=127.0.0.1')
+    assert_contains "transaction preserves Alice Match policy" "passwordauthentication no" <(printf '%s\n' "$alice_transaction_effective")
+    assert_contains "transaction preserves Bob global policy" "passwordauthentication yes" <(printf '%s\n' "$bob_transaction_effective")
+    match_user_backup="$SSH_CONFIG_LAST_BACKUP"
+    assert_true "Match User transaction creates backup" test -f "$match_user_backup"
+    assert_contains "Match User backup contains original value" "PasswordAuthentication yes" "$match_user_backup"
+    SSH_MATCH_EDIT_USER=""
+    SSH_MATCH_EDIT_HOST=""
+    SSH_MATCH_EDIT_ADDR=""
+    SSH_MATCH_EDIT_DIRECTIVE=""
+    SSH_MATCH_EDIT_VALUE=""
+
     # Context report must distinguish global defaults from a Match-specific result.
     match_report=$(ssh_config_match_context_report "$match_config" "$match_root" sshd alice example.test 192.0.2.10)
     assert_contains "Match report identifies selected user context" "user=alice" <(printf '%s\n' "$match_report")
