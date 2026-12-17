@@ -1089,8 +1089,17 @@ ssh_config_editor_transaction() {
         return 1
     fi
 
+    # Keep the verified backup if the atomic rename fails. It is the recovery
+    # point for the operator; only the uncommitted candidate is disposable.
     if ! mv -fT -- "$candidate" "$config"; then
-        rm -f -- "$candidate" "$backup"
+        rm -f -- "$candidate"
+        SSH_CONFIG_LAST_BACKUP="$backup"
+        after=$(_ssh_config_file_fingerprint "$config") || after=""
+        if [[ "$before" == "$after" ]]; then
+            printf 'ERROR: atomic replacement failed; source is unchanged. Backup retained: %s\\n' "$backup" >&2
+        else
+            printf 'ERROR: atomic replacement returned failure and source fingerprint changed. Backup retained for manual recovery: %s\\n' "$backup" >&2
+        fi
         flock -u "$lock_fd"
         exec {lock_fd}>&-
         return 1
