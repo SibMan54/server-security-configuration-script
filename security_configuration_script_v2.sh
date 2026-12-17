@@ -1267,7 +1267,7 @@ ssh_config_editor_restore_backup() {
 # 3=a newer external edit was detected and deliberately left untouched.
 ssh_config_editor_finalize_apply() {
     local config="$1" backup="$2" sshd_bin="${3:-sshd}" expected_applied="${4:-}"
-    local service_name="" current="" restored_fingerprint="" lock_fd restore_status=0
+    local service_name="" current="" restored_fingerprint="" lock_fd rollback_rc
 
     [[ -n "$expected_applied" ]] || {
         printf 'CRITICAL: applied-version fingerprint is missing; refusing automatic finalization/rollback. Backup: %s\\n' "$backup" >&2
@@ -1307,7 +1307,6 @@ ssh_config_editor_finalize_apply() {
     fi
 
     if ! ssh_config_validate_openssh_candidate "$config" "$sshd_bin"; then
-        restore_status=1
     elif [[ -z "$service_name" ]]; then
         restore_status=1
         printf 'ERROR: no reloadable SSH service was detected; restoring the previous configuration.\\n' >&2
@@ -1333,8 +1332,10 @@ ssh_config_editor_finalize_apply() {
 
     # Roll back only if the file is still exactly the version committed by this
     # transaction. The restore helper checks the fingerprint twice.
-    if ! ssh_config_editor_restore_backup "$config" "$backup" "$sshd_bin" "$expected_applied" yes; then
-        local rollback_rc=$?
+    if ssh_config_editor_restore_backup "$config" "$backup" "$sshd_bin" "$expected_applied" yes; then
+        :
+    else
+        rollback_rc=$?
         if (( rollback_rc == 3 )); then
             printf 'WARNING: rollback skipped because a newer configuration was detected. Backup retained at %s\\n' "$backup" >&2
             flock -u "$lock_fd"; exec {lock_fd}>&-
