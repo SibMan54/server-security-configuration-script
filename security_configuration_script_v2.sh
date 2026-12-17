@@ -1032,6 +1032,19 @@ ssh_config_editor_directive_supported() {
     esac
 }
 
+ssh_config_match_user_stage_for_transaction() {
+    local config="$1" key="$2" value="$3"
+    ssh_config_match_user_stage "$config" "$SSH_MATCH_EDIT_USER" "$key" "$value"
+}
+
+ssh_config_match_user_pending_validator() {
+    local candidate="$1"
+    [[ -n "\${SSH_MATCH_EDIT_USER:-}" && -n "\${SSH_MATCH_EDIT_HOST:-}" && -n "\${SSH_MATCH_EDIT_ADDR:-}" ]] || return 1
+    ssh_config_validate_openssh_setting "$candidate" "$SSH_MATCH_EDIT_DIRECTIVE" "$SSH_MATCH_EDIT_VALUE" \
+        "\${SSH_EDITOR_SSHD_BIN:-sshd}" \
+        "user=$SSH_MATCH_EDIT_USER,host=$SSH_MATCH_EDIT_HOST,addr=$SSH_MATCH_EDIT_ADDR"
+}
+
 ssh_config_editor_pending_validator() {
     local current_tree
     current_tree=$(_ssh_config_tree_fingerprint "$SSH_EDITOR_CONFIG_PATH") || return 1
