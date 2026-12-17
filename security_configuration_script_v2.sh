@@ -1306,11 +1306,9 @@ ssh_config_editor_finalize_apply() {
         return 3
     fi
 
-    if ! ssh_config_validate_openssh_candidate "$config" "$sshd_bin"; then
-    elif [[ -z "$service_name" ]]; then
-        restore_status=1
-        printf 'ERROR: no reloadable SSH service was detected; restoring the previous configuration.\\n' >&2
-    else
+    # If the applied file is invalid or no reloadable SSH unit exists,
+    # fall through to guarded rollback. Otherwise reload it.
+    if ssh_config_validate_openssh_candidate "$config" "$sshd_bin" && [[ -n "$service_name" ]]; then
         current=$(_ssh_config_file_fingerprint "$config") || current=""
         if [[ -z "$current" || "$current" != "$expected_applied" ]]; then
             printf 'WARNING: SSH configuration changed before reload. Newer edits were preserved; no rollback was attempted. Backup: %s\\n' "$backup" >&2
@@ -1327,7 +1325,8 @@ ssh_config_editor_finalize_apply() {
             flock -u "$lock_fd"; exec {lock_fd}>&-
             return 3
         fi
-        restore_status=1
+    elif [[ -z "$service_name" ]]; then
+        printf 'ERROR: no reloadable SSH service was detected; restoring the previous configuration.\\n' >&2
     fi
 
     # Roll back only if the file is still exactly the version committed by this
