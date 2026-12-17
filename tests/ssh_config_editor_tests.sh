@@ -577,7 +577,8 @@ assert_true "transaction accepted by validator" ssh_config_editor_transaction "$
 assert_contains "transactional edit persisted" "PasswordAuthentication no" "$cfg_tx_ok"
 metadata_after=$(stat -c '%u:%g:%a' "$cfg_tx_ok")
 if [[ "$metadata_before" == "$metadata_after" ]]; then
-    printf 'PASS: transaction preserves owner, group and mode\n'; ((pass+=1))
+    printf 'PASS: transaction preserves owner, group and mode\n'
+    ((pass+=1))
 else
     printf 'FAIL: transaction preserves owner, group and mode (before=%s after=%s)\n' "$metadata_before" "$metadata_after"
     ((fail+=1))
