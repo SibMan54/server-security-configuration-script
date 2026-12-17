@@ -590,8 +590,8 @@ ssh_config_match_user_stage() {
     ssh_config_editor_directive_supported "$key" || return 1
     [[ "$value" =~ ^[A-Za-z0-9-]+$ ]] || return 1
 
-    candidate=$(mktemp "\${config}.match-candidate.XXXXXX") || return 1
-    output=$(mktemp "\${config}.match-output.XXXXXX") || { rm -f -- "$candidate"; return 1; }
+    candidate=$(mktemp "${config}.match-candidate.XXXXXX") || return 1
+    output=$(mktemp "${config}.match-output.XXXXXX") || { rm -f -- "$candidate"; return 1; }
     if ! cp -a -- "$config" "$candidate"; then
         rm -f -- "$candidate" "$output"
         return 1
