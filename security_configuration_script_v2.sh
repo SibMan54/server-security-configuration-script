@@ -598,7 +598,7 @@ ssh_config_match_user_stage() {
     fi
 
     if ! awk -v user="$user" -v key="$key" -v value="$value" '
-        function is_target_match(line, fields, n) {
+        function is_target(line, fields, n) {
             n=split(line, fields, /[[:space:]]+/)
             return n == 3 && tolower(fields[1]) == "match" &&
                    tolower(fields[2]) == "user" && fields[3] == user
@@ -610,30 +610,31 @@ ssh_config_match_user_stage() {
             trimmed=clean
             sub(/^[[:space:]]+/, "", trimmed)
             if (tolower(substr(trimmed,1,5)) == "match" &&
-                (trimmed ~ /^match[[:space:]]/ || trimmed ~ /^MATCH[[:space:]]/)) {
-                if (in_target && !changed) {
-                    print key, value
-                    changed=1
-                }
-                in_target=is_target_match(trimmed)
+                (trimmed ~ /^[Mm][Aa][Tt][Cc][Hh][[:space:]]/)) {
+                if (in_target && target_directives != 1) exit 2
+                in_target=is_target(trimmed)
                 if (in_target) target_count++
+                if (target_count > 1) exit 2
+                target_directives=0
                 print raw
                 next
             }
             if (in_target && trimmed != "") {
                 split(trimmed, fields, /[[:space:]]+/)
                 if (tolower(fields[1]) == tolower(key)) {
-                    if (directive_count++) exit 2
-                    print key, value
-                    changed=1
+                    target_directives++
+                    if (target_directives > 1) exit 2
+                    match(raw, /^[[:space:]]*/)
+                    indent=substr(raw, 1, RLENGTH)
+                    print indent key " " value
                     next
                 }
             }
             print raw
         }
         END {
-            if (in_target && !changed) print key, value
-            if (target_count != 1 || directive_count > 1) exit 2
+            if (in_target && target_directives != 1) exit 2
+            if (target_count != 1) exit 2
         }
     ' "$candidate" > "$output"; then
         rm -f -- "$candidate" "$output"
@@ -646,7 +647,6 @@ ssh_config_match_user_stage() {
     fi
     printf '%s\n' "$candidate"
 }
-
 ssh_config_match_context_report() {
     local config="$1" base_dir="$2" sshd_bin="${3:-sshd}"
     local user="$4" host="$5" addr="$6"
