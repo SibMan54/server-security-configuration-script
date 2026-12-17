@@ -1135,12 +1135,10 @@ ssh_config_match_user_pending_validator() {
             ;;
         User\ *)
             control_user="vps-editor-control-user"; control_addr="$SSH_MATCH_EDIT_ADDR"
-            context="user=$control_user,host=$SSH_MATCH_EDIT_HOST,addr=$control_addr"
             ;;
         Address\ *)
             control_user="$SSH_MATCH_EDIT_USER"; control_addr="198.51.100.10"
             ssh_config_ipv4_in_cidr "$control_addr" "${criteria#Address }" && return 1
-            context="user=$control_user,host=$SSH_MATCH_EDIT_HOST,addr=$control_addr"
             ;;
         *) return 1 ;;
     esac
