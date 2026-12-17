@@ -1009,8 +1009,8 @@ FINALIZE_SYSTEMCTL_FAIL
     cp -a -- "$openssh_root/valid.conf" "$finalize_second_backup"
     cp -a -- "$openssh_root/valid.conf" "$finalize_second_reload"
     sed -i 's/^PasswordAuthentication yes$/PasswordAuthentication no/' "$finalize_second_reload"
-    assert_false "second reload failure requests manual service inspection" \
-        env PATH="$finalize_fail_bin:$PATH" ssh_config_editor_finalize_apply "$finalize_second_reload" "$finalize_second_backup" "$(command -v sshd)"
+    PATH="$finalize_fail_bin:$PATH" assert_false "second reload failure requests manual service inspection" \
+        ssh_config_editor_finalize_apply "$finalize_second_reload" "$finalize_second_backup" "$(command -v sshd)"
     assert_true "second reload failure still restores original file" cmp -s "$finalize_second_reload" "$finalize_second_backup"
     assert_true "second reload failure retains backup" test -f "$finalize_second_backup"
 else
