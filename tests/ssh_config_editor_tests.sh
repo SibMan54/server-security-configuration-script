@@ -249,6 +249,37 @@ quoted_include="$tree_root/quoted.conf"
 printf 'Include "conf.d/10-first.conf"\n' > "$quoted_include"
 assert_false "quoted Include pattern is not guessed" ssh_config_tree_analyze "$quoted_include" "$tree_root" > "$TEST_ROOT/quoted-dump" 2> "$TEST_ROOT/quoted-errors"
 
+
+# Conservative Match User editor staging: exact single-user blocks only.
+match_user_root="$TEST_ROOT/match-user-stage"
+mkdir -p "$match_user_root"
+match_user_config="$match_user_root/sshd_config"
+ssh-keygen -q -t ed25519 -N '' -f "$match_user_root/host_ed25519"
+cat > "$match_user_config" <<MATCH_USER_CONFIG
+Port 2222
+HostKey $match_user_root/host_ed25519
+PasswordAuthentication yes
+Match User alice
+    PasswordAuthentication yes
+MATCH_USER_CONFIG
+assert_true "one exact Match User block is eligible" ssh_config_match_user_supported "$match_user_config" alice
+assert_false "Match User rejects wildcard account patterns" ssh_config_match_user_supported "$match_user_config" '*'
+assert_false "Match User rejects Include directives" bash -c 'printf "Include other.conf\nMatch User alice\n" > "$1"; source "$2"; ssh_config_match_user_supported "$1" alice' _ "$match_user_root/with-include.conf" "$SCRIPT"
+assert_false "Match User rejects compound Match criteria" bash -c 'printf "Match User alice Address 192.0.2.0/24\n" > "$1"; source "$2"; ssh_config_match_user_supported "$1" alice' _ "$match_user_root/compound.conf" "$SCRIPT"
+
+match_user_candidate=$(ssh_config_match_user_stage "$match_user_config" alice PasswordAuthentication no)
+assert_true "Match User candidate is staged separately" test -f "$match_user_candidate"
+assert_contains "Match User candidate contains requested directive" "PasswordAuthentication no" "$match_user_candidate"
+assert_contains "Match User source remains unchanged" "PasswordAuthentication yes" "$match_user_config"
+if command -v sshd >/dev/null 2>&1; then
+    assert_true "sshd accepts staged Match User candidate" sshd -t -f "$match_user_candidate"
+    alice_stage_effective=$(sshd -T -f "$match_user_candidate" -C 'user=alice,host=localhost,addr=127.0.0.1')
+    bob_stage_effective=$(sshd -T -f "$match_user_candidate" -C 'user=bob,host=localhost,addr=127.0.0.1')
+    assert_contains "Match User change affects selected account" "passwordauthentication no" <(printf '%s\n' "$alice_stage_effective")
+    assert_contains "Match User change leaves other account unchanged" "passwordauthentication yes" <(printf '%s\n' "$bob_stage_effective")
+fi
+rm -f -- "$match_user_candidate"
+
 # Match scope is inline across Include boundaries. Verify the source map and real OpenSSH.
 match_root="$TEST_ROOT/match-inline"
 mkdir -p "$match_root/conf.d"
