@@ -1039,9 +1039,9 @@ ssh_config_match_user_stage_for_transaction() {
 
 ssh_config_match_user_pending_validator() {
     local candidate="$1"
-    [[ -n "\${SSH_MATCH_EDIT_USER:-}" && -n "\${SSH_MATCH_EDIT_HOST:-}" && -n "\${SSH_MATCH_EDIT_ADDR:-}" ]] || return 1
+    [[ -n "${SSH_MATCH_EDIT_USER:-}" && -n "${SSH_MATCH_EDIT_HOST:-}" && -n "${SSH_MATCH_EDIT_ADDR:-}" ]] || return 1
     ssh_config_validate_openssh_setting "$candidate" "$SSH_MATCH_EDIT_DIRECTIVE" "$SSH_MATCH_EDIT_VALUE" \
-        "\${SSH_EDITOR_SSHD_BIN:-sshd}" \
+        "${SSH_EDITOR_SSHD_BIN:-sshd}" \
         "user=$SSH_MATCH_EDIT_USER,host=$SSH_MATCH_EDIT_HOST,addr=$SSH_MATCH_EDIT_ADDR"
 }
 
