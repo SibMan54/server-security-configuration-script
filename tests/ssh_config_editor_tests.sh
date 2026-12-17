@@ -196,6 +196,7 @@ assert_false "unsafe address context rejected" ssh_config_effective_dump "$simpl
 assert_true "effective dump accepts hyphenated control username" ssh_config_effective_dump "$simple" "$fake_sshd" vps-editor-control-user client.example.test 192.0.2.10
 printf -v dollar_user 'service%c' 36
 assert_true "effective dump accepts trailing-dollar system username" ssh_config_effective_dump "$simple" "$fake_sshd" "$dollar_user" client.example.test 192.0.2.10
+assert_false "effective dump rejects unsafe username punctuation" ssh_config_effective_dump "$simple" "$fake_sshd" 'bad,user' client.example.test 192.0.2.10
 assert_false "effective dump rejects symlinked config" ssh_config_effective_dump "$symlink_config" "$fake_sshd"
 
 # Read-only Include tree source map: lexical glob order, nested includes and Match labels.
@@ -871,9 +872,6 @@ fi
 
 printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
- client.example.test 192.0.2.10
-assert_false "effective dump rejects unsafe username punctuation" ssh_config_effective_dump "$simple" "$fake_sshd" 'bad,user' client.example.test 192.0.2.10
-assert_false "effective dump rejects symlinked config" ssh_config_effective_dump "$symlink_config" "$fake_sshd"
 
 # Read-only Include tree source map: lexical glob order, nested includes and Match labels.
 tree_root="$TEST_ROOT/tree"
