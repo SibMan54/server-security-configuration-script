@@ -766,6 +766,22 @@ ssh_config_match_context_report() {
     done
 }
 
+ssh_config_editor_preflight() {
+    local config="$1" dropin_dir="$2" sshd_bin="${3:-sshd}" systemctl_bin="${4:-systemctl}" socket_state
+
+    [[ -f "$config" && ! -L "$config" ]] || return 1
+    [[ ! -L "$dropin_dir" ]] || return 1
+    [[ ! -e "$dropin_dir" || -d "$dropin_dir" ]] || return 1
+    command -v "$sshd_bin" >/dev/null 2>&1 || [[ -x "$sshd_bin" ]] || return 1
+    command -v "$systemctl_bin" >/dev/null 2>&1 || [[ -x "$systemctl_bin" ]] || return 1
+    "$sshd_bin" -t -f "$config" || return 1
+
+    # Socket activation must be positively inactive for both the global and
+    # Match editor paths. Unknown/unreadable states fail closed.
+    socket_state=$("$systemctl_bin" show -p ActiveState --value ssh.socket 2>/dev/null) || return 1
+    [[ "$socket_state" == inactive ]]
+}
+
 ssh_config_editor_supported() {
     local config="${1:-/etc/ssh/sshd_config}" dropin_dir="${2:-/etc/ssh/sshd_config.d}"
     local base_dir record record_type
@@ -977,7 +993,7 @@ ssh_config_editor_safety_guard() {
             pubkey=$(awk '$1 == "pubkeyauthentication" { print $2; exit }' <<< "$effective")
             [[ "${pubkey,,}" == yes ]] || return 1
             ;;
-        permitrootlogin:no)
+        permitrootlogin:no|permitrootlogin:prohibit-password)
             [[ "$admin_confirmed" == yes && -n "$admin_user" ]] || return 1
             admin_uid=$(id -u -- "$admin_user" 2>/dev/null) || return 1
             [[ "$admin_uid" =~ ^[0-9]+$ && "$admin_uid" != 0 ]] || return 1
@@ -1588,14 +1604,19 @@ ssh_editor_match_inspect() {
 ssh_editor_interactive() {
     show_header
     printf '%b' "${CYAN}INTERACTIVE SSH CONFIGURATION EDITOR${NC}\n\n"
-    local config="/etc/ssh/sshd_config" dropins="/etc/ssh/sshd_config.d"
+    local config="${SSH_EDITOR_CONFIG_PATH:-/etc/ssh/sshd_config}" dropins="${SSH_EDITOR_DROPIN_DIR:-/etc/ssh/sshd_config.d}"
+    local sshd_bin="${SSH_EDITOR_SSHD_BIN:-sshd}"
     local effective directive value current choice candidate before answer
     local key_ok=no admin_ok=no firewall_ok=no admin_user=""
-    local socket_state diff_status backup
+    local diff_status backup
 
     if (( EUID != 0 )); then error "Run as root to edit SSH configuration."; pause_menu; return; fi
-    if ! command -v sshd >/dev/null 2>&1 || ! command -v systemctl >/dev/null 2>&1; then
+    if ! command -v "$sshd_bin" >/dev/null 2>&1 || ! command -v systemctl >/dev/null 2>&1; then
         error "sshd and systemctl are required."; pause_menu; return
+    fi
+    if ! ssh_config_editor_preflight "$config" "$dropins" "$sshd_bin"; then
+        error "SSH preflight failed: invalid config, unsafe path, or ssh.socket active/unknown. No changes made."
+        pause_menu; return
     fi
     if ! ssh_config_editor_supported "$config" "$dropins"; then
         local tree_tmp=""
@@ -1611,13 +1632,7 @@ ssh_editor_interactive() {
         rm -f -- "$tree_tmp"
         pause_menu; return
     fi
-    if ! sshd -t -f "$config"; then error "Current SSH configuration is invalid."; pause_menu; return; fi
-    socket_state=$(systemctl show -p ActiveState --value ssh.socket 2>/dev/null) || socket_state=""
-    if [[ "$socket_state" != inactive ]]; then
-        warning "ssh.socket is active or its state is unknown (${socket_state:-unknown}); editing is blocked."
-        pause_menu; return
-    fi
-    effective=$(sshd -T -f "$config" 2>/dev/null) || { error "Cannot read effective SSH settings."; pause_menu; return; }
+    effective=$("$sshd_bin" -T -f "$config" 2>/dev/null) || { error "Cannot read effective SSH settings."; pause_menu; return; }
     printf "Current effective settings:\n"
     for directive in PermitRootLogin PasswordAuthentication PubkeyAuthentication MaxAuthTries LoginGraceTime Port; do
         current=$(awk -v key="${directive,,}" 'tolower($1)==key {print $2; exit}' <<< "$effective")
@@ -1643,7 +1658,7 @@ ssh_editor_interactive() {
         passwordauthentication:no)
             read -r -p "Verified key login in a separate session? Type YES: " answer || return
             [[ "$answer" == YES ]] || { warning "Not confirmed."; pause_menu; return; }; key_ok=yes ;;
-        permitrootlogin:no)
+        permitrootlogin:no|permitrootlogin:prohibit-password)
             read -r -p "Existing sudo/wheel administrator username: " admin_user || return
             [[ -n "$admin_user" ]] || { warning "Username required."; pause_menu; return; }
             read -r -p "Confirmed this account can administer the server? Type YES: " answer || return
