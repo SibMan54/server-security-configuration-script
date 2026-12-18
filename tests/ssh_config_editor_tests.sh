@@ -1322,6 +1322,9 @@ assert_true "signal test reaches mocked service reload" test -f "$signal_reload_
 kill -TERM "$signal_pid" 2>/dev/null || true
 : > "$signal_reload_release"
 if wait "$signal_pid"; then signal_status=0; else signal_status=$?; fi
+printf 'SIGNAL TEST SUBPROCESS LOG BEGIN\\n'
+cat "$signal_root/signal-process.log"
+printf 'SIGNAL TEST SUBPROCESS LOG END\\n'
 assert_true "TERM is processed after finalization with exit 130" test "$signal_status" -eq 130
 assert_contains "deferred signal leaves new setting applied" "PasswordAuthentication no" "$signal_config"
 assert_true "deferred signal preserves original backup" test -f "$(find "$signal_root" -maxdepth 1 -name "sshd_config.backup.*" -type f -print -quit)"
