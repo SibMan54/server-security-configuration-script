@@ -1237,13 +1237,9 @@ printf 'do-not-overwrite\n' > "$lock_sentinel"
 rm -f -- "$lock_audit_config.lock"
 ln -s "$lock_sentinel" "$lock_audit_config.lock"
 assert_false "lockfile helper rejects symlink lock path" _ssh_config_editor_prepare_lockfile "$lock_audit_config"
-assert_true "symlink lock target remains unchanged" grep -q '^do-not-overwrite
-(( fail == 0 ))
- "$lock_sentinel"
+assert_true "symlink lock target remains unchanged" grep -qx 'do-not-overwrite' "$lock_sentinel"
 assert_false "transaction rejects symlink lock path" ssh_config_editor_transaction "$lock_audit_config" PasswordAuthentication no validator_accept
-assert_true "transaction does not truncate symlink lock target" grep -q '^do-not-overwrite
-(( fail == 0 ))
- "$lock_sentinel"
+assert_true "transaction does not truncate symlink lock target" grep -qx 'do-not-overwrite' "$lock_sentinel"
 rm -f -- "$lock_audit_config.lock"
 
 assert_true "shared preflight accepts valid config with inactive socket" \
