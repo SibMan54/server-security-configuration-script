@@ -767,7 +767,7 @@ ssh_config_match_context_report() {
 }
 
 ssh_config_editor_preflight() {
-    local config="$1" dropin_dir="$2" sshd_bin="${3:-sshd}" systemctl_bin="${4:-systemctl}" socket_state
+    local config="$1" dropin_dir="$2" sshd_bin="${3:-sshd}" systemctl_bin="${4:-systemctl}" socket_state socket_load_state
 
     [[ -f "$config" && ! -L "$config" ]] || return 1
     [[ ! -L "$dropin_dir" ]] || return 1
@@ -776,8 +776,14 @@ ssh_config_editor_preflight() {
     command -v "$systemctl_bin" >/dev/null 2>&1 || [[ -x "$systemctl_bin" ]] || return 1
     "$sshd_bin" -t -f "$config" || return 1
 
-    # Socket activation must be positively inactive for both the global and
-    # Match editor paths. Unknown/unreadable states fail closed.
+    # Socket activation must be positively inactive when the unit exists.
+    # A missing unit means socket activation is unavailable; unknown states fail closed.
+    socket_load_state=$("$systemctl_bin" show -p LoadState --value ssh.socket 2>/dev/null) || return 1
+    case "$socket_load_state" in
+        not-found) return 0 ;;
+        loaded) ;;
+        *) return 1 ;;
+    esac
     socket_state=$("$systemctl_bin" show -p ActiveState --value ssh.socket 2>/dev/null) || return 1
     [[ "$socket_state" == inactive ]]
 }
@@ -1523,8 +1529,11 @@ ssh_config_editor_apply_transaction() {
 }
 
 ssh_editor_match_user_interactive() {
-    local config="$1" base_dir user host addr directive value choice report candidate before answer backup
+    local config="$1" sshd_bin="${2:-/usr/sbin/sshd}"
+    local base_dir user host addr directive value choice report candidate before answer backup
     local criteria_choice cidr
+    [[ "$sshd_bin" == /* && -x "$sshd_bin" ]] || return 1
+    SSH_EDITOR_SSHD_BIN="$sshd_bin"
     base_dir=$(dirname -- "$config") || return 1
     printf '\nMATCH CONDITION EDITOR — LIMITED MODE\n'
     warning "Only one exact Match block in the main file is supported. Include, wildcard, negation, IPv6 and compound conditions beyond User+Address are refused."
@@ -1562,7 +1571,7 @@ ssh_editor_match_user_interactive() {
             return 1
         }
     fi
-    report=$(ssh_config_match_context_report "$config" "$base_dir" sshd "$user" "$host" "$addr") || {
+    report=$(ssh_config_match_context_report "$config" "$base_dir" "$sshd_bin" "$user" "$host" "$addr") || {
         error "Cannot evaluate this connection context."
         return 1
     }
@@ -1587,7 +1596,7 @@ ssh_editor_match_user_interactive() {
     SSH_MATCH_EDIT_DIRECTIVE="$directive"
     SSH_MATCH_EDIT_VALUE="$value"
     SSH_MATCH_EDIT_KEY_CONFIRMED=no
-    SSH_EDITOR_SSHD_BIN=sshd
+    SSH_EDITOR_SSHD_BIN="$sshd_bin"
     if [[ "${directive,,}:${value,,}" == passwordauthentication:no ]]; then
         read -r -p "Verified key login in a separate session for this user? Type YES: " answer || return 1
         [[ "$answer" == YES ]] || { warning "Key access not confirmed; no changes made."; return 1; }
@@ -1635,14 +1644,15 @@ ssh_editor_match_user_interactive() {
 }
 
 ssh_editor_match_inspect() {
-    local config="$1" base_dir user host addr
+    local config="$1" sshd_bin="${2:-/usr/sbin/sshd}" base_dir user host addr
+    [[ "$sshd_bin" == /* && -x "$sshd_bin" ]] || return 1
     base_dir=$(dirname -- "$config") || return 1
     printf '\nRead-only Match context inspection\n'
     printf 'This operation only evaluates effective settings; it does not edit files.\n\n'
     read -r -p "Connection username: " user || return 1
     read -r -p "Client hostname (as seen by sshd): " host || return 1
     read -r -p "Client address: " addr || return 1
-    if ! ssh_config_match_context_report "$config" "$base_dir" sshd "$user" "$host" "$addr"; then
+    if ! ssh_config_match_context_report "$config" "$base_dir" "$sshd_bin" "$user" "$host" "$addr"; then
         error "Cannot evaluate this Match context. Check the values and OpenSSH diagnostics."
         return 1
     fi
@@ -1651,16 +1661,19 @@ ssh_editor_match_inspect() {
 ssh_editor_interactive() {
     show_header
     printf '%b' "${CYAN}INTERACTIVE SSH CONFIGURATION EDITOR${NC}\n\n"
-    local config="${SSH_EDITOR_CONFIG_PATH:-/etc/ssh/sshd_config}" dropins="${SSH_EDITOR_DROPIN_DIR:-/etc/ssh/sshd_config.d}"
-    local sshd_bin="${SSH_EDITOR_SSHD_BIN:-sshd}"
+    local config="/etc/ssh/sshd_config" dropins="/etc/ssh/sshd_config.d"
+    local sshd_bin=""
     local effective directive value current choice candidate before answer
     local key_ok=no admin_ok=no firewall_ok=no admin_user=""
     local diff_status backup
 
     if (( EUID != 0 )); then error "Run as root to edit SSH configuration."; pause_menu; return; fi
-    if ! command -v "$sshd_bin" >/dev/null 2>&1 || ! command -v systemctl >/dev/null 2>&1; then
+    if ! command -v sshd >/dev/null 2>&1 || ! command -v systemctl >/dev/null 2>&1; then
         error "sshd and systemctl are required."; pause_menu; return
     fi
+    sshd_bin=$(command -v sshd) || { error "Cannot resolve the trusted sshd binary."; pause_menu; return; }
+    [[ "$sshd_bin" == /* && -x "$sshd_bin" ]] || { error "Resolved sshd path is not a trusted executable."; pause_menu; return; }
+    SSH_EDITOR_SSHD_BIN="$sshd_bin"
     if ! ssh_config_editor_preflight "$config" "$dropins" "$sshd_bin"; then
         error "SSH preflight failed: invalid config, unsafe path, or ssh.socket active/unknown. No changes made."
         pause_menu; return
@@ -1671,7 +1684,7 @@ ssh_editor_interactive() {
         if ssh_config_tree_analyze "$config" "$(dirname -- "$config")" > "$tree_tmp" 2>/dev/null &&
            grep -q '^MATCH[[:space:]]' "$tree_tmp"; then
             warning "Match blocks detected. The editor will ask for the exact Match User account; unsupported layouts remain read-only."
-            ssh_editor_match_user_interactive "$config" || ssh_editor_match_inspect "$config" || true
+            ssh_editor_match_user_interactive "$config" "$sshd_bin" || ssh_editor_match_inspect "$config" "$sshd_bin" || true
         else
             warning "Unsupported Include tree detected."
             info "No changes made."
@@ -1982,6 +1995,8 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     trap 'on_error $LINENO' ERR
     trap on_interrupt INT TERM
     check_root
+    PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    export PATH
     check_os
     initialize
     main_menu
