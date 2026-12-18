@@ -850,11 +850,16 @@ OPENSSH_INVALID
     cat > "$guard_bin/systemctl" <<'GUARD_SYSTEMCTL'
 #!/usr/bin/env bash
 [[ "${SSH_TEST_SYSTEMCTL_ERROR:-no}" != yes ]] || exit 1
-if [[ "${SSH_TEST_SOCKET_ACTIVE:-no}" == yes ]]; then
-    printf "active\n"
-else
-    printf "inactive\n"
-fi
+case "${SSH_TEST_SOCKET_STATE:-}" in
+    active|inactive|unknown) printf "%s\n" "$SSH_TEST_SOCKET_STATE" ;;
+    *)
+        if [[ "${SSH_TEST_SOCKET_ACTIVE:-no}" == yes ]]; then
+            printf "active\n"
+        else
+            printf "inactive\n"
+        fi
+        ;;
+esac
 GUARD_SYSTEMCTL
     cat > "$guard_bin/ufw" <<'GUARD_UFW'
 #!/usr/bin/env bash
@@ -1220,6 +1225,46 @@ assert_status 3 "finalizer detects non-cooperating writer despite held flock" \
 assert_true "non-cooperating writer edit is preserved" test "$(sha256sum "$noncooperative_config")" = "$noncooperative_before"
 assert_true "non-cooperating writer backup is preserved" test -f "$noncooperative_backup"
 assert_true "non-cooperating writer path releases retained lock" flock -n "$noncooperative_config.lock" true
+
+
+# Final-audit tests: lockfile anti-symlink protection and shared preflight.
+lock_audit_config="$openssh_root/lock-audit.conf"
+cp -a -- "$openssh_root/valid.conf" "$lock_audit_config"
+assert_true "lockfile helper creates a secure lock file" _ssh_config_editor_prepare_lockfile "$lock_audit_config"
+assert_true "lockfile is mode 600 after preparation" test "$(stat -c '%a' "$lock_audit_config.lock")" = 600
+lock_sentinel="$TEST_ROOT/lock-sentinel"
+printf 'do-not-overwrite\n' > "$lock_sentinel"
+rm -f -- "$lock_audit_config.lock"
+ln -s "$lock_sentinel" "$lock_audit_config.lock"
+assert_false "lockfile helper rejects symlink lock path" _ssh_config_editor_prepare_lockfile "$lock_audit_config"
+assert_true "symlink lock target remains unchanged" grep -q '^do-not-overwrite
+(( fail == 0 ))
+ "$lock_sentinel"
+assert_false "transaction rejects symlink lock path" ssh_config_editor_transaction "$lock_audit_config" PasswordAuthentication no validator_accept
+assert_true "transaction does not truncate symlink lock target" grep -q '^do-not-overwrite
+(( fail == 0 ))
+ "$lock_sentinel"
+rm -f -- "$lock_audit_config.lock"
+
+assert_true "shared preflight accepts valid config with inactive socket" \
+    ssh_config_editor_preflight "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_false "shared preflight blocks active ssh.socket" \
+    env SSH_TEST_SOCKET_STATE=active bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_false "shared preflight blocks unknown ssh.socket state" \
+    env SSH_TEST_SOCKET_STATE=unknown bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_false "shared preflight blocks unreadable ssh.socket state" \
+    env SSH_TEST_SYSTEMCTL_ERROR=yes bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_false "shared preflight rejects invalid SSH config" \
+    ssh_config_editor_preflight "$openssh_root/invalid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+
+# Root access policy: prohibit-password also requires a confirmed alternate admin.
+root_prohibit_candidate="$openssh_root/root-prohibit.conf"
+cp -a -- "$openssh_root/valid.conf" "$root_prohibit_candidate"
+printf 'PermitRootLogin prohibit-password\n' >> "$root_prohibit_candidate"
+assert_false "prohibit-password requires alternate-admin confirmation" \
+    run_ssh_guard "$guard_bin:$PATH" "$root_prohibit_candidate" PermitRootLogin prohibit-password yes no yes sshd nobody
+assert_true "prohibit-password allowed after alternate-admin confirmation" \
+    run_ssh_guard "$guard_bin:$PATH" "$root_prohibit_candidate" PermitRootLogin prohibit-password yes yes yes sshd nobody
 
 printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
