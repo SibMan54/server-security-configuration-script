@@ -1108,6 +1108,17 @@ ssh_config_editor_transaction() {
         return 1
     fi
 
+    # Final optimistic-concurrency check immediately before rename. The retained
+    # flock protects cooperating editors; non-cooperating writers may still race
+    # with rename because POSIX rename has no compare-and-swap condition.
+    after=$(_ssh_config_file_fingerprint "$config") || after=""
+    if [[ "$before" != "$after" ]]; then
+        rm -f -- "$candidate" "$backup"
+        flock -u "$lock_fd"
+        exec {lock_fd}>&-
+        return 1
+    fi
+
     # Keep the verified backup if the atomic rename fails. It is the recovery
     # point for the operator; only the uncommitted candidate is disposable.
     if ! mv -fT -- "$candidate" "$config"; then
@@ -1276,18 +1287,23 @@ ssh_config_editor_finalize_apply() {
     local config="$1" backup="$2" sshd_bin="${3:-sshd}" expected_applied="${4:-}"
     local service_name="" current="" restored_fingerprint="" lock_fd rollback_rc existing_lock_fd="${SSH_CONFIG_TRANSACTION_LOCK_FD:-}"
 
-    [[ -n "$expected_applied" ]] || {
-        printf 'CRITICAL: applied-version fingerprint is missing; refusing automatic finalization/rollback. Backup: %s\\n' "$backup" >&2
-        return 2
-    }
-
     # Reuse the transaction's already-held lock when the interactive editor
     # requested a continuous commit->reload critical section. Direct helper
     # callers without a retained descriptor acquire it here.
     if [[ -n "$existing_lock_fd" ]]; then
-        if [[ "${SSH_CONFIG_TRANSACTION_LOCK_CONFIG:-}" != "$config" ]] ||
-           ! flock -n "$existing_lock_fd"; then
-            printf 'WARNING: retained transaction lock is unavailable or belongs to another config. Backup: %s\\n' "$backup" >&2
+        if [[ "${SSH_CONFIG_TRANSACTION_LOCK_CONFIG:-}" != "$config" ]]; then
+            printf 'WARNING: retained transaction lock belongs to another config; releasing it. Backup: %s\\n' "$backup" >&2
+            flock -u "$existing_lock_fd" 2>/dev/null || true
+            exec {existing_lock_fd}>&-
+            SSH_CONFIG_TRANSACTION_LOCK_FD=""
+            SSH_CONFIG_TRANSACTION_LOCK_CONFIG=""
+            return 2
+        fi
+        if ! flock -n "$existing_lock_fd"; then
+            printf 'WARNING: retained transaction lock is unavailable. Backup: %s\\n' "$backup" >&2
+            exec {existing_lock_fd}>&-
+            SSH_CONFIG_TRANSACTION_LOCK_FD=""
+            SSH_CONFIG_TRANSACTION_LOCK_CONFIG=""
             return 2
         fi
         lock_fd="$existing_lock_fd"
