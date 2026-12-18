@@ -850,6 +850,10 @@ OPENSSH_INVALID
     cat > "$guard_bin/systemctl" <<'GUARD_SYSTEMCTL'
 #!/usr/bin/env bash
 [[ "${SSH_TEST_SYSTEMCTL_ERROR:-no}" != yes ]] || exit 1
+if [[ "${3:-}" == LoadState ]]; then
+    printf '%s\n' "${SSH_TEST_SOCKET_LOAD_STATE:-loaded}"
+    exit 0
+fi
 case "${SSH_TEST_SOCKET_STATE:-}" in
     active|inactive|unknown) printf "%s\n" "$SSH_TEST_SOCKET_STATE" ;;
     *)
@@ -1244,6 +1248,10 @@ rm -f -- "$lock_audit_config.lock"
 
 assert_true "shared preflight accepts valid config with inactive socket" \
     ssh_config_editor_preflight "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_true "shared preflight accepts absent ssh.socket unit" \
+    env SSH_TEST_SOCKET_LOAD_STATE=not-found bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_false "shared preflight rejects unknown ssh.socket LoadState" \
+    env SSH_TEST_SOCKET_LOAD_STATE=unknown bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
 assert_false "shared preflight blocks active ssh.socket" \
     env SSH_TEST_SOCKET_STATE=active bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
 assert_false "shared preflight blocks unknown ssh.socket state" \
