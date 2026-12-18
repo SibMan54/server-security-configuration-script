@@ -1027,6 +1027,37 @@ _ssh_config_editor_cleanup_orphan_candidates() {
         find "$dir" -maxdepth 1 -type f -name "${base}.match-candidate.*" -delete
 }
 
+# Safely prepare a per-config lock file without following symlinks or
+# truncating an existing target. Config and parent directory must share an
+# owner, and the directory must not be group/world writable.
+_ssh_config_editor_prepare_lockfile() {
+    local config="$1" dir lock_file config_uid dir_uid dir_mode lock_uid lock_links
+
+    [[ -f "$config" && ! -L "$config" ]] || return 1
+    dir=$(dirname -- "$config") || return 1
+    [[ -d "$dir" && ! -L "$dir" ]] || return 1
+    config_uid=$(stat -c '%u' -- "$config") || return 1
+    dir_uid=$(stat -c '%u' -- "$dir") || return 1
+    [[ "$config_uid" == "$dir_uid" ]] || return 1
+    dir_mode=$(stat -c '%a' -- "$dir") || return 1
+    [[ "$dir_mode" =~ ^[0-7]{3,4}$ ]] || return 1
+    (( (8#$dir_mode & 0022) == 0 )) || return 1
+
+    lock_file="${config}.lock"
+    [[ ! -L "$lock_file" ]] || return 1
+
+    # Atomic O_EXCL creation through noclobber. Existing regular lock files are
+    # reused; symlinks and other file types are rejected below.
+    if [[ ! -e "$lock_file" ]]; then
+        (umask 077; set -o noclobber; : > "$lock_file") 2>/dev/null || true
+    fi
+    [[ -f "$lock_file" && ! -L "$lock_file" ]] || return 1
+    lock_uid=$(stat -c '%u' -- "$lock_file") || return 1
+    lock_links=$(stat -c '%h' -- "$lock_file") || return 1
+    [[ "$lock_uid" == "$config_uid" && "$lock_links" == 1 ]] || return 1
+    chmod 600 -- "$lock_file" || return 1
+}
+
 ssh_config_editor_transaction() {
     local config="$1" key="$2" value="$3" validator="$4" expected_before="${5:-}" stage_function="${6:-ssh_config_editor_stage}" hold_lock="${7:-no}"
     local candidate="" backup="" lock_file="" before="" after="" dir
@@ -1047,7 +1078,8 @@ ssh_config_editor_transaction() {
     [[ "$(stat -c '%h' -- "$config" 2>/dev/null)" == 1 ]] || return 1
 
     lock_file="${config}.lock"
-    exec {lock_fd}>"$lock_file" || return 1
+    _ssh_config_editor_prepare_lockfile "$config" || return 1
+    exec {lock_fd}>>"$lock_file" || return 1
     if ! flock -n "$lock_fd"; then
         exec {lock_fd}>&-
         return 1
@@ -1216,6 +1248,7 @@ ssh_config_editor_pending_validator() {
 
 ssh_config_editor_restore_backup() {
     local config="$1" backup="$2" sshd_bin="${3:-sshd}"
+    config=$(realpath -e -- "$config") || return 1
     local expected_current="${4:-}" lock_held="${5:-no}" tmp current lock_fd own_lock=no
 
     [[ -f "$backup" && ! -L "$backup" && -f "$config" && ! -L "$config" ]] || return 1
@@ -1225,7 +1258,8 @@ ssh_config_editor_restore_backup() {
     fi
 
     if [[ "$lock_held" != yes ]]; then
-        exec {lock_fd}>"${config}.lock" || return 1
+        _ssh_config_editor_prepare_lockfile "$config" || return 1
+        exec {lock_fd}>>"${config}.lock" || return 1
         if ! flock -n "$lock_fd"; then
             exec {lock_fd}>&-
             return 1
@@ -1285,6 +1319,7 @@ ssh_config_editor_restore_backup() {
 # 3=a newer external edit was detected and deliberately left untouched.
 ssh_config_editor_finalize_apply() {
     local config="$1" backup="$2" sshd_bin="${3:-sshd}" expected_applied="${4:-}"
+    config=$(realpath -e -- "$config") || return 2
     local service_name="" current="" restored_fingerprint="" lock_fd rollback_rc existing_lock_fd="${SSH_CONFIG_TRANSACTION_LOCK_FD:-}"
 
     # Reuse the transaction's already-held lock when the interactive editor
@@ -1310,7 +1345,8 @@ ssh_config_editor_finalize_apply() {
         SSH_CONFIG_TRANSACTION_LOCK_FD=""
         SSH_CONFIG_TRANSACTION_LOCK_CONFIG=""
     else
-        exec {lock_fd}>"${config}.lock" || return 2
+        _ssh_config_editor_prepare_lockfile "$config" || return 2
+        exec {lock_fd}>>"${config}.lock" || return 2
         if ! flock -n "$lock_fd"; then
             exec {lock_fd}>&-
             printf 'WARNING: another SSH editor transaction is active; finalization aborted. Backup: %s\\n' "$backup" >&2
