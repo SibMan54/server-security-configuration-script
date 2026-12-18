@@ -1311,8 +1311,10 @@ chmod 700 "$signal_root/bin/systemctl"
     validator_signal_apply() { ssh_config_validate_openssh_candidate "$1" "$(command -v sshd)" && grep -q "^PasswordAuthentication no$" "$1"; }
     declare -F ssh_config_editor_apply_transaction >/dev/null || { printf 'ERROR: apply wrapper function is unavailable\\n'; exit 90; }
     printf 'DEBUG: starting signal-safe transaction\\n'
-    if SSH_SIGNAL_RELOAD_MARKER="$signal_reload_marker" SSH_SIGNAL_RELOAD_RELEASE="$signal_reload_release" PATH="$signal_root/bin:$PATH" \
-        ssh_config_editor_apply_transaction "$signal_config" PasswordAuthentication no validator_signal_apply; then
+    export SSH_SIGNAL_RELOAD_MARKER="$signal_reload_marker"
+    export SSH_SIGNAL_RELOAD_RELEASE="$signal_reload_release"
+    PATH="$signal_root/bin:$PATH"
+    if ssh_config_editor_apply_transaction "$signal_config" PasswordAuthentication no validator_signal_apply; then
         printf 'DEBUG: apply wrapper returned success\\n'
     else
         signal_apply_rc=$?
