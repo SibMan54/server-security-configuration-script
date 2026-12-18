@@ -1106,6 +1106,175 @@ else
     ((fail+=1))
 fi
 
+# Interactive transaction keeps the advisory lock through post-apply finalization.
+continuous_root="$openssh_root/continuous-lock"
+mkdir -p "$continuous_root"
+continuous_config="$continuous_root/sshd_config"
+continuous_backup=""
+cp -a -- "$openssh_root/valid.conf" "$continuous_config"
+validator_continuous_apply() {
+    ssh_config_validate_openssh_candidate "$1" "$(command -v sshd)" &&
+        grep -q '^PasswordAuthentication noif command -v getenforce >/dev/null 2>&1 && command -v ls >/dev/null 2>&1 &&
+   [[ "$(getenforce 2>/dev/null)" != Disabled ]]; then
+    selinux_file="$TEST_ROOT/selinux-transaction.conf"
+    printf 'Port 22\nPasswordAuthentication yes\n' > "$selinux_file"
+    selinux_before=$(ls -Zd -- "$selinux_file" 2>/dev/null | awk '{print $1}')
+    selinux_candidate=$(ssh_config_editor_stage "$selinux_file" PasswordAuthentication no) || selinux_candidate=""
+    if [[ -n "$selinux_candidate" ]]; then
+        selinux_candidate_context=$(ls -Zd -- "$selinux_candidate" 2>/dev/null | awk '{print $1}')
+        if [[ -n "$selinux_before" && "$selinux_before" == "$selinux_candidate_context" ]]; then
+            printf 'PASS: staging preserves SELinux context\n'; ((pass+=1))
+        else
+            printf 'FAIL: staging preserves SELinux context\n'; ((fail+=1))
+        fi
+        rm -f -- "$selinux_candidate"
+    else
+        printf 'FAIL: SELinux staging candidate creation\n'; ((fail+=1))
+    fi
+    validator_selinux_accept() { grep -q 'PasswordAuthentication no' "$1"; }
+    if [[ -n "$selinux_before" ]] && ssh_config_editor_transaction "$selinux_file" PasswordAuthentication no validator_selinux_accept; then
+        selinux_after=$(ls -Zd -- "$selinux_file" 2>/dev/null | awk '{print $1}')
+        if [[ "$selinux_before" == "$selinux_after" ]]; then
+            printf 'PASS: transaction preserves SELinux context\n'; ((pass+=1))
+        else
+            printf 'FAIL: transaction preserves SELinux context\n'; ((fail+=1))
+        fi
+    else
+        printf 'FAIL: SELinux transaction succeeds\n'; ((fail+=1))
+    fi
+else
+    printf 'SKIP: SELinux is unavailable or disabled\n'
+fi
+
+# Candidate and backup preserve extended metadata where the runner supports it.
+if command -v setfattr >/dev/null 2>&1 && command -v getfattr >/dev/null 2>&1; then
+    metadata_file="$TEST_ROOT/metadata.conf"
+    printf 'Port 22\n' > "$metadata_file"
+    setfattr -n user.ssh_editor_test -v preserved "$metadata_file"
+    metadata_candidate=$(ssh_config_editor_stage "$metadata_file" Port 2222)
+    if [[ "$(getfattr --only-values -n user.ssh_editor_test "$metadata_candidate" 2>/dev/null)" == preserved ]]; then
+        printf 'PASS: candidate preserves extended attributes\n'; ((pass+=1))
+    else
+        printf 'FAIL: candidate preserves extended attributes\n'; ((fail+=1))
+    fi
+    rm -f -- "$metadata_candidate"
+else
+    printf 'SKIP: extended attribute tools unavailable\n'
+fi
+
+printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
+(( fail == 0 ))
+ "$1"
+}
+SSH_CONFIG_TRANSACTION_LOCK_FD=""
+SSH_CONFIG_TRANSACTION_LOCK_CONFIG=""
+assert_true "transaction commits and retains lock for finalization" \
+    ssh_config_editor_transaction "$continuous_config" PasswordAuthentication no \
+    validator_continuous_apply "" ssh_config_editor_stage yes
+continuous_backup="$SSH_CONFIG_LAST_BACKUP"
+assert_true "continuous transaction exposes retained lock descriptor" test -n "$SSH_CONFIG_TRANSACTION_LOCK_FD"
+assert_false "second cooperating writer cannot acquire lock before finalization" \
+    flock -n "\${continuous_config}.lock" true
+
+continuous_bin="$continuous_root/bin"
+mkdir -p "$continuous_bin"
+cat > "$continuous_bin/systemctl" <<'CONTINUOUS_SYSTEMCTL'
+#!/usr/bin/env bash
+case "$1" in
+    show) printf 'loaded\n' ;;
+    reload) exit 0 ;;
+    *) exit 1 ;;
+esac
+CONTINUOUS_SYSTEMCTL
+chmod 700 "$continuous_bin/systemctl"
+PATH="$continuous_bin:$PATH" \
+    assert_true "finalization completes while reusing retained lock" \
+    ssh_config_editor_finalize_apply "$continuous_config" "$continuous_backup" "$(command -v sshd)" "$SSH_CONFIG_LAST_APPLIED_FINGERPRINT"
+assert_true "finalization clears retained lock state" test -z "$SSH_CONFIG_TRANSACTION_LOCK_FD" -a -z "$SSH_CONFIG_TRANSACTION_LOCK_CONFIG"
+assert_true "finalization releases lock for next cooperating writer" \
+    flock -n "\${continuous_config}.lock" true
+assert_true "finalized config has requested value" grep -q '^PasswordAuthentication noif command -v getenforce >/dev/null 2>&1 && command -v ls >/dev/null 2>&1 &&
+   [[ "$(getenforce 2>/dev/null)" != Disabled ]]; then
+    selinux_file="$TEST_ROOT/selinux-transaction.conf"
+    printf 'Port 22\nPasswordAuthentication yes\n' > "$selinux_file"
+    selinux_before=$(ls -Zd -- "$selinux_file" 2>/dev/null | awk '{print $1}')
+    selinux_candidate=$(ssh_config_editor_stage "$selinux_file" PasswordAuthentication no) || selinux_candidate=""
+    if [[ -n "$selinux_candidate" ]]; then
+        selinux_candidate_context=$(ls -Zd -- "$selinux_candidate" 2>/dev/null | awk '{print $1}')
+        if [[ -n "$selinux_before" && "$selinux_before" == "$selinux_candidate_context" ]]; then
+            printf 'PASS: staging preserves SELinux context\n'; ((pass+=1))
+        else
+            printf 'FAIL: staging preserves SELinux context\n'; ((fail+=1))
+        fi
+        rm -f -- "$selinux_candidate"
+    else
+        printf 'FAIL: SELinux staging candidate creation\n'; ((fail+=1))
+    fi
+    validator_selinux_accept() { grep -q 'PasswordAuthentication no' "$1"; }
+    if [[ -n "$selinux_before" ]] && ssh_config_editor_transaction "$selinux_file" PasswordAuthentication no validator_selinux_accept; then
+        selinux_after=$(ls -Zd -- "$selinux_file" 2>/dev/null | awk '{print $1}')
+        if [[ "$selinux_before" == "$selinux_after" ]]; then
+            printf 'PASS: transaction preserves SELinux context\n'; ((pass+=1))
+        else
+            printf 'FAIL: transaction preserves SELinux context\n'; ((fail+=1))
+        fi
+    else
+        printf 'FAIL: SELinux transaction succeeds\n'; ((fail+=1))
+    fi
+else
+    printf 'SKIP: SELinux is unavailable or disabled\n'
+fi
+
+# Candidate and backup preserve extended metadata where the runner supports it.
+if command -v setfattr >/dev/null 2>&1 && command -v getfattr >/dev/null 2>&1; then
+    metadata_file="$TEST_ROOT/metadata.conf"
+    printf 'Port 22\n' > "$metadata_file"
+    setfattr -n user.ssh_editor_test -v preserved "$metadata_file"
+    metadata_candidate=$(ssh_config_editor_stage "$metadata_file" Port 2222)
+    if [[ "$(getfattr --only-values -n user.ssh_editor_test "$metadata_candidate" 2>/dev/null)" == preserved ]]; then
+        printf 'PASS: candidate preserves extended attributes\n'; ((pass+=1))
+    else
+        printf 'FAIL: candidate preserves extended attributes\n'; ((fail+=1))
+    fi
+    rm -f -- "$metadata_candidate"
+else
+    printf 'SKIP: extended attribute tools unavailable\n'
+fi
+
+printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
+(( fail == 0 ))
+ "$continuous_config"
+
+# Missing applied fingerprint must fail closed and release the retained lock.
+missing_fp_config="$continuous_root/missing-fingerprint.conf"
+cp -a -- "$openssh_root/valid.conf" "$missing_fp_config"
+assert_true "transaction retains lock before missing-fingerprint test" \
+    ssh_config_editor_transaction "$missing_fp_config" PasswordAuthentication no \
+    validator_continuous_apply "" ssh_config_editor_stage yes
+missing_fp_backup="$SSH_CONFIG_LAST_BACKUP"
+SSH_CONFIG_LAST_APPLIED_FINGERPRINT=""
+assert_status 2 "finalizer rejects missing applied fingerprint" \
+    ssh_config_editor_finalize_apply "$missing_fp_config" "$missing_fp_backup" "$(command -v sshd)" ""
+assert_true "missing-fingerprint failure clears retained lock state" test -z "$SSH_CONFIG_TRANSACTION_LOCK_FD" -a -z "$SSH_CONFIG_TRANSACTION_LOCK_CONFIG"
+assert_true "missing-fingerprint failure releases lock" flock -n "\${missing_fp_config}.lock" true
+assert_true "missing-fingerprint failure preserves backup" test -f "$missing_fp_backup"
+
+# A writer that ignores flock can still edit the file: detection must preserve it.
+noncooperative_config="$continuous_root/noncooperative-writer.conf"
+cp -a -- "$openssh_root/valid.conf" "$noncooperative_config"
+assert_true "transaction commits while retaining lock for noncooperating-writer test" \
+    ssh_config_editor_transaction "$noncooperative_config" PasswordAuthentication no \
+    validator_continuous_apply "" ssh_config_editor_stage yes
+noncooperative_backup="$SSH_CONFIG_LAST_BACKUP"
+noncooperative_applied="$SSH_CONFIG_LAST_APPLIED_FINGERPRINT"
+printf '# non-cooperating administrator edit\n' >> "$noncooperative_config"
+noncooperative_before=$(sha256sum "$noncooperative_config")
+assert_status 3 "finalizer detects non-cooperating writer despite held flock" \
+    ssh_config_editor_finalize_apply "$noncooperative_config" "$noncooperative_backup" "$(command -v sshd)" "$noncooperative_applied"
+assert_true "non-cooperating writer edit is preserved" test "$(sha256sum "$noncooperative_config")" = "$noncooperative_before"
+assert_true "non-cooperating writer backup is preserved" test -f "$noncooperative_backup"
+assert_true "non-cooperating writer path releases retained lock" flock -n "\${noncooperative_config}.lock" true
+
 # SELinux labels are tested only when the host has an active SELinux policy.
 if command -v getenforce >/dev/null 2>&1 && command -v ls >/dev/null 2>&1 &&
    [[ "$(getenforce 2>/dev/null)" != Disabled ]]; then
