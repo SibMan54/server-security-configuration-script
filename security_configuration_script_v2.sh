@@ -1166,6 +1166,18 @@ ssh_config_editor_transaction() {
         exec {lock_fd}>&-
         return 1
     fi
+    # Recheck the entire Include tree as late as possible before committing.
+    # This catches changes to drop-ins made after the candidate validator ran.
+    if [[ -n "${SSH_EDITOR_CONFIG_PATH:-}" && -n "${SSH_EDITOR_TREE_FINGERPRINT:-}" ]]; then
+        local current_tree
+        current_tree=$(_ssh_config_tree_fingerprint "$SSH_EDITOR_CONFIG_PATH") || current_tree=""
+        if [[ -z "$current_tree" || "$current_tree" != "$SSH_EDITOR_TREE_FINGERPRINT" ]]; then
+            rm -f -- "$candidate" "$backup"
+            flock -u "$lock_fd"
+            exec {lock_fd}>&-
+            return 1
+        fi
+    fi
 
     # Keep the verified backup if the atomic rename fails. It is the recovery
     # point for the operator; only the uncommitted candidate is disposable.
@@ -1470,6 +1482,44 @@ ssh_config_editor_finalize_apply() {
 }
 
 
+# Run the commit and post-apply sequence as one signal-aware critical section.
+# INT/TERM are deferred until the new configuration is either reloaded or rolled back.
+ssh_config_editor_apply_transaction() {
+    local config="$1" key="$2" value="$3" validator="$4"
+    local expected_before="${5:-}" stage_function="${6:-ssh_config_editor_stage}"
+    local backup="" rc=0
+
+    SSH_EDITOR_DEFERRED_SIGNAL=""
+    SSH_CONFIG_TRANSACTION_LOCK_FD=""
+    SSH_CONFIG_TRANSACTION_LOCK_CONFIG=""
+    SSH_CONFIG_LAST_BACKUP=""
+
+    trap 'SSH_EDITOR_DEFERRED_SIGNAL=INT' INT
+    trap 'SSH_EDITOR_DEFERRED_SIGNAL=TERM' TERM
+
+    if ssh_config_editor_transaction "$config" "$key" "$value" "$validator" \
+        "$expected_before" "$stage_function" yes; then
+        backup="$SSH_CONFIG_LAST_BACKUP"
+        if ssh_config_editor_finalize_apply "$config" "$backup" "${SSH_EDITOR_SSHD_BIN:-sshd}" \
+            "$SSH_CONFIG_LAST_APPLIED_FINGERPRINT"; then
+            rc=0
+        else
+            rc=$?
+        fi
+    else
+        rc=$?
+    fi
+
+    # The transaction/finalizer must have released its retained descriptor
+    # before the original signal policy is restored.
+    trap on_interrupt INT TERM
+    if [[ -n "$SSH_EDITOR_DEFERRED_SIGNAL" ]]; then
+        warning "A signal was deferred until SSH configuration finalization completed."
+        on_interrupt
+    fi
+    return "$rc"
+}
+
 ssh_editor_match_user_interactive() {
     local config="$1" base_dir user host addr directive value choice report candidate before answer backup
     local criteria_choice cidr
@@ -1563,17 +1613,12 @@ ssh_editor_match_user_interactive() {
         error "Configuration changed after preview; reopen the editor."
         return 1
     fi
-    SSH_CONFIG_LAST_BACKUP=""
-    if ! ssh_config_editor_transaction "$config" "$directive" "$value" \
-        ssh_config_match_user_pending_validator "$before" ssh_config_match_user_stage_for_transaction yes; then
-        error "Match condition transaction failed; no change was committed."
+    if ! ssh_config_editor_apply_transaction "$config" "$directive" "$value" \
+        ssh_config_match_user_pending_validator "$before" ssh_config_match_user_stage_for_transaction; then
+        error "Match condition transaction/finalization failed; inspect the retained backup if reported."
         return 1
     fi
     backup="$SSH_CONFIG_LAST_BACKUP"
-    if ! ssh_config_editor_finalize_apply "$config" "$backup" "${SSH_EDITOR_SSHD_BIN:-sshd}" "$SSH_CONFIG_LAST_APPLIED_FINGERPRINT"; then
-        error "Match condition post-apply processing did not complete successfully."
-        return 1
-    fi
     success "Match condition setting applied and SSH service reloaded."
     info "Backup: $backup"
     log_action "SSH Match condition changed: criteria=$criteria user=$user $directive=$value; backup=$backup"
@@ -1661,7 +1706,7 @@ ssh_editor_interactive() {
         permitrootlogin:no|permitrootlogin:prohibit-password)
             read -r -p "Existing sudo/wheel administrator username: " admin_user || return
             [[ -n "$admin_user" ]] || { warning "Username required."; pause_menu; return; }
-            read -r -p "Confirmed this account can administer the server? Type YES: " answer || return
+            read -r -p "Verified this sudo/wheel account can log in through a separate SSH session and administer the server? Type YES: " answer || return
             [[ "$answer" == YES ]] || { warning "Not confirmed."; pause_menu; return; }; admin_ok=yes ;;
         port:*)
             read -r -p "Confirmed target TCP port is allowed by firewall policy? Type YES: " answer || return
@@ -1695,15 +1740,12 @@ ssh_editor_interactive() {
     if [[ "$(_ssh_config_file_fingerprint "$config")" != "$before" ]]; then
         error "Configuration changed after preview; reopen the editor."; pause_menu; return
     fi
-    SSH_CONFIG_LAST_BACKUP=""
-    if ! ssh_config_editor_transaction "$config" "$directive" "$value" ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_global_override yes; then
-        error "Transaction failed; no change was committed."; pause_menu; return
-    fi
-    backup="$SSH_CONFIG_LAST_BACKUP"
-    if ! ssh_config_editor_finalize_apply "$config" "$backup" "${SSH_EDITOR_SSHD_BIN:-sshd}" "$SSH_CONFIG_LAST_APPLIED_FINGERPRINT"; then
-        error "SSH post-apply processing did not complete successfully."
+    if ! ssh_config_editor_apply_transaction "$config" "$directive" "$value" \
+        ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_global_override; then
+        error "SSH transaction/finalization failed; inspect the retained backup if reported."
         pause_menu; return
     fi
+    backup="$SSH_CONFIG_LAST_BACKUP"
     success "SSH setting applied and service reloaded."
     info "Backup: $backup"
     log_action "SSH directive changed: $directive=$value; backup=$backup"
