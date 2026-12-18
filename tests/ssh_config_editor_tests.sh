@@ -1268,7 +1268,7 @@ include_race_root="$openssh_root/include-race"
 mkdir -p "$include_race_root"
 include_race_config="$include_race_root/sshd_config"
 include_race_dropin="$include_race_root/10-hardening.conf"
-printf "Include %s\n" "$include_race_root/*.conf" > "$include_race_config"
+printf 'HostKey %s\nInclude %s\n' "$openssh_root/host_ed25519" "$include_race_root/*.conf" > "$include_race_config"
 printf "PasswordAuthentication yes\n" > "$include_race_dropin"
 SSH_EDITOR_CONFIG_PATH="$include_race_config"
 SSH_EDITOR_TREE_FINGERPRINT=$(_ssh_config_tree_fingerprint "$include_race_config")
@@ -1309,8 +1309,16 @@ chmod 700 "$signal_root/bin/systemctl"
     source "$SCRIPT"
     SSH_EDITOR_SSHD_BIN="$(command -v sshd)"
     validator_signal_apply() { ssh_config_validate_openssh_candidate "$1" "$(command -v sshd)" && grep -q "^PasswordAuthentication no$" "$1"; }
-    SSH_SIGNAL_RELOAD_MARKER="$signal_reload_marker" SSH_SIGNAL_RELOAD_RELEASE="$signal_reload_release" PATH="$signal_root/bin:$PATH" \
-        ssh_config_editor_apply_transaction "$signal_config" PasswordAuthentication no validator_signal_apply
+    declare -F ssh_config_editor_apply_transaction >/dev/null || { printf 'ERROR: apply wrapper function is unavailable\\n'; exit 90; }
+    printf 'DEBUG: starting signal-safe transaction\\n'
+    if SSH_SIGNAL_RELOAD_MARKER="$signal_reload_marker" SSH_SIGNAL_RELOAD_RELEASE="$signal_reload_release" PATH="$signal_root/bin:$PATH" \
+        ssh_config_editor_apply_transaction "$signal_config" PasswordAuthentication no validator_signal_apply; then
+        printf 'DEBUG: apply wrapper returned success\\n'
+    else
+        signal_apply_rc=$?
+        printf 'DEBUG: apply wrapper returned %s\\n' "$signal_apply_rc"
+        exit "$signal_apply_rc"
+    fi
 ) > "$signal_root/signal-process.log" 2>&1 &
 signal_pid=$!
 for _ in {1..200}; do
