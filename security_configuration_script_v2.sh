@@ -1738,7 +1738,7 @@ ssh_editor_interactive() {
     SSH_EDITOR_KEY_CONFIRMED="$key_ok"
     SSH_EDITOR_ADMIN_CONFIRMED="$admin_ok"
     SSH_EDITOR_FIREWALL_CONFIRMED="$firewall_ok"
-    SSH_EDITOR_SSHD_BIN=sshd
+    SSH_EDITOR_SSHD_BIN="$sshd_bin"
     SSH_EDITOR_ADMIN_USER="$admin_user"
     if ! ssh_config_editor_pending_validator "$candidate"; then
         rm -f -- "$candidate"
