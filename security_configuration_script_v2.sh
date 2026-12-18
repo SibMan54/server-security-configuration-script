@@ -1076,7 +1076,7 @@ _ssh_config_editor_prepare_lockfile() {
 
 ssh_config_editor_transaction() {
     local config="$1" key="$2" value="$3" validator="$4" expected_before="${5:-}" stage_function="${6:-ssh_config_editor_stage}" hold_lock="${7:-no}"
-    local candidate="" backup="" lock_file="" before="" after="" dir
+    local candidate="" backup="" lock_file="" before="" after="" dir editor_tree_config="" current_tree=""
     local lock_fd
 
     [[ -f "$config" && ! -L "$config" ]] || return 1
@@ -1169,13 +1169,15 @@ ssh_config_editor_transaction() {
     # Recheck the entire Include tree as late as possible before committing.
     # This catches changes to drop-ins made after the candidate validator ran.
     if [[ -n "${SSH_EDITOR_CONFIG_PATH:-}" && -n "${SSH_EDITOR_TREE_FINGERPRINT:-}" ]]; then
-        local current_tree
-        current_tree=$(_ssh_config_tree_fingerprint "$SSH_EDITOR_CONFIG_PATH") || current_tree=""
-        if [[ -z "$current_tree" || "$current_tree" != "$SSH_EDITOR_TREE_FINGERPRINT" ]]; then
-            rm -f -- "$candidate" "$backup"
-            flock -u "$lock_fd"
-            exec {lock_fd}>&-
-            return 1
+        editor_tree_config=$(realpath -e -- "$SSH_EDITOR_CONFIG_PATH") || editor_tree_config=""
+        if [[ "$editor_tree_config" == "$config" ]]; then
+            current_tree=$(_ssh_config_tree_fingerprint "$editor_tree_config") || current_tree=""
+            if [[ -z "$current_tree" || "$current_tree" != "$SSH_EDITOR_TREE_FINGERPRINT" ]]; then
+                rm -f -- "$candidate" "$backup"
+                flock -u "$lock_fd"
+                exec {lock_fd}>&-
+                return 1
+            fi
         fi
     fi
 
