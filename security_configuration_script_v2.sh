@@ -1028,7 +1028,7 @@ _ssh_config_editor_cleanup_orphan_candidates() {
 }
 
 ssh_config_editor_transaction() {
-    local config="$1" key="$2" value="$3" validator="$4" expected_before="${5:-}" stage_function="${6:-ssh_config_editor_stage}"
+    local config="$1" key="$2" value="$3" validator="$4" expected_before="${5:-}" stage_function="${6:-ssh_config_editor_stage}" hold_lock="${7:-no}"
     local candidate="" backup="" lock_file="" before="" after="" dir
     local lock_fd
 
@@ -1126,8 +1126,15 @@ ssh_config_editor_transaction() {
 
     SSH_CONFIG_LAST_BACKUP="$backup"
     SSH_CONFIG_LAST_APPLIED_FINGERPRINT=$(_ssh_config_file_fingerprint "$config") || SSH_CONFIG_LAST_APPLIED_FINGERPRINT=""
-    flock -u "$lock_fd"
-    exec {lock_fd}>&-
+    if [[ "$hold_lock" == yes ]]; then
+        # Keep the cooperative editor lock until post-apply validation/reload
+        # completes. This closes the inter-function gap for all cooperating writers.
+        SSH_CONFIG_TRANSACTION_LOCK_FD="$lock_fd"
+        SSH_CONFIG_TRANSACTION_LOCK_CONFIG="$config"
+    else
+        flock -u "$lock_fd"
+        exec {lock_fd}>&-
+    fi
     printf 'SSH configuration backup: %s\n' "$backup" >&2
     return 0
 }
@@ -1267,22 +1274,39 @@ ssh_config_editor_restore_backup() {
 # 3=a newer external edit was detected and deliberately left untouched.
 ssh_config_editor_finalize_apply() {
     local config="$1" backup="$2" sshd_bin="${3:-sshd}" expected_applied="${4:-}"
-    local service_name="" current="" restored_fingerprint="" lock_fd rollback_rc
+    local service_name="" current="" restored_fingerprint="" lock_fd rollback_rc existing_lock_fd="${SSH_CONFIG_TRANSACTION_LOCK_FD:-}"
 
     [[ -n "$expected_applied" ]] || {
         printf 'CRITICAL: applied-version fingerprint is missing; refusing automatic finalization/rollback. Backup: %s\\n' "$backup" >&2
         return 2
     }
 
-    # Hold the same advisory lock used by transactions through validation,
-    # reload and any rollback. External writers that ignore flock are detected
-    # by comparing the content/metadata fingerprint at each phase boundary.
-    exec {lock_fd}>"${config}.lock" || return 2
-    if ! flock -n "$lock_fd"; then
-        exec {lock_fd}>&-
-        printf 'WARNING: another SSH editor transaction is active; finalization aborted. Backup: %s\\n' "$backup" >&2
-        return 2
+    # Reuse the transaction's already-held lock when the interactive editor
+    # requested a continuous commit->reload critical section. Direct helper
+    # callers without a retained descriptor acquire it here.
+    if [[ -n "$existing_lock_fd" ]]; then
+        if [[ "${SSH_CONFIG_TRANSACTION_LOCK_CONFIG:-}" != "$config" ]] ||
+           ! flock -n "$existing_lock_fd"; then
+            printf 'WARNING: retained transaction lock is unavailable or belongs to another config. Backup: %s\\n' "$backup" >&2
+            return 2
+        fi
+        lock_fd="$existing_lock_fd"
+        SSH_CONFIG_TRANSACTION_LOCK_FD=""
+        SSH_CONFIG_TRANSACTION_LOCK_CONFIG=""
+    else
+        exec {lock_fd}>"${config}.lock" || return 2
+        if ! flock -n "$lock_fd"; then
+            exec {lock_fd}>&-
+            printf 'WARNING: another SSH editor transaction is active; finalization aborted. Backup: %s\\n' "$backup" >&2
+            return 2
+        fi
     fi
+
+    [[ -n "$expected_applied" ]] || {
+        printf 'CRITICAL: applied-version fingerprint is missing; refusing automatic finalization/rollback. Backup: %s\\n' "$backup" >&2
+        flock -u "$lock_fd"; exec {lock_fd}>&-
+        return 2
+    }
 
     current=$(_ssh_config_file_fingerprint "$config") || current=""
     if [[ -z "$current" || "$current" != "$expected_applied" ]]; then
@@ -1473,7 +1497,7 @@ ssh_editor_match_user_interactive() {
     fi
     SSH_CONFIG_LAST_BACKUP=""
     if ! ssh_config_editor_transaction "$config" "$directive" "$value" \
-        ssh_config_match_user_pending_validator "$before" ssh_config_match_user_stage_for_transaction; then
+        ssh_config_match_user_pending_validator "$before" ssh_config_match_user_stage_for_transaction yes; then
         error "Match condition transaction failed; no change was committed."
         return 1
     fi
@@ -1605,7 +1629,7 @@ ssh_editor_interactive() {
         error "Configuration changed after preview; reopen the editor."; pause_menu; return
     fi
     SSH_CONFIG_LAST_BACKUP=""
-    if ! ssh_config_editor_transaction "$config" "$directive" "$value" ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_global_override; then
+    if ! ssh_config_editor_transaction "$config" "$directive" "$value" ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_global_override yes; then
         error "Transaction failed; no change was committed."; pause_menu; return
     fi
     backup="$SSH_CONFIG_LAST_BACKUP"
