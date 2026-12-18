@@ -1262,5 +1262,70 @@ assert_false "prohibit-password requires alternate-admin confirmation" \
 assert_true "prohibit-password allowed after alternate-admin confirmation" \
     run_ssh_guard "$guard_bin:$PATH" "$root_prohibit_candidate" PermitRootLogin prohibit-password yes yes yes sshd nobody
 
+
+# Include-tree race: mutate a referenced drop-in after candidate validation but before rename.
+include_race_root="$openssh_root/include-race"
+mkdir -p "$include_race_root"
+include_race_config="$include_race_root/sshd_config"
+include_race_dropin="$include_race_root/10-hardening.conf"
+printf "Include %s\n" "$include_race_root/*.conf" > "$include_race_config"
+printf "PasswordAuthentication yes\n" > "$include_race_dropin"
+SSH_EDITOR_CONFIG_PATH="$include_race_config"
+SSH_EDITOR_TREE_FINGERPRINT=$(_ssh_config_tree_fingerprint "$include_race_config")
+include_race_before=$(sha256sum "$include_race_config")
+validator_mutates_include() {
+    printf "MaxAuthTries 4\n" >> "$include_race_dropin"
+    ssh_config_validate_openssh_candidate "$1" "$(command -v sshd)"
+}
+assert_false "transaction aborts when Include tree changes after candidate validation" \
+    ssh_config_editor_transaction "$include_race_config" PasswordAuthentication no validator_mutates_include
+assert_true "Include-tree race leaves main config unchanged" test "$(sha256sum "$include_race_config")" = "$include_race_before"
+assert_contains "Include-tree race preserves external drop-in edit" "MaxAuthTries 4" "$include_race_dropin"
+assert_false "Include-tree race does not commit a backup" compgen -G "$include_race_config.backup.*"
+
+# TERM while reloading is deferred until the apply transaction finishes.
+signal_root="$openssh_root/signal-defer"
+mkdir -p "$signal_root/bin"
+signal_config="$signal_root/sshd_config"
+signal_backup="$signal_root/original.backup"
+cp -a -- "$openssh_root/valid.conf" "$signal_config"
+cp -a -- "$signal_config" "$signal_backup"
+signal_reload_marker="$signal_root/reload-started"
+signal_reload_release="$signal_root/reload-release"
+cat > "$signal_root/bin/systemctl" <<'SIGNAL_SYSTEMCTL'
+#!/usr/bin/env bash
+case "$1" in
+  show) printf "loaded\n" ;;
+  reload)
+    : > "$SSH_SIGNAL_RELOAD_MARKER"
+    while [[ ! -e "$SSH_SIGNAL_RELOAD_RELEASE" ]]; do sleep 0.05; done
+    exit 0
+    ;;
+  *) exit 1 ;;
+esac
+SIGNAL_SYSTEMCTL
+chmod 700 "$signal_root/bin/systemctl"
+(
+    source "$SCRIPT"
+    SSH_EDITOR_SSHD_BIN="$(command -v sshd)"
+    validator_signal_apply() { ssh_config_validate_openssh_candidate "$1" "$(command -v sshd)" && grep -q "^PasswordAuthentication no$" "$1"; }
+    SSH_SIGNAL_RELOAD_MARKER="$signal_reload_marker" SSH_SIGNAL_RELOAD_RELEASE="$signal_reload_release" PATH="$signal_root/bin:$PATH" \
+        ssh_config_editor_apply_transaction "$signal_config" PasswordAuthentication no validator_signal_apply
+) > "$signal_root/signal-process.log" 2>&1 &
+signal_pid=$!
+for _ in {1..200}; do
+    [[ -e "$signal_reload_marker" ]] && break
+    kill -0 "$signal_pid" 2>/dev/null || break
+    sleep 0.05
+done
+assert_true "signal test reaches mocked service reload" test -f "$signal_reload_marker"
+kill -TERM "$signal_pid" 2>/dev/null || true
+: > "$signal_reload_release"
+if wait "$signal_pid"; then signal_status=0; else signal_status=$?; fi
+assert_true "TERM is processed after finalization with exit 130" test "$signal_status" -eq 130
+assert_contains "deferred signal leaves new setting applied" "PasswordAuthentication no" "$signal_config"
+assert_true "deferred signal preserves original backup" test -f "$(find "$signal_root" -maxdepth 1 -name "sshd_config.backup.*" -type f -print -quit)"
+assert_true "deferred signal releases editor lock on process exit" flock -n "$signal_config.lock" true
+
 printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
