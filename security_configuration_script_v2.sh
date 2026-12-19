@@ -407,6 +407,7 @@ show_header() {
     right=$(( 68 - title_len - left ))
     (( left < 0 )) && left=0
     (( right < 0 )) && right=0
+
     printf '%b\n' "$CYAN╔════════════════════════════════════════════════════════════════════╗$NC"
     printf '%b' "$CYAN"
     printf '║'
@@ -415,6 +416,7 @@ show_header() {
     printf '%*s' "$right" ''
     printf '║\n'
     printf '%b\n' "$CYAN╚════════════════════════════════════════════════════════════════════╝$NC"
+
     printf '%b' "$BLUE"
     printf '%s: ' "$(ui os_label)"
     printf '%s %s\n' "${OS_NAME:-Linux}" "${OS_VERSION:-unknown}"
@@ -423,8 +425,7 @@ show_header() {
     printf '%b' "$NC"
     printf '%s\n\n' "$SCRIPT_VERSION"
     separator
-}
-# Audit result counters: audit is read-only; no remediation occurs here.
+}# Audit result counters: audit is read-only; no remediation occurs here.
 # Audit framework: structured results, strictly read-only.
 AUDIT_OK=0; AUDIT_WARN=0; AUDIT_FAIL=0; AUDIT_INFO=0
 AUDIT_ROWS=()
@@ -2442,12 +2443,13 @@ main_menu() {
     local choice
     while true; do
         show_header
-        printf '%b\n\n' "$CYAN$(ui main_title)$NC"
-        printf '  1. %s\n' "$(ui main_1)"
-        printf '  2. %s\n' "$(ui main_2)"
-        printf '  3. %s\n\n' "$(ui main_3)"
+        screen_title main_title
+        menu_item 1 main_1
+        menu_item 2 main_2
+        menu_item 3 main_3
+        printf '\n'
         separator
-        printf '  0. %s\n\n' "$(ui main_0)"
+        menu_item 0 main_0
         read -r -p "$(ui select_option): " choice || exit 0
         case "$choice" in
             1) audit_basic ;;
@@ -2458,7 +2460,6 @@ main_menu() {
         esac
     done
 }
-
 # Source-safe guard: tests can load functions without starting the interactive program.
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     select_language
