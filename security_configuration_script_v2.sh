@@ -293,6 +293,57 @@ ui() {
         en:ssh_effective_failed) printf 'Could not read the effective SSH settings.' ;;
         ru:keys_readonly_hint) printf 'Содержимое приватных и публичных ключей не выводится.' ;;
         en:keys_readonly_hint) printf 'Private and public key contents are not displayed.' ;;
+
+        ru:match_editor_title) printf 'РЕДАКТОР ПРАВИЛ MATCH' ;;
+        en:match_editor_title) printf 'MATCH RULE EDITOR' ;;
+        ru:match_editor_warning) printf 'Поддерживается один точный блок Match в основном файле. Include, шаблоны, отрицания, IPv6 и сложные условия не поддерживаются.' ;;
+        en:match_editor_warning) printf 'Only one exact Match block in the main file is supported. Include, wildcards, negation, IPv6 and complex conditions are not supported.' ;;
+        ru:match_condition_prompt) printf 'Выберите тип условия Match' ;;
+        en:match_condition_prompt) printf 'Select Match condition type' ;;
+        ru:match_condition_user) printf 'Точный пользователь' ;;
+        en:match_condition_user) printf 'Exact user' ;;
+        ru:match_condition_address) printf 'IPv4-сеть (CIDR)' ;;
+        en:match_condition_address) printf 'IPv4 network (CIDR)' ;;
+        ru:match_condition_both) printf 'Пользователь и IPv4-сеть' ;;
+        en:match_condition_both) printf 'User and IPv4 network' ;;
+        ru:match_exact_user_prompt) printf 'Имя пользователя для Match User' ;;
+        en:match_exact_user_prompt) printf 'Username for Match User' ;;
+        ru:match_address_prompt) printf 'Сеть IPv4 для Match Address (например, 192.0.2.0/24)' ;;
+        en:match_address_prompt) printf 'IPv4 CIDR for Match Address (for example, 192.0.2.0/24)' ;;
+        ru:match_effective_user_prompt) printf 'Пользователь для проверки эффективных настроек' ;;
+        en:match_effective_user_prompt) printf 'Username for effective-configuration checks' ;;
+        ru:match_hostname_prompt) printf 'Имя клиента, которое видит sshd' ;;
+        en:match_hostname_prompt) printf 'Client hostname as seen by sshd' ;;
+        ru:match_client_address_prompt) printf 'IP-адрес клиента для проверки' ;;
+        en:match_client_address_prompt) printf 'Client IP address to evaluate' ;;
+        ru:match_address_outside) printf 'Адрес клиента не входит в указанную сеть:' ;;
+        en:match_address_outside) printf 'The client address is outside the specified network:' ;;
+        ru:match_eval_failed) printf 'Не удалось рассчитать настройки для указанного контекста. Проверьте введённые данные и диагностику OpenSSH.' ;;
+        en:match_eval_failed) printf 'Could not evaluate this connection context. Check the input and OpenSSH diagnostics.' ;;
+        ru:match_context_report) printf 'ЭФФЕКТИВНЫЕ ПАРАМЕТРЫ ДЛЯ ВЫБРАННОГО КОНТЕКСТА' ;;
+        en:match_context_report) printf 'EFFECTIVE SETTINGS FOR SELECTED CONTEXT' ;;
+        ru:match_option_tries) printf 'Максимум попыток входа (3 / 4 / 5)' ;;
+        en:match_option_tries) printf 'Maximum authentication attempts (3 / 4 / 5)' ;;
+        ru:match_option_grace) printf 'Время на авторизацию (30 / 60 сек.)' ;;
+        en:match_option_grace) printf 'Login grace time (30 / 60 sec.)' ;;
+        ru:match_option_password) printf 'Авторизация по паролю (yes / no)' ;;
+        en:match_option_password) printf 'Password authentication (yes / no)' ;;
+        ru:match_choice_prompt) printf 'Выберите настройку' ;;
+        en:match_choice_prompt) printf 'Select a setting' ;;
+        ru:match_inspect_title) printf 'ПРОСМОТР КОНТЕКСТА MATCH (ТОЛЬКО ЧТЕНИЕ)' ;;
+        en:match_inspect_title) printf 'MATCH CONTEXT INSPECTION (READ-ONLY)' ;;
+        ru:match_inspect_hint) printf 'Будут показаны эффективные параметры для указанного подключения. Файлы не изменяются.' ;;
+        en:match_inspect_hint) printf 'This shows effective settings for the selected connection. No files are modified.' ;;
+        ru:match_connection_user) printf 'Имя пользователя подключения' ;;
+        en:match_connection_user) printf 'Connection username' ;;
+        ru:match_client_hostname) printf 'Имя клиента, которое видит sshd' ;;
+        en:match_client_hostname) printf 'Client hostname as seen by sshd' ;;
+        ru:match_client_ip) printf 'IP-адрес клиента' ;;
+        en:match_client_ip) printf 'Client address' ;;
+        ru:match_apply_success) printf 'Настройка Match применена, служба SSH перезагружена.' ;;
+        en:match_apply_success) printf 'Match setting applied and SSH service reloaded.' ;;
+        ru:match_condition_invalid) printf 'Условие Match или структура конфигурации не поддерживается.' ;;
+        en:match_condition_invalid) printf 'This Match condition or configuration layout is not supported.' ;;
         *) printf '%s' "$key" ;;
     esac
 }
@@ -301,10 +352,7 @@ select_language() {
     local choice
     while true; do
         clear || true
-        printf '%b\n' "$CYAN╔══════════════════════════════════════════════════════════════╗$NC"
-        printf '%b' "$CYAN"
-        printf '║                  %s                  ║\n' "$(ui language_title)"
-        printf '%b\n\n' "$CYAN╚══════════════════════════════════════════════════════════════╝$NC"
+        screen_title language_title
         printf '%s\n\n' "$(ui language_prompt)"
         menu_item 1 language_ru
         menu_item 2 language_en
@@ -315,8 +363,7 @@ select_language() {
             *) printf '\n'; warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
     done
-}
-info()    { printf '%b' "${BLUE}[INFO]${NC} "; printf '%s\n' "$*"; }
+}info()    { printf '%b' "${BLUE}[INFO]${NC} "; printf '%s\n' "$*"; }
 success() { printf '%b' "${GREEN}[OK]${NC} "; printf '%s\n' "$*"; }
 warning() { printf '%b' "${YELLOW}[WARNING]${NC} "; printf '%s\n' "$*"; }
 error()   { printf '%b' "${RED}[ERROR]${NC} "; printf '%s\n' "$*" >&2; }
@@ -366,12 +413,12 @@ pause_menu() {
 }
 
 confirm() {
-    local prompt=${1:-Продолжить?}
-    local answer
-    read -r -p "$prompt [y/N]: " answer || return 1
-    [[ "$answer" =~ ^([Yy]|[Yy][Ee][Ss])$ ]]
+    local prompt=${1:-$(ui continue_os)}
+    local answer suffix
+    if [[ "$LANGUAGE" == ru ]]; then suffix='[д/Н]'; else suffix='[y/N]'; fi
+    read -r -p "$prompt $suffix: " answer || return 1
+    [[ "$answer" =~ ^([Yy]|[Yy][Ee][Ss]|[Дд]|[Дд][Аа])$ ]]
 }
-
 check_root() {
     if (( EUID != 0 )); then
         error "$(ui root_required)"
@@ -1996,58 +2043,75 @@ ssh_editor_match_user_interactive() {
     [[ "$sshd_bin" == /* && -x "$sshd_bin" ]] || return 1
     SSH_EDITOR_SSHD_BIN="$sshd_bin"
     base_dir=$(dirname -- "$config") || return 1
-    printf '\nMATCH CONDITION EDITOR — LIMITED MODE\n'
-    warning "Only one exact Match block in the main file is supported. Include, wildcard, negation, IPv6 and compound conditions beyond User+Address are refused."
-    printf '\n1 Match User\n2 Match Address (IPv4 CIDR)\n3 Match User + Address\n0 Cancel\n'
-    read -r -p "Condition type: " criteria_choice || return 1
+    screen_title match_editor_title
+    warning "$(ui match_editor_warning)"
+    printf '\n%s\n' "$(ui match_condition_prompt)"
+    menu_item 1 match_condition_user
+    menu_item 2 match_condition_address
+    menu_item 3 match_condition_both
+    menu_item 0 editor_option_cancel
+    read -r -p "$(ui select_option): " criteria_choice || return 1
     case "$criteria_choice" in
         1)
-            read -r -p "Exact username in Match User: " user || return 1
+            read -r -p "$(ui match_exact_user_prompt): " user || return 1
             criteria="User $user"
             ;;
         2)
-            read -r -p "IPv4 CIDR in Match Address (e.g. 192.0.2.0/24): " cidr || return 1
+            read -r -p "$(ui match_address_prompt): " cidr || return 1
             criteria="Address $cidr"
             ;;
         3)
-            read -r -p "Exact username in Match User: " user || return 1
-            read -r -p "IPv4 CIDR in Address: " cidr || return 1
+            read -r -p "$(ui match_exact_user_prompt): " user || return 1
+            read -r -p "$(ui match_address_prompt): " cidr || return 1
             criteria="User $user Address $cidr"
             ;;
         0) return 0 ;;
-        *) warning "Invalid selection."; return 1 ;;
+        *) warning "$(ui invalid_choice)"; return 1 ;;
     esac
     if ! ssh_config_match_condition_supported "$config" "$criteria"; then
-        error "This Match condition or configuration layout is outside the supported subset."
+        error "$(ui match_condition_invalid)"
         return 1
     fi
-    read -r -p "Username for effective-configuration checks: " user || return 1
-    [[ "$user" =~ ^[A-Za-z_][A-Za-z0-9_.-]*[$]?$ ]] || { warning "Invalid username."; return 1; }
-    read -r -p "Client hostname (as seen by sshd): " host || return 1
-    read -r -p "Client address for target context: " addr || return 1
+    read -r -p "$(ui match_effective_user_prompt): " user || return 1
+    [[ "$user" =~ ^[A-Za-z_][A-Za-z0-9_.-]*[$]?$ ]] || { warning "$(ui editor_username_invalid)"; return 1; }
+    read -r -p "$(ui match_hostname_prompt): " host || return 1
+    read -r -p "$(ui match_client_address_prompt): " addr || return 1
     if [[ "$criteria" == Address\ * || "$criteria" == User\ *Address\ * ]]; then
         cidr="${criteria##*Address }"
         ssh_config_ipv4_in_cidr "$addr" "$cidr" || {
-            error "The target client address must belong to $cidr."
+            error "$(ui match_address_outside) $cidr"
             return 1
         }
     fi
     report=$(ssh_config_match_context_report "$config" "$base_dir" "$sshd_bin" "$user" "$host" "$addr") || {
-        error "Cannot evaluate this connection context."
+        error "$(ui match_eval_failed)"
         return 1
     }
-    printf '\nEffective settings for selected context:\n%s\n' "$report"
-    printf '\n1 MaxAuthTries (3/4/5)\n2 LoginGraceTime (30/60)\n3 PasswordAuthentication (yes/no)\n0 Cancel\n'
-    read -r -p "Choice: " choice || return 1
+    printf '\n%s\n' "$(ui match_context_report)"
+    printf '%s\n\n' "$report"
+    menu_item 1 match_option_tries
+    menu_item 2 match_option_grace
+    menu_item 3 match_option_password
+    menu_item 0 editor_option_cancel
+    read -r -p "$(ui match_choice_prompt): " choice || return 1
     case "$choice" in
-        1) directive=MaxAuthTries; read -r -p "Value (3/4/5): " value || return 1
-           [[ "$value" == 3 || "$value" == 4 || "$value" == 5 ]] || { warning "Invalid value."; return 1; } ;;
-        2) directive=LoginGraceTime; read -r -p "Seconds (30/60): " value || return 1
-           [[ "$value" == 30 || "$value" == 60 ]] || { warning "Invalid value."; return 1; } ;;
-        3) directive=PasswordAuthentication; read -r -p "Value (yes/no): " value || return 1
-           [[ "$value" == yes || "$value" == no ]] || { warning "Invalid value."; return 1; } ;;
+        1)
+            directive=MaxAuthTries
+            read -r -p "$(ui editor_value_tries): " value || return 1
+            [[ "$value" == 3 || "$value" == 4 || "$value" == 5 ]] || { warning "$(ui editor_value_invalid)"; return 1; }
+            ;;
+        2)
+            directive=LoginGraceTime
+            read -r -p "$(ui editor_value_grace): " value || return 1
+            [[ "$value" == 30 || "$value" == 60 ]] || { warning "$(ui editor_value_invalid)"; return 1; }
+            ;;
+        3)
+            directive=PasswordAuthentication
+            read -r -p "$(ui editor_value_yesno): " value || return 1
+            [[ "$value" == yes || "$value" == no ]] || { warning "$(ui editor_value_invalid)"; return 1; }
+            ;;
         0) return 0 ;;
-        *) warning "Invalid selection."; return 1 ;;
+        *) warning "$(ui invalid_choice)"; return 1 ;;
     esac
     SSH_MATCH_EDIT_USER="$user"
     SSH_MATCH_EDIT_HOST="$host"
@@ -2059,40 +2123,40 @@ ssh_editor_match_user_interactive() {
     SSH_MATCH_EDIT_KEY_CONFIRMED=no
     SSH_EDITOR_SSHD_BIN="$sshd_bin"
     if [[ "${directive,,}:${value,,}" == passwordauthentication:no ]]; then
-        read -r -p "Verified key login in a separate session for this user? Type YES: " answer || return 1
-        [[ "$answer" == YES ]] || { warning "Key access not confirmed; no changes made."; return 1; }
+        read -r -p "$(ui editor_key_confirm_short) " answer || return 1
+        [[ "$answer" == YES ]] || { warning "$(ui editor_not_confirmed)"; return 1; }
         SSH_MATCH_EDIT_KEY_CONFIRMED=yes
     fi
-    before=$(_ssh_config_file_fingerprint "$config") || return 1
+    before=$(_ssh_config_file_fingerprint "$config") || { error "$(ui editor_fingerprint_failed)"; return 1; }
     candidate=$(ssh_config_match_condition_stage "$config" "$criteria" "$directive" "$value") || {
-        error "Cannot prepare Match condition candidate."
+        error "$(ui editor_candidate_stage_failed)"
         return 1
     }
     if ! ssh_config_match_user_pending_validator "$candidate"; then
         rm -f -- "$candidate"
-        error "Target or control-context validation failed; no changes made."
+        error "$(ui editor_validation_failed)"
         return 1
     fi
-    printf '\nProposed change:\n'
+    printf '\n%s\n' "$(ui proposed_change)"
     if diff -u -- "$config" "$candidate"; then :; else
         local diff_status=$?
-        if (( diff_status > 1 )); then rm -f -- "$candidate"; error "Diff failed."; return 1; fi
+        if (( diff_status > 1 )); then rm -f -- "$candidate"; error "$(ui editor_diff_failed)"; return 1; fi
     fi
     rm -f -- "$candidate"
-    read -r -p "Type APPLY to back up, commit and reload SSH: " answer || return 1
-    [[ "$answer" == APPLY ]] || { info "Cancelled; no changes made."; return 0; }
+    read -r -p "$(ui editor_apply_confirm_short) " answer || return 1
+    [[ "$answer" == APPLY ]] || { info "$(ui editor_cancelled)"; return 0; }
     if [[ "$(_ssh_config_file_fingerprint "$config")" != "$before" ]]; then
-        error "Configuration changed after preview; reopen the editor."
+        error "$(ui editor_config_changed)"
         return 1
     fi
     if ! ssh_config_editor_apply_transaction "$config" "$directive" "$value" \
         ssh_config_match_user_pending_validator "$before" ssh_config_match_user_stage_for_transaction; then
-        error "Match condition transaction/finalization failed; inspect the retained backup if reported."
+        error "$(ui editor_transaction_failed)"
         return 1
     fi
     backup="$SSH_CONFIG_LAST_BACKUP"
-    success "Match condition setting applied and SSH service reloaded."
-    info "Backup: $backup"
+    success "$(ui match_apply_success)"
+    info "$(ui editor_backup_label): $backup"
     log_action "SSH Match condition changed: criteria=$criteria user=$user $directive=$value; backup=$backup"
     SSH_MATCH_EDIT_USER=""
     SSH_MATCH_EDIT_HOST=""
@@ -2103,22 +2167,20 @@ ssh_editor_match_user_interactive() {
     SSH_MATCH_EDIT_VALUE=""
     SSH_MATCH_EDIT_KEY_CONFIRMED=""
 }
-
 ssh_editor_match_inspect() {
     local config="$1" sshd_bin="${2:-/usr/sbin/sshd}" base_dir user host addr
     [[ "$sshd_bin" == /* && -x "$sshd_bin" ]] || return 1
     base_dir=$(dirname -- "$config") || return 1
-    printf '\nRead-only Match context inspection\n'
-    printf 'This operation only evaluates effective settings; it does not edit files.\n\n'
-    read -r -p "Connection username: " user || return 1
-    read -r -p "Client hostname (as seen by sshd): " host || return 1
-    read -r -p "Client address: " addr || return 1
+    screen_title match_inspect_title
+    info "$(ui match_inspect_hint)"
+    read -r -p "$(ui match_connection_user): " user || return 1
+    read -r -p "$(ui match_client_hostname): " host || return 1
+    read -r -p "$(ui match_client_ip): " addr || return 1
     if ! ssh_config_match_context_report "$config" "$base_dir" "$sshd_bin" "$user" "$host" "$addr"; then
-        error "Cannot evaluate this Match context. Check the values and OpenSSH diagnostics."
+        error "$(ui match_eval_failed)"
         return 1
     fi
 }
-
 ssh_editor_interactive() {
     show_header
     screen_title ssh_editor_title
