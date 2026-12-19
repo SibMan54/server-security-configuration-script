@@ -363,7 +363,8 @@ select_language() {
             *) printf '\n'; warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
     done
-}info()    { printf '%b' "${BLUE}[INFO]${NC} "; printf '%s\n' "$*"; }
+}
+info()    { printf '%b' "${BLUE}[INFO]${NC} "; printf '%s\n' "$*"; }
 success() { printf '%b' "${GREEN}[OK]${NC} "; printf '%s\n' "$*"; }
 warning() { printf '%b' "${YELLOW}[WARNING]${NC} "; printf '%s\n' "$*"; }
 error()   { printf '%b' "${RED}[ERROR]${NC} "; printf '%s\n' "$*" >&2; }
