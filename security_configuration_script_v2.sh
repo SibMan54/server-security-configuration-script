@@ -425,7 +425,9 @@ show_header() {
     printf '%b' "$NC"
     printf '%s\n\n' "$SCRIPT_VERSION"
     separator
-}# Audit result counters: audit is read-only; no remediation occurs here.
+}
+
+# Audit result counters: audit is read-only; no remediation occurs here.
 # Audit framework: structured results, strictly read-only.
 AUDIT_OK=0; AUDIT_WARN=0; AUDIT_FAIL=0; AUDIT_INFO=0
 AUDIT_ROWS=()
