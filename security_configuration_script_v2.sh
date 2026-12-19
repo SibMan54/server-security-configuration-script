@@ -269,27 +269,93 @@ ui() {
         en:preflight_generic) printf 'Preflight failed. No files were changed.' ;;
         en:backup_created) printf 'Backup created.' ;;
         en:backup_failed) printf 'Backup creation failed.' ;;
+        ru:root_required) printf 'Запустите скрипт от root (например: sudo bash script.sh).' ;;
+        ru:os_release_missing) printf 'Файл /etc/os-release недоступен.' ;;
+        ru:error_line) printf 'Команда завершилась с ошибкой (код, строка)' ;;
+        en:error_line) printf 'Command failed (exit code, line)' ;;
+        ru:interrupted) printf 'Получен сигнал прерывания. Выход без дальнейших изменений.' ;;
+        en:interrupted) printf 'Interrupted. Exiting without making further changes.' ;;
+        en:os_release_missing) printf 'The /etc/os-release file is not readable.' ;;
+        ru:unsupported_os) printf 'Скрипт ориентирован на Ubuntu. Обнаружена ОС' ;;
+        en:unsupported_os) printf 'This script is designed for Ubuntu. Detected OS' ;;
+        ru:continue_os) printf 'Продолжить на неподтверждённой ОС?' ;;
+        en:continue_os) printf 'Continue on an unverified operating system?' ;;
+        en:root_required) printf 'Run this script as root (for example: sudo bash script.sh).' ;;
+        ru:sshd_systemctl_required) printf 'Для редактора необходимы OpenSSH sshd и systemctl.' ;;
+        en:sshd_systemctl_required) printf 'The editor requires OpenSSH sshd and systemctl.' ;;
+        ru:sshd_resolve_failed) printf 'Не удалось определить безопасный путь к исполняемому файлу sshd.' ;;
+        en:sshd_resolve_failed) printf 'Could not resolve a trusted path to the sshd executable.' ;;
+        ru:sshd_path_unsafe) printf 'Определённый путь к sshd не является исполняемым абсолютным путём.' ;;
+        en:sshd_path_unsafe) printf 'The resolved sshd path is not an executable absolute path.' ;;
+        ru:unsupported_layout) printf 'Конфигурация содержит неподдерживаемые директивы Include/Match. Изменения заблокированы; доступен только просмотр.' ;;
+        en:unsupported_layout) printf 'The configuration contains an unsupported Include/Match layout. Editing is blocked; read-only inspection is available.' ;;
+        ru:match_layout_detected) printf 'Обнаружены блоки Match. Можно проверить контекст; запись доступна только для ограниченного набора условий.' ;;
+        en:match_layout_detected) printf 'Match blocks detected. Context inspection is available; writes are limited to a narrow set of conditions.' ;;
+        ru:current_effective) printf 'ТЕКУЩИЕ ЭФФЕКТИВНЫЕ ПАРАМЕТРЫ' ;;
+        en:current_effective) printf 'CURRENT EFFECTIVE SETTINGS' ;;
+        ru:proposed_change) printf 'ПРЕДЛАГАЕМОЕ ИЗМЕНЕНИЕ' ;;
+        en:proposed_change) printf 'PROPOSED CHANGE' ;;
+        ru:editor_diff_failed) printf 'Не удалось подготовить diff. Исходная конфигурация не изменена.' ;;
+        en:editor_diff_failed) printf 'Could not create the proposed diff. The original configuration was not changed.' ;;
+        ru:editor_validation_failed) printf 'Проверка безопасности или итогового значения не пройдена. Изменения не внесены.' ;;
+        en:editor_validation_failed) printf 'Safety or effective-value validation failed. No changes were made.' ;;
+        ru:editor_transaction_failed) printf 'Операция SSH не завершилась успешно. Проверьте сообщение выше и сохранённую резервную копию.' ;;
+        en:editor_transaction_failed) printf 'The SSH transaction did not complete successfully. Review the message above and the retained backup.' ;;
+        ru:editor_no_admin) printf 'Укажите имя альтернативного администратора.' ;;
+        en:editor_no_admin) printf 'Enter the alternative administrator username.' ;;
+        ru:editor_not_confirmed) printf 'Проверка не подтверждена. Изменения не внесены.' ;;
+        en:editor_not_confirmed) printf 'Verification was not confirmed. No changes were made.' ;;
+        ru:editor_value_invalid) printf 'Недопустимое значение. Изменения не внесены.' ;;
+        en:editor_value_invalid) printf 'Invalid value. No changes were made.' ;;
+        ru:editor_username_invalid) printf 'Недопустимое имя пользователя.' ;;
+        en:editor_username_invalid) printf 'Invalid username.' ;;
+        ru:editor_candidate_stage_failed) printf 'Не удалось подготовить временную конфигурацию.' ;;
+        en:editor_candidate_stage_failed) printf 'Could not stage a temporary configuration.' ;;
+        ru:editor_fingerprint_failed) printf 'Не удалось проверить контрольную сумму конфигурации.' ;;
+        en:editor_fingerprint_failed) printf 'Could not fingerprint the configuration.' ;;
+        ru:editor_tree_fingerprint_failed) printf 'Не удалось проверить Include-структуру конфигурации.' ;;
+        en:editor_tree_fingerprint_failed) printf 'Could not fingerprint the Include configuration tree.' ;;
+        ru:editor_config_changed) printf 'Конфигурация изменилась после предварительного просмотра. Откройте редактор заново.' ;;
+        en:editor_config_changed) printf 'The configuration changed after preview. Reopen the editor.' ;;
+        ru:editor_root_confirm) printf 'Подтвердите проверку отдельной учётной записи администратора.' ;;
+        en:editor_root_confirm) printf 'Confirm that the separate administrator account has been verified.' ;;
+        ru:editor_key_confirm_short) printf 'Проверен вход по ключу в отдельном SSH-сеансе? Введите YES:' ;;
+        en:editor_key_confirm_short) printf 'Have you verified key login in a separate SSH session? Type YES:' ;;
+        ru:editor_admin_confirm_short) printf 'Проверен вход альтернативного администратора в отдельном SSH-сеансе? Введите YES:' ;;
+        en:editor_admin_confirm_short) printf 'Have you verified the alternative administrator in a separate SSH session? Type YES:' ;;
+        ru:editor_apply_confirm_short) printf 'Введите APPLY для сохранения и перезагрузки SSH:' ;;
+        en:editor_apply_confirm_short) printf 'Type APPLY to save the change and reload SSH:' ;;
+        ru:editor_no_candidate) printf 'Не удалось создать временный файл для проверки.' ;;
+        en:editor_no_candidate) printf 'Could not create a temporary inspection file.' ;;
+        ru:ssh_command_missing) printf 'Команда sshd не найдена.' ;;
+        en:ssh_command_missing) printf 'The sshd command was not found.' ;;
+        ru:ssh_effective_failed) printf 'Не удалось получить эффективные настройки SSH.' ;;
+        en:ssh_effective_failed) printf 'Could not read the effective SSH settings.' ;;
+        ru:keys_readonly_hint) printf 'Содержимое приватных и публичных ключей не выводится.' ;;
+        en:keys_readonly_hint) printf 'Private and public key contents are not displayed.' ;;
         *) printf '%s' "$key" ;;
     esac
 }
 
 select_language() {
     local choice
-    clear || true
-    printf '%b\n' "$CYAN╔══════════════════════════════════════════════════════════════╗$NC"
-    printf '║                  %s                  ║\n' "$(ui language_title)"
-    printf '%b\n\n' "$CYAN╚══════════════════════════════════════════════════════════════╝$NC"
-    printf '%s\n' "$(ui language_prompt)"
-    printf '  1. %s\n' "$(ui language_ru)"
-    printf '  2. %s\n\n' "$(ui language_en)"
-    read -r -p 'Select / Выбор [1-2]: ' choice || choice=2
-    case "$choice" in
-        1) LANGUAGE="ru" ;;
-        2) LANGUAGE="en" ;;
-        *) LANGUAGE="en" ;;
-    esac
+    while true; do
+        clear || true
+        printf '%b\n' "$CYAN╔══════════════════════════════════════════════════════════════╗$NC"
+        printf '%b' "$CYAN"
+        printf '║                  %s                  ║\n' "$(ui language_title)"
+        printf '%b\n\n' "$CYAN╚══════════════════════════════════════════════════════════════╝$NC"
+        printf '%s\n\n' "$(ui language_prompt)"
+        menu_item 1 language_ru
+        menu_item 2 language_en
+        read -r -p 'Select / Выбор [1-2]: ' choice || choice=2
+        case "$choice" in
+            1) LANGUAGE="ru"; return 0 ;;
+            2) LANGUAGE="en"; return 0 ;;
+            *) printf '\n'; warning "$(ui invalid_choice)"; sleep 1 ;;
+        esac
+    done
 }
-
 info()    { printf '%b' "${BLUE}[INFO]${NC} "; printf '%s\n' "$*"; }
 success() { printf '%b' "${GREEN}[OK]${NC} "; printf '%s\n' "$*"; }
 warning() { printf '%b' "${YELLOW}[WARNING]${NC} "; printf '%s\n' "$*"; }
@@ -323,17 +389,15 @@ log_action() {
 on_error() {
     local code=$? line=${1:-?}
     trap - ERR
-    error "Команда завершилась с ошибкой (код ${code}, строка ${line})."
+    error "$(ui error_line) (${code}, ${line})."
     log_action "ERROR code=${code} line=${line}"
     return "$code"
-}
-on_interrupt() {
-    printf '\\n'
-    warning "Получен сигнал прерывания. Выход без дальнейших изменений."
+}on_interrupt() {
+    printf '\n'
+    warning "$(ui interrupted)"
     log_action "Interrupted by user"
     exit 130
 }
-
 pause_menu() {
     printf '\n'
     read -r -p "$(ui pause)" _ || true
@@ -348,24 +412,22 @@ confirm() {
 
 check_root() {
     if (( EUID != 0 )); then
-        error "Запустите скрипт от root (например: sudo bash script.sh)."
+        error "$(ui root_required)"
         exit 1
     fi
 }
-
 check_os() {
-    [[ -r /etc/os-release ]] || { error "Файл /etc/os-release недоступен."; exit 1; }
+    [[ -r /etc/os-release ]] || { error "$(ui os_release_missing)"; exit 1; }
     # shellcheck disable=SC1091
     source /etc/os-release
     OS_NAME=${NAME:-Linux}
     OS_VERSION=${VERSION_ID:-unknown}
     OS_ID=${ID:-unknown}
     if [[ "$OS_ID" != ubuntu ]]; then
-        warning "Скрипт ориентирован на Ubuntu. Обнаружено: ${OS_NAME} ${OS_VERSION}."
-        confirm "Продолжить на неподтверждённой ОС?" || exit 0
+        warning "$(ui unsupported_os): ${OS_NAME} ${OS_VERSION}."
+        confirm "$(ui continue_os)" || exit 0
     fi
 }
-
 initialize() {
     install -d -m 700 "$LOG_DIR"
     touch "$LOG_FILE"
@@ -1164,26 +1226,54 @@ ssh_config_match_context_report() {
 
 ssh_config_editor_preflight() {
     local config="$1" dropin_dir="$2" sshd_bin="${3:-sshd}" systemctl_bin="${4:-systemctl}" socket_state socket_load_state
+    SSH_EDITOR_PREFLIGHT_REASON="preflight_generic"
 
-    [[ -f "$config" && ! -L "$config" ]] || return 1
-    [[ ! -L "$dropin_dir" ]] || return 1
-    [[ ! -e "$dropin_dir" || -d "$dropin_dir" ]] || return 1
-    command -v "$sshd_bin" >/dev/null 2>&1 || [[ -x "$sshd_bin" ]] || return 1
-    command -v "$systemctl_bin" >/dev/null 2>&1 || [[ -x "$systemctl_bin" ]] || return 1
-    "$sshd_bin" -t -f "$config" || return 1
+    if [[ ! -f "$config" || -L "$config" ]]; then
+        SSH_EDITOR_PREFLIGHT_REASON="preflight_config_missing"
+        return 1
+    fi
+    if [[ -L "$dropin_dir" || ( -e "$dropin_dir" && ! -d "$dropin_dir" ) ]]; then
+        SSH_EDITOR_PREFLIGHT_REASON="preflight_dropin_unsafe"
+        return 1
+    fi
+    if ! command -v "$sshd_bin" >/dev/null 2>&1 && [[ ! -x "$sshd_bin" ]]; then
+        SSH_EDITOR_PREFLIGHT_REASON="preflight_sshd_missing"
+        return 1
+    fi
+    if ! command -v "$systemctl_bin" >/dev/null 2>&1 && [[ ! -x "$systemctl_bin" ]]; then
+        SSH_EDITOR_PREFLIGHT_REASON="preflight_systemctl_missing"
+        return 1
+    fi
+    if ! "$sshd_bin" -t -f "$config" >/dev/null 2>&1; then
+        SSH_EDITOR_PREFLIGHT_REASON="preflight_config_invalid"
+        return 1
+    fi
 
     # Socket activation must be positively inactive when the unit exists.
     # A missing unit means socket activation is unavailable; unknown states fail closed.
-    socket_load_state=$("$systemctl_bin" show -p LoadState --value ssh.socket 2>/dev/null) || return 1
+    socket_load_state=$("$systemctl_bin" show -p LoadState --value ssh.socket 2>/dev/null) || {
+        SSH_EDITOR_PREFLIGHT_REASON="preflight_socket_unknown"
+        return 1
+    }
     case "$socket_load_state" in
-        not-found) return 0 ;;
+        not-found) SSH_EDITOR_PREFLIGHT_REASON=""; return 0 ;;
         loaded) ;;
-        *) return 1 ;;
+        *) SSH_EDITOR_PREFLIGHT_REASON="preflight_socket_unknown"; return 1 ;;
     esac
-    socket_state=$("$systemctl_bin" show -p ActiveState --value ssh.socket 2>/dev/null) || return 1
-    [[ "$socket_state" == inactive ]]
+    socket_state=$("$systemctl_bin" show -p ActiveState --value ssh.socket 2>/dev/null) || {
+        SSH_EDITOR_PREFLIGHT_REASON="preflight_socket_unknown"
+        return 1
+    }
+    if [[ "$socket_state" == inactive ]]; then
+        SSH_EDITOR_PREFLIGHT_REASON=""
+        return 0
+    fi
+    case "$socket_state" in
+        unknown|failed|'') SSH_EDITOR_PREFLIGHT_REASON="preflight_socket_unknown" ;;
+        *) SSH_EDITOR_PREFLIGHT_REASON="preflight_socket_active" ;;
+    esac
+    return 1
 }
-
 ssh_config_editor_supported() {
     local config="${1:-/etc/ssh/sshd_config}" dropin_dir="${2:-/etc/ssh/sshd_config.d}"
     local base_dir record record_type
@@ -2366,12 +2456,12 @@ main_menu() {
 
 # Source-safe guard: tests can load functions without starting the interactive program.
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    select_language
     trap 'on_error $LINENO' ERR
     trap on_interrupt INT TERM
     check_root
     PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     export PATH
-    select_language
     check_os
     initialize
     main_menu
