@@ -13,11 +13,167 @@ LOG_FILE="${LOG_DIR}/security-script.log"
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; CYAN='\033[0;36m'; GRAY='\033[0;90m'; NC='\033[0m'
 
-info()    { printf '%b' "${BLUE}[INFO]${NC} %s\n" "$*"; }
-success() { printf '%b' "${GREEN}[OK]${NC} %s\n" "$*"; }
-warning() { printf '%b' "${YELLOW}[WARNING]${NC} %s\n" "$*"; }
-error()   { printf '%b' "${RED}[ERROR]${NC} %s\n" "$*" >&2; }
-separator(){ printf '%b' "${GRAY}%s${NC}\n" "------------------------------------------------------------"; }
+LANGUAGE="en"
+
+ui() {
+    local key="$1"
+    case "$LANGUAGE:$key" in
+        ru:app_title) printf 'СКРИПТ НАСТРОЙКИ БЕЗОПАСНОСТИ СЕРВЕРА' ;;
+        ru:os_label) printf 'ОС' ;;
+        ru:version_label) printf 'Версия' ;;
+        ru:main_title) printf 'ГЛАВНОЕ МЕНЮ' ;;
+        ru:main_1) printf 'Обзор безопасности (только чтение)' ;;
+        ru:main_2) printf 'SSH и управление доступом' ;;
+        ru:main_3) printf 'Изменить язык интерфейса' ;;
+        ru:main_0) printf 'Выход' ;;
+        ru:select_option) printf 'Выберите пункт' ;;
+        ru:pause) printf 'Нажмите Enter для возврата в меню...' ;;
+        ru:back) printf 'Назад' ;;
+        ru:invalid_choice) printf 'Некорректный выбор.' ;;
+        ru:exit_done) printf 'Работа завершена.' ;;
+        ru:system_audit_title) printf 'ОБЩИЙ АУДИТ БЕЗОПАСНОСТИ' ;;
+        ru:ssh_menu_title) printf 'SSH И УПРАВЛЕНИЕ ДОСТУПОМ' ;;
+        ru:ssh_1) printf 'Проверить безопасность SSH' ;;
+        ru:ssh_2) printf 'Показать основные настройки SSH' ;;
+        ru:ssh_3) printf 'Проверить ключи доступа пользователей' ;;
+        ru:ssh_4) printf 'Проверить ключи самого сервера' ;;
+        ru:ssh_5) printf 'Проверка и редактор конфигурации SSH' ;;
+        ru:ssh_6) printf 'Создать резервную копию SSH' ;;
+        ru:effective_title) printf 'ОСНОВНЫЕ ЭФФЕКТИВНЫЕ НАСТРОЙКИ SSH' ;;
+        ru:effective_port) printf 'Порт SSH' ;;
+        ru:effective_root) printf 'Вход root' ;;
+        ru:effective_password) printf 'Вход по паролю' ;;
+        ru:effective_pubkey) printf 'Вход по ключу' ;;
+        ru:effective_tries) printf 'Максимум попыток входа' ;;
+        ru:effective_grace) printf 'Время на авторизацию' ;;
+        ru:effective_x11) printf 'Перенаправление X11' ;;
+        ru:effective_tcp) printf 'TCP-перенаправление' ;;
+        ru:effective_keepalive) printf 'Интервал проверки соединения' ;;
+        ru:effective_enabled) printf 'Включено' ;;
+        ru:effective_disabled) printf 'Отключено' ;;
+        ru:effective_allowed) printf 'Разрешён' ;;
+        ru:effective_denied) printf 'Запрещён' ;;
+        ru:effective_key_only) printf 'Только по ключу' ;;
+        ru:effective_seconds) printf 'сек.' ;;
+        ru:effective_unknown) printf 'не определено' ;;
+        ru:audit_title) printf 'АУДИТ БЕЗОПАСНОСТИ SSH (ТОЛЬКО ЧТЕНИЕ)' ;;
+        ru:audit_status) printf 'СТАТУС' ;;
+        ru:audit_check) printf 'ПРОВЕРКА' ;;
+        ru:audit_details) printf 'РЕЗУЛЬТАТ' ;;
+        ru:audit_summary) printf 'ИТОГО' ;;
+        ru:audit_ok) printf 'норма' ;;
+        ru:audit_warnings) printf 'предупреждений' ;;
+        ru:audit_errors) printf 'ошибок' ;;
+        ru:audit_info) printf 'справочно' ;;
+        ru:preflight_title) printf 'ПРОВЕРКА ГОТОВНОСТИ SSH (БЕЗ ИЗМЕНЕНИЙ)' ;;
+        ru:preflight_ready) printf 'Проверки пройдены. Редактор готов к работе в поддерживаемом режиме.' ;;
+        ru:preflight_socket_active) printf 'Активирован ssh.socket. Редактор блокирует изменения, чтобы не затронуть socket activation.' ;;
+        ru:preflight_socket_unknown) printf 'Не удалось надёжно определить состояние ssh.socket. Изменения заблокированы.' ;;
+        ru:preflight_config_invalid) printf 'Проверка sshd -t не пройдена. Сначала исправьте текущую конфигурацию.' ;;
+        ru:preflight_config_missing) printf 'Основной файл конфигурации SSH отсутствует или небезопасен.' ;;
+        ru:preflight_dropin_unsafe) printf 'Каталог конфигурации drop-in имеет небезопасный тип или является ссылкой.' ;;
+        ru:preflight_sshd_missing) printf 'Не найден исполняемый файл OpenSSH sshd.' ;;
+        ru:preflight_systemctl_missing) printf 'Не найден systemctl. Невозможно проверить состояние socket activation.' ;;
+        ru:preflight_generic) printf 'Предварительная проверка не пройдена. Изменения не выполнялись.' ;;
+        ru:socket_manual) printf 'Для использования редактора сначала вручную переведите SSH на обычный режим ssh.service. Не отключайте ssh.socket без доступа через консоль провайдера и проверки способа запуска SSH.' ;;
+        ru:no_changes) printf 'Изменения не вносились.' ;;
+        ru:editor_no_changes) printf 'Редактор не выполнил никаких изменений.' ;;
+        ru:effective_full_hint) printf 'Показаны только основные параметры безопасности. Полный вывод sshd -T скрыт, чтобы не перегружать экран.' ;;
+        ru:language_title) printf 'ВЫБОР ЯЗЫКА / LANGUAGE SELECTION' ;;
+        ru:language_prompt) printf 'Выберите язык интерфейса:' ;;
+        ru:language_ru) printf 'Русский' ;;
+        ru:language_en) printf 'Английский' ;;
+        en:app_title) printf 'SERVER SECURITY CONFIGURATION SCRIPT' ;;
+        en:os_label) printf 'OS' ;;
+        en:version_label) printf 'Version' ;;
+        en:main_title) printf 'MAIN MENU' ;;
+        en:main_1) printf 'Security overview (read-only)' ;;
+        en:main_2) printf 'SSH and access management' ;;
+        en:main_3) printf 'Change interface language' ;;
+        en:main_0) printf 'Exit' ;;
+        en:select_option) printf 'Select an option' ;;
+        en:pause) printf 'Press Enter to return to the menu...' ;;
+        en:back) printf 'Back' ;;
+        en:invalid_choice) printf 'Invalid selection.' ;;
+        en:exit_done) printf 'Exit complete.' ;;
+        en:system_audit_title) printf 'SYSTEM SECURITY OVERVIEW' ;;
+        en:ssh_menu_title) printf 'SSH AND ACCESS MANAGEMENT' ;;
+        en:ssh_1) printf 'Run SSH security audit' ;;
+        en:ssh_2) printf 'View key SSH settings' ;;
+        en:ssh_3) printf 'Inspect user access keys' ;;
+        en:ssh_4) printf 'Inspect server host keys' ;;
+        en:ssh_5) printf 'SSH configuration check and editor' ;;
+        en:ssh_6) printf 'Create SSH configuration backup' ;;
+        en:effective_title) printf 'EFFECTIVE SSH SECURITY SETTINGS' ;;
+        en:effective_port) printf 'SSH port(s)' ;;
+        en:effective_root) printf 'Root login' ;;
+        en:effective_password) printf 'Password authentication' ;;
+        en:effective_pubkey) printf 'Public-key authentication' ;;
+        en:effective_tries) printf 'Maximum authentication attempts' ;;
+        en:effective_grace) printf 'Login grace time' ;;
+        en:effective_x11) printf 'X11 forwarding' ;;
+        en:effective_tcp) printf 'TCP forwarding' ;;
+        en:effective_keepalive) printf 'Client keepalive interval' ;;
+        en:effective_enabled) printf 'Enabled' ;;
+        en:effective_disabled) printf 'Disabled' ;;
+        en:effective_allowed) printf 'Allowed' ;;
+        en:effective_denied) printf 'Denied' ;;
+        en:effective_key_only) printf 'Key-only' ;;
+        en:effective_seconds) printf 'sec.' ;;
+        en:effective_unknown) printf 'unknown' ;;
+        en:audit_title) printf 'SSH SECURITY AUDIT (READ-ONLY)' ;;
+        en:audit_status) printf 'STATUS' ;;
+        en:audit_check) printf 'CHECK' ;;
+        en:audit_details) printf 'RESULT' ;;
+        en:audit_summary) printf 'SUMMARY' ;;
+        en:audit_ok) printf 'OK' ;;
+        en:audit_warnings) printf 'warnings' ;;
+        en:audit_errors) printf 'errors' ;;
+        en:audit_info) printf 'info' ;;
+        en:preflight_title) printf 'SSH EDITOR PREFLIGHT (READ-ONLY)' ;;
+        en:preflight_ready) printf 'Preflight checks passed. The editor is ready for the supported mode.' ;;
+        en:preflight_socket_active) printf 'ssh.socket is active. The editor blocks changes to avoid interfering with socket activation.' ;;
+        en:preflight_socket_unknown) printf 'The state of ssh.socket could not be verified. Changes are blocked.' ;;
+        en:preflight_config_invalid) printf 'sshd -t validation failed. Fix the current configuration before editing.' ;;
+        en:preflight_config_missing) printf 'The main SSH configuration file is missing or unsafe.' ;;
+        en:preflight_dropin_unsafe) printf 'The drop-in directory has an unsafe type or is a symlink.' ;;
+        en:preflight_sshd_missing) printf 'The OpenSSH sshd executable could not be found.' ;;
+        en:preflight_systemctl_missing) printf 'systemctl was not found. Socket activation cannot be checked.' ;;
+        en:preflight_generic) printf 'Preflight failed. No changes were made.' ;;
+        en:socket_manual) printf 'To use the editor, first migrate SSH to regular ssh.service mode manually. Do not disable ssh.socket without provider-console access and a verified SSH startup path.' ;;
+        en:no_changes) printf 'No changes were made.' ;;
+        en:editor_no_changes) printf 'The editor did not make any changes.' ;;
+        en:effective_full_hint) printf 'Only security-relevant settings are shown. Full sshd -T output is hidden to keep this screen readable.' ;;
+        en:language_title) printf 'LANGUAGE SELECTION / ВЫБОР ЯЗЫКА' ;;
+        en:language_prompt) printf 'Choose interface language:' ;;
+        en:language_ru) printf 'Russian' ;;
+        en:language_en) printf 'English' ;;
+        *) printf '%s' "$key" ;;
+    esac
+}
+
+select_language() {
+    local choice
+    clear || true
+    printf '%b\\n' "$CYAN╔══════════════════════════════════════════════════════════════╗$NC"
+    printf '║                  %s                  ║\\n' "$(ui language_title)"
+    printf '%b\\n\\n' "$CYAN╚══════════════════════════════════════════════════════════════╝$NC"
+    printf '%s\\n' "$(ui language_prompt)"
+    printf '  1. %s\\n' "$(ui language_ru)"
+    printf '  2. %s\\n\\n' "$(ui language_en)"
+    read -r -p 'Select / Выбор [1-2]: ' choice || choice=2
+    case "$choice" in
+        1) LANGUAGE="ru" ;;
+        2) LANGUAGE="en" ;;
+        *) LANGUAGE="en" ;;
+    esac
+}
+
+info()    { printf '%b' "$BLUE[INFO]$NC "; printf '%s\\n' "$*"; }
+success() { printf '%b' "$GREEN[OK]$NC "; printf '%s\\n' "$*"; }
+warning() { printf '%b' "$YELLOW[WARNING]$NC "; printf '%s\\n' "$*"; }
+error()   { printf '%b' "$RED[ERROR]$NC "; printf '%s\\n' "$*" >&2; }
+separator(){ printf '%b\\n' "$GRAY──────────────────────────────────────────────────────────────$NC"; }
 
 log_action() {
     [[ -d "$LOG_DIR" ]] || return 0
@@ -40,7 +196,7 @@ on_interrupt() {
 
 pause_menu() {
     printf '\n'
-    read -r -p 'Нажмите Enter для возврата в меню...' _ || true
+    read -r -p "$(ui pause)" _ || true
 }
 
 confirm() {
@@ -79,12 +235,13 @@ initialize() {
 
 show_header() {
     clear || true
-    printf '%b' "\n${CYAN}╔══════════════════════════════════════════════════════════╗\n"
-    printf "║       SERVER SECURITY CONFIGURATION SCRIPT             ║\n"
-    printf "║                    VERSION 2.0                      ║\n"
-    printf '%b' "╚══════════════════════════════════════════════════════════╝${NC}\n\n"
-    printf '%b' "\033[1;37mOS:${NC} %s %s\n" "$OS_NAME" "$OS_VERSION"
-    printf "Version: %s\n\n" "$SCRIPT_VERSION"
+    printf '%b\\n' "$CYAN╔════════════════════════════════════════════════════════════════════╗$NC"
+    printf '║                  %s                  ║\\n' "$(ui app_title)"
+    printf '%b\\n\\n' "$CYAN╚════════════════════════════════════════════════════════════════════╝$NC"
+    printf '%b' "$BLUE$(ui os_label):$NC "
+    printf '%s %s\\n' "$OS_NAME" "$OS_VERSION"
+    printf '%b' "$GRAY$(ui version_label):$NC "
+    printf '%s\\n\\n' "$SCRIPT_VERSION"
     separator
 }
 
@@ -112,21 +269,71 @@ status_ok()   { audit_add OK "$1" "$2"; }
 status_warn()  { audit_add WARN "$1" "$2"; }
 status_fail()  { audit_add FAIL "$1" "$2"; }
 status_info()  { audit_add INFO "$1" "$2"; }
+trim_display() {
+    local value="$1" max_length="\${2:-52}"
+    if (( \${#value} > max_length )); then
+        printf '%s…' "\${value:0:max_length-1}"
+    else
+        printf '%s' "$value"
+    fi
+}
+
+audit_localize_text() {
+    local value="$1"
+    [[ "$LANGUAGE" == ru ]] || { printf '%s' "$value"; return; }
+    case "$value" in
+        "SSH server") printf 'SSH-сервер' ;;
+        "SSH service") printf 'Служба SSH' ;;
+        "SSH boot startup") printf 'Автозапуск SSH' ;;
+        "SSH configuration") printf 'Конфигурация SSH' ;;
+        "SSH config validation") printf 'Проверка конфигурации SSH' ;;
+        "Configured SSH port(s)") printf 'Настроенные порты SSH' ;;
+        "Root SSH login") printf 'Вход root по SSH' ;;
+        "SSH password auth") printf 'Вход по паролю SSH' ;;
+        "SSH public-key auth") printf 'Вход по SSH-ключу' ;;
+        "TCP listening endpoints") printf 'TCP-точки прослушивания' ;;
+        "TCP listeners") printf 'TCP-порты прослушивания' ;;
+        "Authorized keys files") printf 'Файлы ключей доступа' ;;
+        "Authorized keys") printf 'Ключи доступа пользователей' ;;
+        "SSH host keys") printf 'Ключи самого сервера' ;;
+        "Host key: "*) printf 'Ключ сервера: %s' "\${value#Host key: }" ;;
+        "Authorized keys: "*) printf 'Ключи доступа: %s' "\${value#Authorized keys: }" ;;
+        "UFW firewall") printf 'Межсетевой экран UFW' ;;
+        "Fail2Ban") printf 'Защита Fail2Ban' ;;
+        "Swap") printf 'Файл подкачки Swap' ;;
+        "Security updates") printf 'Обновления безопасности' ;;
+        "Enabled") printf 'Включён' ;;
+        "Not enabled") printf 'Не включён' ;;
+        "Disabled") printf 'Отключён' ;;
+        "No TCP listeners detected") printf 'TCP-порты не обнаружены' ;;
+        "ss command not available") printf 'Команда ss недоступна' ;;
+        "sshd -T completed successfully") printf 'Проверка sshd -T выполнена' ;;
+        *) printf '%s' "$value" ;;
+    esac
+}
+
 audit_print() {
-    local row level label details
-    printf "\\n%-7s %-30s %s\\n" "STATUS" "CHECK" "DETAILS"
+    local row level label details color badge
+    printf '\\n%-7s %-27s %s\\n' "$(ui audit_status)" "$(ui audit_check)" "$(ui audit_details)"
     separator
-    for row in "${AUDIT_ROWS[@]}"; do
+    for row in "\${AUDIT_ROWS[@]}"; do
         IFS='|' read -r level label details <<< "$row"
+        label=$(audit_localize_text "$label")
+        details=$(trim_display "$(audit_localize_text "$details")" 52)
         case "$level" in
-            OK) printf '%b' "${GREEN}%-7s${NC} %-30s %s\\n" "$level" "$label" "$details" ;;
-            WARN) printf '%b' "${YELLOW}%-7s${NC} %-30s %s\\n" "$level" "$label" "$details" ;;
-            FAIL) printf '%b' "${RED}%-7s${NC} %-30s %s\\n" "$level" "$label" "$details" ;;
-            *) printf '%b' "${BLUE}%-7s${NC} %-30s %s\\n" "$level" "$label" "$details" ;;
+            OK) color="$GREEN"; badge="[OK]" ;;
+            WARN) color="$YELLOW"; badge="[WARN]" ;;
+            FAIL) color="$RED"; badge="[FAIL]" ;;
+            *) color="$BLUE"; badge="[INFO]" ;;
         esac
+        printf '%b%-7s%b %-27.27s %s\\n' "$color" "$badge" "$NC" "$label" "$details"
     done
     separator
-    printf '%b' "Summary: ${GREEN}%d OK${NC} | ${YELLOW}%d warnings${NC} | ${RED}%d errors${NC} | %d info\\n" "$AUDIT_OK" "$AUDIT_WARN" "$AUDIT_FAIL" "$AUDIT_INFO"
+    printf '%s ' "$(ui audit_summary):"
+    printf '%b%d %s%b | ' "$GREEN" "$AUDIT_OK" "$(ui audit_ok)" "$NC"
+    printf '%b%d %s%b | ' "$YELLOW" "$AUDIT_WARN" "$(ui audit_warnings)" "$NC"
+    printf '%b%d %s%b | ' "$RED" "$AUDIT_FAIL" "$(ui audit_errors)" "$NC"
+    printf '%b%d %s%b\\n' "$BLUE" "$AUDIT_INFO" "$(ui audit_info)" "$NC"
 }
 
 service_name_ssh() {
@@ -167,8 +374,8 @@ audit_ssh() {
         audit_add WARN "SSH public-key auth" "${pubkey_auth:-unknown}"
     fi
     if command -v ss >/dev/null 2>&1; then
-        listen_info=$(ss -ltnH 2>/dev/null | awk '{print $4}' | paste -sd, -)
-        audit_add INFO "TCP listening endpoints" "${listen_info:-No TCP listeners detected}"
+        listen_info=$(ss -ltnH 2>/dev/null | wc -l | tr -d ' ')
+        audit_add INFO "TCP listening endpoints" "${listen_info:-0} TCP listener(s) detected"
         local p
         for p in $ports; do
             if ss -ltnH 2>/dev/null | awk '{print $4}' | grep -Eq "(^|:)${p}$"; then
