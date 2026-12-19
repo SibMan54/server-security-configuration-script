@@ -235,8 +235,15 @@ initialize() {
 
 show_header() {
     clear || true
+    local title title_len left right
+    title="$(ui app_title)"
+    title_len=${#title}
+    left=$(( (66 - title_len) / 2 ))
+    right=$(( 66 - title_len - left ))
+    (( left < 1 )) && left=1
+    (( right < 1 )) && right=1
     printf '%b\n' "$CYAN╔════════════════════════════════════════════════════════════════════╗$NC"
-    printf '║                  %s                  ║\n' "$(ui app_title)"
+    printf '%b║%b%*s%s%*s%b║\n' "$CYAN" "$NC" "$left" "" "$title" "$right" "" "$CYAN"
     printf '%b\n\n' "$CYAN╚════════════════════════════════════════════════════════════════════╝$NC"
     printf '%b' "$BLUE$(ui os_label):$NC "
     printf '%s %s\n' "$OS_NAME" "$OS_VERSION"
@@ -467,20 +474,58 @@ ssh_audit_screen() {
     pause_menu
 }
 
+ssh_effective_value() {
+    local effective="$1" key="$2"
+    awk -v key="${key,,}" '$1 == key { print $2 }' <<< "$effective" | sort -u | paste -sd ', ' -
+}
+
+effective_display_value() {
+    local value="${1:-}" field="${2:-}"
+    [[ -n "$value" ]] || { ui effective_unknown; return; }
+    case "$field:$value" in
+        root:yes) ui effective_allowed ;;
+        root:no) ui effective_denied ;;
+        root:prohibit-password) ui effective_key_only ;;
+        password:yes|pubkey:yes|x11:yes|tcp:yes) ui effective_enabled ;;
+        password:no|pubkey:no|x11:no|tcp:no) ui effective_disabled ;;
+        *) printf '%s' "$value" ;;
+    esac
+}
+
 ssh_show_effective_config() {
     show_header
-    printf '%b' "${CYAN}EFFECTIVE SSH CONFIGURATION${NC}\\n\\n"
+    printf '%b\n\n' "$CYAN$(ui effective_title)$NC"
+    local effective ports root_login password_auth pubkey_auth max_tries grace x11 tcp keepalive
     if ! command -v sshd >/dev/null 2>&1; then
         warning "sshd command not found."
-    elif ! sshd -T 2>/dev/null; then
-        error "Could not read effective sshd configuration. Review the config before proceeding."
-    else
-        local effective
-        effective=$(sshd -T 2>/dev/null) || effective=""
-        if [[ -n "$effective" ]]; then
-            printf "%s\\n" "$effective" | grep -E '^(port |permitrootlogin |passwordauthentication |pubkeyauthentication |maxauthtries |logingracetime |allowtcpforwarding |x11forwarding |clientaliveinterval |clientalivecountmax )' || true
-        fi
+        pause_menu
+        return
     fi
+    if ! effective=$(sshd -T 2>/dev/null); then
+        error "Could not read effective sshd configuration. Review the config before proceeding."
+        pause_menu
+        return
+    fi
+    ports=$(ssh_effective_value "$effective" port)
+    root_login=$(ssh_effective_value "$effective" permitrootlogin)
+    password_auth=$(ssh_effective_value "$effective" passwordauthentication)
+    pubkey_auth=$(ssh_effective_value "$effective" pubkeyauthentication)
+    max_tries=$(ssh_effective_value "$effective" maxauthtries)
+    grace=$(ssh_effective_value "$effective" logingracetime)
+    x11=$(ssh_effective_value "$effective" x11forwarding)
+    tcp=$(ssh_effective_value "$effective" allowtcpforwarding)
+    keepalive=$(ssh_effective_value "$effective" clientaliveinterval)
+
+    printf '%-34s %s\n' "$(ui effective_port)" "${ports:-$(ui effective_unknown)}"
+    printf '%-34s %s\n' "$(ui effective_root)" "$(effective_display_value "$root_login" root)"
+    printf '%-34s %s\n' "$(ui effective_password)" "$(effective_display_value "$password_auth" password)"
+    printf '%-34s %s\n' "$(ui effective_pubkey)" "$(effective_display_value "$pubkey_auth" pubkey)"
+    printf '%-34s %s\n' "$(ui effective_tries)" "${max_tries:-$(ui effective_unknown)}"
+    printf '%-34s %s %s\n' "$(ui effective_grace)" "${grace:-$(ui effective_unknown)}" "$(ui effective_seconds)"
+    printf '%-34s %s\n' "$(ui effective_x11)" "$(effective_display_value "$x11" x11)"
+    printf '%-34s %s\n' "$(ui effective_tcp)" "$(effective_display_value "$tcp" tcp)"
+    printf '%-34s %s %s\n' "$(ui effective_keepalive)" "${keepalive:-$(ui effective_unknown)}" "$(ui effective_seconds)"
+    printf '\n%s\n' "$(ui effective_full_hint)"
     pause_menu
 }
 
@@ -2038,27 +2083,25 @@ ssh_configuration_menu() {
     local choice
     while true; do
         show_header
-        printf '%b' "${CYAN}SSH MANAGEMENT${NC}\n\n"
-        printf "1. Full SSH security audit (read-only)\n"
-        printf "2. Show effective SSH settings\n"
-        printf "3. Inspect user authorized_keys (root included)\n"
-        printf "4. Inspect server Host Keys\n"
-        printf "5. Editor preflight (read-only)\n"
-        printf "6. Interactive SSH configuration editor\n"
-        printf "7. Create SSH configuration backup\n\n"
+        printf '%b\n\n' "$CYAN$(ui ssh_menu_title)$NC"
+        printf '  1. %s\n' "$(ui ssh_1)"
+        printf '  2. %s\n' "$(ui ssh_2)"
+        printf '  3. %s\n' "$(ui ssh_3)"
+        printf '  4. %s\n' "$(ui ssh_4)"
+        printf '  5. %s\n' "$(ui ssh_5)"
+        printf '  6. %s\n\n' "$(ui ssh_6)"
         separator
-        printf "0. Back\n\n"
-        read -r -p 'Select an option: ' choice || return
+        printf '  0. %s\n\n' "$(ui back)"
+        read -r -p "$(ui select_option): " choice || return
         case "$choice" in
             1) ssh_audit_screen ;;
             2) ssh_show_effective_config ;;
             3) ssh_keys_audit_screen ;;
             4) ssh_hostkeys_screen ;;
-            5) ssh_editor_safe_mode ;;
-            6) ssh_editor_interactive ;;
-            7) ssh_backup_configs ;;
+            5) ssh_editor_interactive ;;
+            6) ssh_backup_configs ;;
             0) return ;;
-            *) warning "Invalid selection."; sleep 1 ;;
+            *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
     done
 }
@@ -2131,7 +2174,7 @@ audit_sysctl() {
 
 audit_basic() {
     show_header
-    printf '%b' "${CYAN}READ-ONLY SYSTEM AUDIT${NC}\\n\\n"
+    printf '%b\n\n' "$CYAN$(ui system_audit_title)$NC"
     audit_reset
     audit_add INFO "OS" "${OS_NAME} ${OS_VERSION} (${OS_ID})"
     audit_ssh
@@ -2160,39 +2203,19 @@ main_menu() {
     local choice
     while true; do
         show_header
-        printf '%b' "\033[1;37mSERVER CONFIGURATION${NC}\n\n"
-        printf " 1. System updates\n"
-        printf " 2. SSH configuration\n"
-        printf " 3. UFW Firewall\n"
-        printf " 4. Fail2Ban\n"
-        printf " 5. Sysctl hardening\n"
-        printf " 6. Swap\n"
-        printf " 7. Utilities\n"
-        printf " 8. Security auto-updates\n"
-        printf " 9. Additional security settings\n\n"
+        printf '%b\n\n' "$CYAN$(ui main_title)$NC"
+        printf '  1. %s\n' "$(ui main_1)"
+        printf '  2. %s\n' "$(ui main_2)"
+        printf '  3. %s\n\n' "$(ui main_3)"
         separator
-        printf "10. System audit (read-only)\n"
-        printf "11. Apply all recommended settings\n"
-        printf "12. Configuration backups\n"
-        printf "13. Restore configuration\n\n"
-        printf " 0. Exit\n\n"
-        read -r -p 'Select an option: ' choice || exit 0
+        printf '  0. %s\n\n' "$(ui main_0)"
+        read -r -p "$(ui select_option): " choice || exit 0
         case "$choice" in
-            1) module_placeholder 'System updates' ;;
+            1) audit_basic ;;
             2) ssh_configuration_menu ;;
-            3) module_placeholder 'UFW Firewall' ;;
-            4) module_placeholder 'Fail2Ban' ;;
-            5) module_placeholder 'Sysctl' ;;
-            6) module_placeholder 'Swap' ;;
-            7) module_placeholder 'Utilities' ;;
-            8) module_placeholder 'Security auto-updates' ;;
-            9) module_placeholder 'Additional security' ;;
-            10) audit_basic ;;
-            11) module_placeholder 'Apply all' ;;
-            12) module_placeholder 'Backup' ;;
-            13) module_placeholder 'Restore' ;;
-            0) log_action 'Exited'; printf '\n'; success 'Exiting.'; exit 0 ;;
-            *) warning 'Invalid selection.'; sleep 1 ;;
+            3) select_language ;;
+            0) log_action 'Exited'; printf '\n'; success "$(ui exit_done)"; exit 0 ;;
+            *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
     done
 }
@@ -2204,6 +2227,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     check_root
     PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     export PATH
+    select_language
     check_os
     initialize
     main_menu
