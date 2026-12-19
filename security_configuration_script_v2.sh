@@ -169,10 +169,10 @@ select_language() {
     esac
 }
 
-info()    { printf '%b' "$BLUE[INFO]$NC "; printf '%s\n' "$*"; }
-success() { printf '%b' "$GREEN[OK]$NC "; printf '%s\n' "$*"; }
-warning() { printf '%b' "$YELLOW[WARNING]$NC "; printf '%s\n' "$*"; }
-error()   { printf '%b' "$RED[ERROR]$NC "; printf '%s\n' "$*" >&2; }
+info()    { printf '%b' "${BLUE}[INFO]${NC} "; printf '%s\n' "$*"; }
+success() { printf '%b' "${GREEN}[OK]${NC} "; printf '%s\n' "$*"; }
+warning() { printf '%b' "${YELLOW}[WARNING]${NC} "; printf '%s\n' "$*"; }
+error()   { printf '%b' "${RED}[ERROR]${NC} "; printf '%s\n' "$*" >&2; }
 separator(){ printf '%b\n' "$GRAY──────────────────────────────────────────────────────────────$NC"; }
 
 log_action() {
