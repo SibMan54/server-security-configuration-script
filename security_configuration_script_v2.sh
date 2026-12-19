@@ -155,12 +155,12 @@ ui() {
 select_language() {
     local choice
     clear || true
-    printf '%b\\n' "$CYAN╔══════════════════════════════════════════════════════════════╗$NC"
-    printf '║                  %s                  ║\\n' "$(ui language_title)"
-    printf '%b\\n\\n' "$CYAN╚══════════════════════════════════════════════════════════════╝$NC"
-    printf '%s\\n' "$(ui language_prompt)"
-    printf '  1. %s\\n' "$(ui language_ru)"
-    printf '  2. %s\\n\\n' "$(ui language_en)"
+    printf '%b\n' "$CYAN╔══════════════════════════════════════════════════════════════╗$NC"
+    printf '║                  %s                  ║\n' "$(ui language_title)"
+    printf '%b\n\n' "$CYAN╚══════════════════════════════════════════════════════════════╝$NC"
+    printf '%s\n' "$(ui language_prompt)"
+    printf '  1. %s\n' "$(ui language_ru)"
+    printf '  2. %s\n\n' "$(ui language_en)"
     read -r -p 'Select / Выбор [1-2]: ' choice || choice=2
     case "$choice" in
         1) LANGUAGE="ru" ;;
@@ -169,11 +169,11 @@ select_language() {
     esac
 }
 
-info()    { printf '%b' "$BLUE[INFO]$NC "; printf '%s\\n' "$*"; }
-success() { printf '%b' "$GREEN[OK]$NC "; printf '%s\\n' "$*"; }
-warning() { printf '%b' "$YELLOW[WARNING]$NC "; printf '%s\\n' "$*"; }
-error()   { printf '%b' "$RED[ERROR]$NC "; printf '%s\\n' "$*" >&2; }
-separator(){ printf '%b\\n' "$GRAY──────────────────────────────────────────────────────────────$NC"; }
+info()    { printf '%b' "$BLUE[INFO]$NC "; printf '%s\n' "$*"; }
+success() { printf '%b' "$GREEN[OK]$NC "; printf '%s\n' "$*"; }
+warning() { printf '%b' "$YELLOW[WARNING]$NC "; printf '%s\n' "$*"; }
+error()   { printf '%b' "$RED[ERROR]$NC "; printf '%s\n' "$*" >&2; }
+separator(){ printf '%b\n' "$GRAY──────────────────────────────────────────────────────────────$NC"; }
 
 log_action() {
     [[ -d "$LOG_DIR" ]] || return 0
@@ -235,13 +235,13 @@ initialize() {
 
 show_header() {
     clear || true
-    printf '%b\\n' "$CYAN╔════════════════════════════════════════════════════════════════════╗$NC"
-    printf '║                  %s                  ║\\n' "$(ui app_title)"
-    printf '%b\\n\\n' "$CYAN╚════════════════════════════════════════════════════════════════════╝$NC"
+    printf '%b\n' "$CYAN╔════════════════════════════════════════════════════════════════════╗$NC"
+    printf '║                  %s                  ║\n' "$(ui app_title)"
+    printf '%b\n\n' "$CYAN╚════════════════════════════════════════════════════════════════════╝$NC"
     printf '%b' "$BLUE$(ui os_label):$NC "
-    printf '%s %s\\n' "$OS_NAME" "$OS_VERSION"
+    printf '%s %s\n' "$OS_NAME" "$OS_VERSION"
     printf '%b' "$GRAY$(ui version_label):$NC "
-    printf '%s\\n\\n' "$SCRIPT_VERSION"
+    printf '%s\n\n' "$SCRIPT_VERSION"
     separator
 }
 
@@ -270,9 +270,9 @@ status_warn()  { audit_add WARN "$1" "$2"; }
 status_fail()  { audit_add FAIL "$1" "$2"; }
 status_info()  { audit_add INFO "$1" "$2"; }
 trim_display() {
-    local value="$1" max_length="\${2:-52}"
-    if (( \${#value} > max_length )); then
-        printf '%s…' "\${value:0:max_length-1}"
+    local value="$1" max_length="${2:-52}"
+    if (( ${#value} > max_length )); then
+        printf '%s…' "${value:0:max_length-1}"
     else
         printf '%s' "$value"
     fi
@@ -296,8 +296,8 @@ audit_localize_text() {
         "Authorized keys files") printf 'Файлы ключей доступа' ;;
         "Authorized keys") printf 'Ключи доступа пользователей' ;;
         "SSH host keys") printf 'Ключи самого сервера' ;;
-        "Host key: "*) printf 'Ключ сервера: %s' "\${value#Host key: }" ;;
-        "Authorized keys: "*) printf 'Ключи доступа: %s' "\${value#Authorized keys: }" ;;
+        "Host key: "*) printf 'Ключ сервера: %s' "${value#Host key: }" ;;
+        "Authorized keys: "*) printf 'Ключи доступа: %s' "${value#Authorized keys: }" ;;
         "UFW firewall") printf 'Межсетевой экран UFW' ;;
         "Fail2Ban") printf 'Защита Fail2Ban' ;;
         "Swap") printf 'Файл подкачки Swap' ;;
@@ -314,9 +314,9 @@ audit_localize_text() {
 
 audit_print() {
     local row level label details color badge
-    printf '\\n%-7s %-27s %s\\n' "$(ui audit_status)" "$(ui audit_check)" "$(ui audit_details)"
+    printf '\n%-7s %-27s %s\n' "$(ui audit_status)" "$(ui audit_check)" "$(ui audit_details)"
     separator
-    for row in "\${AUDIT_ROWS[@]}"; do
+    for row in "${AUDIT_ROWS[@]}"; do
         IFS='|' read -r level label details <<< "$row"
         label=$(audit_localize_text "$label")
         details=$(trim_display "$(audit_localize_text "$details")" 52)
@@ -326,14 +326,14 @@ audit_print() {
             FAIL) color="$RED"; badge="[FAIL]" ;;
             *) color="$BLUE"; badge="[INFO]" ;;
         esac
-        printf '%b%-7s%b %-27.27s %s\\n' "$color" "$badge" "$NC" "$label" "$details"
+        printf '%b%-7s%b %-27.27s %s\n' "$color" "$badge" "$NC" "$label" "$details"
     done
     separator
     printf '%s ' "$(ui audit_summary):"
     printf '%b%d %s%b | ' "$GREEN" "$AUDIT_OK" "$(ui audit_ok)" "$NC"
     printf '%b%d %s%b | ' "$YELLOW" "$AUDIT_WARN" "$(ui audit_warnings)" "$NC"
     printf '%b%d %s%b | ' "$RED" "$AUDIT_FAIL" "$(ui audit_errors)" "$NC"
-    printf '%b%d %s%b\\n' "$BLUE" "$AUDIT_INFO" "$(ui audit_info)" "$NC"
+    printf '%b%d %s%b\n' "$BLUE" "$AUDIT_INFO" "$(ui audit_info)" "$NC"
 }
 
 service_name_ssh() {
