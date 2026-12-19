@@ -392,7 +392,9 @@ on_error() {
     error "$(ui error_line) (${code}, ${line})."
     log_action "ERROR code=${code} line=${line}"
     return "$code"
-}on_interrupt() {
+}
+
+on_interrupt() {
     printf '\n'
     warning "$(ui interrupted)"
     log_action "Interrupted by user"
@@ -438,22 +440,30 @@ initialize() {
 
 show_header() {
     clear || true
-    local title
+    local title title_len left right
     title="$(ui app_title)"
+    title_len=${#title}
+    left=$(( (68 - title_len) / 2 ))
+    right=$(( 68 - title_len - left ))
+    (( left < 0 )) && left=0
+    (( right < 0 )) && right=0
     printf '%b\n' "$CYAN╔════════════════════════════════════════════════════════════════════╗$NC"
     printf '%b' "$CYAN"
-    printf '║  %s  ║\n' "$title"
+    printf '║'
+    printf '%*s' "$left" ''
+    printf '%s' "$title"
+    printf '%*s' "$right" ''
+    printf '║\n'
     printf '%b\n' "$CYAN╚════════════════════════════════════════════════════════════════════╝$NC"
     printf '%b' "$BLUE"
     printf '%s: ' "$(ui os_label)"
-    printf '%s %s\n' "$OS_NAME" "$OS_VERSION"
+    printf '%s %s\n' "${OS_NAME:-Linux}" "${OS_VERSION:-unknown}"
     printf '%b' "$GRAY"
     printf '%s: ' "$(ui version_label)"
     printf '%b' "$NC"
     printf '%s\n\n' "$SCRIPT_VERSION"
     separator
 }
-
 # Audit result counters: audit is read-only; no remediation occurs here.
 # Audit framework: structured results, strictly read-only.
 AUDIT_OK=0; AUDIT_WARN=0; AUDIT_FAIL=0; AUDIT_INFO=0
@@ -671,15 +681,16 @@ audit_ssh_host_keys() {
 
 ssh_audit_screen() {
     show_header
-    printf '%b' "${CYAN}SSH SECURITY AUDIT (READ-ONLY)${NC}\\n\\n"
+    screen_title ssh_overview_title
     audit_reset
     audit_ssh
     audit_ssh_host_keys
     audit_print
+    printf '\n'
+    info "$(ui keys_readonly_hint)"
     log_action "SSH-only audit complete: ok=$AUDIT_OK warn=$AUDIT_WARN fail=$AUDIT_FAIL info=$AUDIT_INFO"
     pause_menu
 }
-
 ssh_effective_value() {
     local effective="$1" key="$2"
     awk -v key="${key,,}" '$1 == key { print $2 }' <<< "$effective" | sort -u | paste -sd ', ' -
@@ -737,22 +748,24 @@ ssh_show_effective_config() {
 
 ssh_keys_audit_screen() {
     show_header
-    printf '%b' "${CYAN}SSH AUTHORIZED KEYS (READ-ONLY)${NC}\\n\\n"
+    screen_title ssh_keys_title
     audit_reset
     audit_ssh_keys
     audit_print
+    printf '\n'
+    info "$(ui keys_readonly_hint)"
     pause_menu
 }
-
 ssh_hostkeys_screen() {
     show_header
-    printf '%b' "${CYAN}SSH SERVER HOST KEYS (READ-ONLY)${NC}\\n\\n"
+    screen_title ssh_hostkeys_title
     audit_reset
     audit_ssh_host_keys
     audit_print
+    printf '\n'
+    info "$(ui keys_readonly_hint)"
     pause_menu
 }
-
 SSH_BACKUP_DIR="/var/backups/server-security-script/ssh"
 
 ssh_preflight_screen() {
@@ -812,35 +825,34 @@ ssh_preflight_screen() {
 
 ssh_backup_configs() {
     show_header
-    printf '%b' "${CYAN}SSH CONFIGURATION BACKUP${NC}\\n\\n"
+    screen_title ssh_backup_title
     local timestamp archive
-    if [[ ! -f /etc/ssh/sshd_config ]]; then
-        error "Main SSH configuration file not found; backup cancelled."
+    if [[ ! -f /etc/ssh/sshd_config || -L /etc/ssh/sshd_config ]]; then
+        error "$(ui preflight_config_missing)"
         pause_menu
         return
     fi
     if ! command -v tar >/dev/null 2>&1; then
-        error "tar is required to create a backup."
+        error "tar: $(ui backup_failed)"
         pause_menu
         return
     fi
-    install -d -m 700 "$SSH_BACKUP_DIR" || { error "Cannot create backup directory"; pause_menu; return; }
+    install -d -m 700 "$SSH_BACKUP_DIR" || { error "$(ui backup_failed)"; pause_menu; return; }
     timestamp=$(date '+%Y%m%d-%H%M%S')
     archive="$SSH_BACKUP_DIR/ssh-config-${timestamp}.tar.gz"
-    # Archive the main config and the optional drop-in directory, without SSH host keys.
     local -a archive_paths=(sshd_config)
-    [[ -d /etc/ssh/sshd_config.d ]] && archive_paths+=(sshd_config.d)
+    [[ -d /etc/ssh/sshd_config.d && ! -L /etc/ssh/sshd_config.d ]] && archive_paths+=(sshd_config.d)
     if tar -czf "$archive" -C /etc/ssh "${archive_paths[@]}"; then
         chmod 600 "$archive"
-        success "SSH configuration backup created: $archive"
+        success "$(ui backup_created)"
+        info "${archive}"
         log_action "SSH config backup: $archive"
     else
-        rm -f "$archive"
-        error "Backup failed; incomplete archive removed."
+        rm -f -- "$archive"
+        error "$(ui backup_failed)"
     fi
     pause_menu
 }
-
 # Ask OpenSSH itself for the effective configuration. sshd expands Include files
 # and evaluates Match blocks; the optional connection context selects a Match context.
 # The helper is read-only and accepts an injectable sshd binary for isolated tests.
@@ -2146,79 +2158,115 @@ ssh_editor_match_inspect() {
 
 ssh_editor_interactive() {
     show_header
-    printf '%b' "${CYAN}INTERACTIVE SSH CONFIGURATION EDITOR${NC}\n\n"
+    screen_title ssh_editor_title
     local config="/etc/ssh/sshd_config" dropins="/etc/ssh/sshd_config.d"
-    local sshd_bin=""
-    local effective directive value current choice candidate before answer
+    local sshd_bin="" effective directive value current choice candidate before answer
     local key_ok=no admin_ok=no firewall_ok=no admin_user=""
-    local diff_status backup
+    local diff_status backup label
 
-    if (( EUID != 0 )); then error "Run as root to edit SSH configuration."; pause_menu; return; fi
+    if (( EUID != 0 )); then error "$(ui root_required)"; pause_menu; return; fi
     if ! command -v sshd >/dev/null 2>&1 || ! command -v systemctl >/dev/null 2>&1; then
-        error "sshd and systemctl are required."; pause_menu; return
+        error "$(ui sshd_systemctl_required)"; pause_menu; return
     fi
-    sshd_bin=$(command -v sshd) || { error "Cannot resolve the trusted sshd binary."; pause_menu; return; }
-    [[ "$sshd_bin" == /* && -x "$sshd_bin" ]] || { error "Resolved sshd path is not a trusted executable."; pause_menu; return; }
+    sshd_bin=$(command -v sshd) || { error "$(ui sshd_resolve_failed)"; pause_menu; return; }
+    [[ "$sshd_bin" == /* && -x "$sshd_bin" ]] || { error "$(ui sshd_path_unsafe)"; pause_menu; return; }
     SSH_EDITOR_SSHD_BIN="$sshd_bin"
+
+    screen_title ssh_preflight_title
     if ! ssh_config_editor_preflight "$config" "$dropins" "$sshd_bin"; then
-        error "SSH preflight failed: invalid config, unsafe path, or ssh.socket active/unknown. No changes made."
+        error "$(ui "${SSH_EDITOR_PREFLIGHT_REASON:-preflight_generic}")"
+        info "$(ui editor_preflight_blocked)"
+        info "$(ui editor_no_changes)"
         pause_menu; return
     fi
+    success "$(ui preflight_ready)"
+
     if ! ssh_config_editor_supported "$config" "$dropins"; then
         local tree_tmp=""
-        tree_tmp=$(mktemp) || { error "Cannot create a temporary inspection file."; pause_menu; return; }
+        tree_tmp=$(mktemp) || { error "$(ui editor_no_candidate)"; pause_menu; return; }
         if ssh_config_tree_analyze "$config" "$(dirname -- "$config")" > "$tree_tmp" 2>/dev/null &&
            grep -q '^MATCH[[:space:]]' "$tree_tmp"; then
-            warning "Match blocks detected. The editor will ask for the exact Match User account; unsupported layouts remain read-only."
+            warning "$(ui match_layout_detected)"
             ssh_editor_match_user_interactive "$config" "$sshd_bin" || ssh_editor_match_inspect "$config" "$sshd_bin" || true
         else
-            warning "Unsupported Include tree detected."
-            info "No changes made."
+            warning "$(ui unsupported_layout)"
+            info "$(ui editor_no_changes)"
         fi
         rm -f -- "$tree_tmp"
         pause_menu; return
     fi
-    effective=$("$sshd_bin" -T -f "$config" 2>/dev/null) || { error "Cannot read effective SSH settings."; pause_menu; return; }
-    printf "Current effective settings:\n"
-    for directive in PermitRootLogin PasswordAuthentication PubkeyAuthentication MaxAuthTries LoginGraceTime Port; do
-        current=$(awk -v key="${directive,,}" 'tolower($1)==key {print $2; exit}' <<< "$effective")
-        printf "  %-24s %s\n" "$directive" "${current:-unknown}"
-    done
-    printf "\n1 PermitRootLogin (no/prohibit-password)\n2 PasswordAuthentication (yes/no)\n3 PubkeyAuthentication (yes only)\n4 MaxAuthTries (3/4/5)\n5 LoginGraceTime (30/60)\n6 Port changes (temporarily disabled)\n0 Cancel\n"
-    read -r -p "Choice: " choice || { pause_menu; return; }
+
+    effective=$("$sshd_bin" -T -f "$config" 2>/dev/null) || { error "$(ui ssh_effective_failed)"; pause_menu; return; }
+    printf '\n%s\n' "$(ui current_effective)"
+    printf '%-32s %s\n' "$(ui effective_root)" "$(effective_display_value "$(ssh_effective_value "$effective" permitrootlogin)" root)"
+    printf '%-32s %s\n' "$(ui effective_password)" "$(effective_display_value "$(ssh_effective_value "$effective" passwordauthentication)" password)"
+    printf '%-32s %s\n' "$(ui effective_pubkey)" "$(effective_display_value "$(ssh_effective_value "$effective" pubkeyauthentication)" pubkey)"
+    printf '%-32s %s\n' "$(ui effective_tries)" "$(ssh_effective_value "$effective" maxauthtries)"
+    printf '%-32s %s %s\n' "$(ui effective_grace)" "$(ssh_effective_value "$effective" logingracetime)" "$(ui effective_seconds)"
+    printf '%-32s %s\n' "$(ui effective_port)" "$(ssh_effective_value "$effective" port)"
+
+    printf '\n%s\n' "$(ui editor_group_auth)"
+    separator
+    menu_item 1 editor_option_root
+    menu_item 2 editor_option_password
+    menu_item 3 editor_option_pubkey
+    printf '\n%s\n' "$(ui editor_group_session)"
+    separator
+    menu_item 4 editor_option_tries
+    menu_item 5 editor_option_grace
+    printf '\n%s\n' "$(ui editor_group_network)"
+    separator
+    menu_item 6 editor_option_port
+    printf '\n'
+    menu_item 0 editor_option_cancel
+    read -r -p "$(ui editor_prompt_choice): " choice || { pause_menu; return; }
     case "$choice" in
-        1) directive=PermitRootLogin; read -r -p "Value: " value || return; [[ "$value" == no || "$value" == prohibit-password ]] || { warning "Invalid value."; pause_menu; return; } ;;
-        2) directive=PasswordAuthentication; read -r -p "Value (yes/no): " value || return; [[ "$value" == yes || "$value" == no ]] || { warning "Invalid value."; pause_menu; return; } ;;
-        3) directive=PubkeyAuthentication; value=yes ;;
-        4) directive=MaxAuthTries; read -r -p "Value (3/4/5): " value || return; [[ "$value" == 3 || "$value" == 4 || "$value" == 5 ]] || { warning "Invalid value."; pause_menu; return; } ;;
-        5) directive=LoginGraceTime; read -r -p "Seconds (30/60): " value || return; [[ "$value" == 30 || "$value" == 60 ]] || { warning "Invalid value."; pause_menu; return; } ;;
-        6)
-            warning "Port changes are temporarily disabled in the Include-aware editor: Port is multi-valued and needs a dedicated migration of all source files."
-            info "No changes made. Existing SSH listening ports are preserved."
-            pause_menu; return
+        1)
+            directive=PermitRootLogin
+            read -r -p "$(ui editor_value_root): " value || return
+            [[ "$value" == no || "$value" == prohibit-password ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
             ;;
+        2)
+            directive=PasswordAuthentication
+            read -r -p "$(ui editor_value_yesno): " value || return
+            [[ "$value" == yes || "$value" == no ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
+            ;;
+        3) directive=PubkeyAuthentication; value=yes ;;
+        4)
+            directive=MaxAuthTries
+            read -r -p "$(ui editor_value_tries): " value || return
+            [[ "$value" == 3 || "$value" == 4 || "$value" == 5 ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
+            ;;
+        5)
+            directive=LoginGraceTime
+            read -r -p "$(ui editor_value_grace): " value || return
+            [[ "$value" == 30 || "$value" == 60 ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
+            ;;
+        6) warning "$(ui editor_port_disabled)"; info "$(ui editor_no_changes)"; pause_menu; return ;;
         0) return ;;
-        *) warning "Invalid selection."; pause_menu; return ;;
-    esac
-    case "${directive,,}:${value,,}" in
-        passwordauthentication:no)
-            read -r -p "Verified key login in a separate session? Type YES: " answer || return
-            [[ "$answer" == YES ]] || { warning "Not confirmed."; pause_menu; return; }; key_ok=yes ;;
-        permitrootlogin:no|permitrootlogin:prohibit-password)
-            read -r -p "Existing sudo/wheel administrator username: " admin_user || return
-            [[ -n "$admin_user" ]] || { warning "Username required."; pause_menu; return; }
-            read -r -p "Verified this sudo/wheel account can log in through a separate SSH session and administer the server? Type YES: " answer || return
-            [[ "$answer" == YES ]] || { warning "Not confirmed."; pause_menu; return; }; admin_ok=yes ;;
-        port:*)
-            read -r -p "Confirmed target TCP port is allowed by firewall policy? Type YES: " answer || return
-            [[ "$answer" == YES ]] || { warning "Not confirmed."; pause_menu; return; }; firewall_ok=yes ;;
+        *) warning "$(ui editor_invalid_choice)"; pause_menu; return ;;
     esac
 
-    ssh_config_editor_directive_supported "$directive" || { warning "This directive is not supported by the global override editor."; pause_menu; return; }
-    before=$(_ssh_config_file_fingerprint "$config") || { error "Cannot fingerprint configuration."; pause_menu; return; }
+    case "${directive,,}:${value,,}" in
+        passwordauthentication:no)
+            read -r -p "$(ui editor_key_confirm_short) " answer || return
+            [[ "$answer" == YES ]] || { warning "$(ui editor_not_confirmed)"; pause_menu; return; }
+            key_ok=yes
+            ;;
+        permitrootlogin:no|permitrootlogin:prohibit-password)
+            read -r -p "$(ui editor_admin_name) " admin_user || return
+            [[ -n "$admin_user" ]] || { warning "$(ui editor_no_admin)"; pause_menu; return; }
+            read -r -p "$(ui editor_admin_confirm_short) " answer || return
+            [[ "$answer" == YES ]] || { warning "$(ui editor_not_confirmed)"; pause_menu; return; }
+            admin_ok=yes
+            ;;
+    esac
+
+    ssh_config_editor_directive_supported "$directive" || { warning "$(ui editor_unsupported)"; pause_menu; return; }
+    before=$(_ssh_config_file_fingerprint "$config") || { error "$(ui editor_fingerprint_failed)"; pause_menu; return; }
     SSH_EDITOR_CONFIG_PATH="$config"
-    SSH_EDITOR_TREE_FINGERPRINT=$(_ssh_config_tree_fingerprint "$config") || { error "Cannot fingerprint Include tree."; pause_menu; return; }
-    candidate=$(ssh_config_editor_stage_global_override "$config" "$directive" "$value") || { error "Cannot stage global override."; pause_menu; return; }
+    SSH_EDITOR_TREE_FINGERPRINT=$(_ssh_config_tree_fingerprint "$config") || { error "$(ui editor_tree_fingerprint_failed)"; pause_menu; return; }
+    candidate=$(ssh_config_editor_stage_global_override "$config" "$directive" "$value") || { error "$(ui editor_candidate_stage_failed)"; pause_menu; return; }
     SSH_EDITOR_PENDING_DIRECTIVE="$directive"
     SSH_EDITOR_PENDING_VALUE="$value"
     SSH_EDITOR_KEY_CONFIRMED="$key_ok"
@@ -2228,31 +2276,30 @@ ssh_editor_interactive() {
     SSH_EDITOR_ADMIN_USER="$admin_user"
     if ! ssh_config_editor_pending_validator "$candidate"; then
         rm -f -- "$candidate"
-        error "Safety or effective-value validation failed; no changes made."; pause_menu; return
+        error "$(ui editor_validation_failed)"; pause_menu; return
     fi
-    printf "\nProposed change:\n"
+    printf '\n%s\n' "$(ui proposed_change)"
     if diff -u -- "$config" "$candidate"; then :; else
         diff_status=$?
-        if (( diff_status > 1 )); then rm -f -- "$candidate"; error "Diff failed."; pause_menu; return; fi
+        if (( diff_status > 1 )); then rm -f -- "$candidate"; error "$(ui editor_diff_failed)"; pause_menu; return; fi
     fi
     rm -f -- "$candidate"
-    read -r -p "Type APPLY to back up, commit, and reload SSH: " answer || return
-    if [[ "$answer" != APPLY ]]; then info "Cancelled; no changes made."; pause_menu; return; fi
+    read -r -p "$(ui editor_apply_confirm_short) " answer || return
+    if [[ "$answer" != APPLY ]]; then info "$(ui editor_cancelled)"; pause_menu; return; fi
     if [[ "$(_ssh_config_file_fingerprint "$config")" != "$before" ]]; then
-        error "Configuration changed after preview; reopen the editor."; pause_menu; return
+        error "$(ui editor_config_changed)"; pause_menu; return
     fi
     if ! ssh_config_editor_apply_transaction "$config" "$directive" "$value" \
         ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_global_override; then
-        error "SSH transaction/finalization failed; inspect the retained backup if reported."
+        error "$(ui editor_transaction_failed)"
         pause_menu; return
     fi
     backup="$SSH_CONFIG_LAST_BACKUP"
-    success "SSH setting applied and service reloaded."
-    info "Backup: $backup"
+    success "$(ui editor_apply_success)"
+    info "$(ui editor_backup_label): $backup"
     log_action "SSH directive changed: $directive=$value; backup=$backup"
     pause_menu
 }
-
 ssh_editor_safe_mode() {
     show_header
     printf '%b' "${CYAN}SSH EDITOR PREFLIGHT (READ-ONLY)${NC}\\n\\n"
@@ -2317,29 +2364,27 @@ ssh_configuration_menu() {
     local choice
     while true; do
         show_header
-        printf '%b\n\n' "$CYAN$(ui ssh_menu_title)$NC"
-        printf '  1. %s\n' "$(ui ssh_1)"
-        printf '  2. %s\n' "$(ui ssh_2)"
-        printf '  3. %s\n' "$(ui ssh_3)"
-        printf '  4. %s\n' "$(ui ssh_4)"
-        printf '  5. %s\n' "$(ui ssh_5)"
-        printf '  6. %s\n\n' "$(ui ssh_6)"
+        screen_title ssh_menu_title
+        menu_item 1 ssh_1
+        menu_item 2 ssh_2
+        menu_item 3 ssh_3
+        menu_item 4 ssh_4
+        menu_item 5 ssh_5
+        printf '\n'
         separator
-        printf '  0. %s\n\n' "$(ui back)"
+        menu_item 0 back
         read -r -p "$(ui select_option): " choice || return
         case "$choice" in
             1) ssh_audit_screen ;;
-            2) ssh_show_effective_config ;;
-            3) ssh_keys_audit_screen ;;
-            4) ssh_hostkeys_screen ;;
-            5) ssh_editor_interactive ;;
-            6) ssh_backup_configs ;;
+            2) ssh_keys_audit_screen ;;
+            3) ssh_hostkeys_screen ;;
+            4) ssh_editor_interactive ;;
+            5) ssh_backup_configs ;;
             0) return ;;
             *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
     done
 }
-
 audit_firewall() {
     if ! command -v ufw >/dev/null 2>&1; then audit_add WARN "UFW firewall" "Not installed"; return; fi
     local status
