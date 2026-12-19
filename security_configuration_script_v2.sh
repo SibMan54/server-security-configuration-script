@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.1
+# Version: 2.0.0-dev.2
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.1"
+SCRIPT_VERSION="2.0.0-dev.2"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 
@@ -33,12 +33,12 @@ ui() {
         ru:exit_done) printf 'Работа завершена.' ;;
         ru:system_audit_title) printf 'ОБЩИЙ АУДИТ БЕЗОПАСНОСТИ' ;;
         ru:ssh_menu_title) printf 'SSH И УПРАВЛЕНИЕ ДОСТУПОМ' ;;
-        ru:ssh_1) printf 'Проверить безопасность SSH' ;;
-        ru:ssh_2) printf 'Показать основные настройки SSH' ;;
-        ru:ssh_3) printf 'Проверить ключи доступа пользователей' ;;
-        ru:ssh_4) printf 'Проверить ключи самого сервера' ;;
-        ru:ssh_5) printf 'Проверка и редактор конфигурации SSH' ;;
-        ru:ssh_6) printf 'Создать резервную копию SSH' ;;
+        ru:ssh_1) printf 'Обзор безопасности SSH' ;;
+        ru:ssh_2) printf 'Ключи доступа пользователей' ;;
+        ru:ssh_3) printf 'Ключи самого сервера' ;;
+        ru:ssh_4) printf 'Редактор конфигурации SSH' ;;
+        ru:ssh_5) printf 'Резервная копия SSH' ;;
+
         ru:effective_title) printf 'ОСНОВНЫЕ ЭФФЕКТИВНЫЕ НАСТРОЙКИ SSH' ;;
         ru:effective_port) printf 'Порт SSH' ;;
         ru:effective_root) printf 'Вход root' ;;
@@ -124,12 +124,12 @@ ui() {
         en:exit_done) printf 'Exit complete.' ;;
         en:system_audit_title) printf 'SYSTEM SECURITY OVERVIEW' ;;
         en:ssh_menu_title) printf 'SSH AND ACCESS MANAGEMENT' ;;
-        en:ssh_1) printf 'Run SSH security audit' ;;
-        en:ssh_2) printf 'View key SSH settings' ;;
-        en:ssh_3) printf 'Inspect user access keys' ;;
-        en:ssh_4) printf 'Inspect server host keys' ;;
-        en:ssh_5) printf 'SSH configuration check and editor' ;;
-        en:ssh_6) printf 'Create SSH configuration backup' ;;
+        en:ssh_1) printf 'SSH security overview' ;;
+        en:ssh_2) printf 'User access keys' ;;
+        en:ssh_3) printf 'Server host keys' ;;
+        en:ssh_4) printf 'SSH configuration editor' ;;
+        en:ssh_5) printf 'SSH configuration backup' ;;
+
         en:effective_title) printf 'EFFECTIVE SSH SECURITY SETTINGS' ;;
         en:effective_port) printf 'SSH port(s)' ;;
         en:effective_root) printf 'Root login' ;;
@@ -200,6 +200,75 @@ ui() {
         en:language_prompt) printf 'Choose interface language:' ;;
         en:language_ru) printf 'Russian' ;;
         en:language_en) printf 'English' ;;
+
+        ru:ssh_overview_title) printf 'ОБЗОР БЕЗОПАСНОСТИ SSH' ;;
+        ru:ssh_keys_title) printf 'КЛЮЧИ ДОСТУПА ПОЛЬЗОВАТЕЛЕЙ' ;;
+        ru:ssh_hostkeys_title) printf 'КЛЮЧИ САМОГО СЕРВЕРА' ;;
+        ru:ssh_backup_title) printf 'РЕЗЕРВНАЯ КОПИЯ SSH' ;;
+        ru:ssh_editor_title) printf 'РЕДАКТОР КОНФИГУРАЦИИ SSH' ;;
+        ru:ssh_preflight_title) printf 'ПРОВЕРКА ГОТОВНОСТИ SSH' ;;
+        ru:editor_group_auth) printf 'АУТЕНТИФИКАЦИЯ' ;;
+        ru:editor_group_session) printf 'ПАРАМЕТРЫ СЕАНСА' ;;
+        ru:editor_group_network) printf 'СЕТЕВЫЕ ПАРАМЕТРЫ' ;;
+        ru:editor_option_root) printf 'Вход root' ;;
+        ru:editor_option_password) printf 'Авторизация по паролю' ;;
+        ru:editor_option_pubkey) printf 'Авторизация по ключу' ;;
+        ru:editor_option_tries) printf 'Максимум попыток входа' ;;
+        ru:editor_option_grace) printf 'Время на авторизацию' ;;
+        ru:editor_option_port) printf 'Изменение порта SSH (отключено)' ;;
+        ru:editor_option_cancel) printf 'Отмена' ;;
+        ru:editor_prompt_value) printf 'Новое значение' ;;
+        ru:editor_prompt_choice) printf 'Выберите параметр' ;;
+        ru:editor_prompt_apply) printf 'Для применения введите APPLY' ;;
+        ru:editor_apply_success) printf 'Настройка применена, служба SSH перезагружена.' ;;
+        ru:editor_backup_label) printf 'Резервная копия' ;;
+        ru:editor_cancelled) printf 'Операция отменена. Изменения не внесены.' ;;
+        ru:editor_preflight_blocked) printf 'Редактор не запущен. Сначала устраните причину ниже.' ;;
+        ru:preflight_socket_active) printf 'Служба ssh.socket активна. Изменение конфигурации заблокировано, чтобы не нарушить socket activation.' ;;
+        ru:preflight_socket_unknown) printf 'Не удалось определить состояние ssh.socket. Изменения заблокированы.' ;;
+        ru:preflight_config_invalid) printf 'Текущая конфигурация не проходит проверку sshd -t.' ;;
+        ru:preflight_config_missing) printf 'Файл /etc/ssh/sshd_config отсутствует, небезопасен или является ссылкой.' ;;
+        ru:preflight_dropin_unsafe) printf 'Каталог sshd_config.d имеет небезопасный тип или является символической ссылкой.' ;;
+        ru:preflight_sshd_missing) printf 'Не найден исполняемый файл OpenSSH sshd.' ;;
+        ru:preflight_systemctl_missing) printf 'Не найден systemctl. Состояние ssh.socket проверить невозможно.' ;;
+        ru:preflight_ready) printf 'Проверки пройдены. Можно открыть редактор.' ;;
+        ru:preflight_generic) printf 'Предварительная проверка не пройдена. Файлы не изменялись.' ;;
+        ru:backup_created) printf 'Резервная копия создана.' ;;
+        ru:backup_failed) printf 'Не удалось создать резервную копию.' ;;
+        en:ssh_overview_title) printf 'SSH SECURITY OVERVIEW' ;;
+        en:ssh_keys_title) printf 'USER ACCESS KEYS' ;;
+        en:ssh_hostkeys_title) printf 'SERVER HOST KEYS' ;;
+        en:ssh_backup_title) printf 'SSH BACKUP' ;;
+        en:ssh_editor_title) printf 'SSH CONFIGURATION EDITOR' ;;
+        en:ssh_preflight_title) printf 'SSH READINESS CHECK' ;;
+        en:editor_group_auth) printf 'AUTHENTICATION' ;;
+        en:editor_group_session) printf 'SESSION SETTINGS' ;;
+        en:editor_group_network) printf 'NETWORK SETTINGS' ;;
+        en:editor_option_root) printf 'Root login' ;;
+        en:editor_option_password) printf 'Password authentication' ;;
+        en:editor_option_pubkey) printf 'Public-key authentication' ;;
+        en:editor_option_tries) printf 'Maximum authentication attempts' ;;
+        en:editor_option_grace) printf 'Login grace time' ;;
+        en:editor_option_port) printf 'Change SSH port (disabled)' ;;
+        en:editor_option_cancel) printf 'Cancel' ;;
+        en:editor_prompt_value) printf 'New value' ;;
+        en:editor_prompt_choice) printf 'Select a setting' ;;
+        en:editor_prompt_apply) printf 'Type APPLY to commit the change' ;;
+        en:editor_apply_success) printf 'Setting applied and SSH service reloaded.' ;;
+        en:editor_backup_label) printf 'Backup' ;;
+        en:editor_cancelled) printf 'Cancelled. No changes were made.' ;;
+        en:editor_preflight_blocked) printf 'The editor was not started. Resolve the reason below first.' ;;
+        en:preflight_socket_active) printf 'ssh.socket is active. Editing is blocked to avoid disrupting socket activation.' ;;
+        en:preflight_socket_unknown) printf 'The state of ssh.socket could not be determined. Changes are blocked.' ;;
+        en:preflight_config_invalid) printf 'The current configuration failed sshd -t validation.' ;;
+        en:preflight_config_missing) printf '/etc/ssh/sshd_config is missing, unsafe, or a symlink.' ;;
+        en:preflight_dropin_unsafe) printf 'The sshd_config.d directory has an unsafe type or is a symlink.' ;;
+        en:preflight_sshd_missing) printf 'The OpenSSH sshd executable was not found.' ;;
+        en:preflight_systemctl_missing) printf 'systemctl was not found; ssh.socket state cannot be checked.' ;;
+        en:preflight_ready) printf 'Preflight checks passed. The editor can be opened.' ;;
+        en:preflight_generic) printf 'Preflight failed. No files were changed.' ;;
+        en:backup_created) printf 'Backup created.' ;;
+        en:backup_failed) printf 'Backup creation failed.' ;;
         *) printf '%s' "$key" ;;
     esac
 }
@@ -226,6 +295,25 @@ success() { printf '%b' "${GREEN}[OK]${NC} "; printf '%s\n' "$*"; }
 warning() { printf '%b' "${YELLOW}[WARNING]${NC} "; printf '%s\n' "$*"; }
 error()   { printf '%b' "${RED}[ERROR]${NC} "; printf '%s\n' "$*" >&2; }
 separator(){ printf '%b\n' "$GRAY──────────────────────────────────────────────────────────────$NC"; }
+screen_title() {
+    local title
+    title="$(ui "$1")"
+    printf '\n'
+    printf '%b' "$CYAN"
+    printf '  %s\n' "$title"
+    printf '%b' "$NC"
+    separator
+    printf '\n'
+}
+
+menu_item() {
+    local number="$1" key="$2"
+    printf '%b' "$CYAN"
+    printf '  [%s]' "$number"
+    printf '%b' "$NC"
+    printf '  %s\n' "$(ui "$key")"
+}
+
 
 log_action() {
     [[ -d "$LOG_DIR" ]] || return 0
@@ -285,21 +373,21 @@ initialize() {
     log_action "Started v${SCRIPT_VERSION}"
 }
 
+
 show_header() {
     clear || true
-    local title title_len left right
+    local title
     title="$(ui app_title)"
-    title_len=${#title}
-    left=$(( (66 - title_len) / 2 ))
-    right=$(( 66 - title_len - left ))
-    (( left < 1 )) && left=1
-    (( right < 1 )) && right=1
     printf '%b\n' "$CYAN╔════════════════════════════════════════════════════════════════════╗$NC"
-    printf '%b║%b%*s%s%*s%b║\n' "$CYAN" "$NC" "$left" "" "$title" "$right" "" "$CYAN"
-    printf '%b\n\n' "$CYAN╚════════════════════════════════════════════════════════════════════╝$NC"
-    printf '%b' "$BLUE$(ui os_label):$NC "
+    printf '%b' "$CYAN"
+    printf '║  %s  ║\n' "$title"
+    printf '%b\n' "$CYAN╚════════════════════════════════════════════════════════════════════╝$NC"
+    printf '%b' "$BLUE"
+    printf '%s: ' "$(ui os_label)"
     printf '%s %s\n' "$OS_NAME" "$OS_VERSION"
-    printf '%b' "$GRAY$(ui version_label):$NC "
+    printf '%b' "$GRAY"
+    printf '%s: ' "$(ui version_label)"
+    printf '%b' "$NC"
     printf '%s\n\n' "$SCRIPT_VERSION"
     separator
 }
@@ -371,9 +459,10 @@ audit_localize_text() {
     esac
 }
 
+
 audit_print() {
     local row level label details color badge
-    printf '\n%-7s %-27s %s\n' "$(ui audit_status)" "$(ui audit_check)" "$(ui audit_details)"
+    printf '\n%-7s  %-27s  %s\n' "$(ui audit_status)" "$(ui audit_check)" "$(ui audit_details)"
     separator
     for row in "${AUDIT_ROWS[@]}"; do
         IFS='|' read -r level label details <<< "$row"
@@ -385,14 +474,17 @@ audit_print() {
             FAIL) color="$RED"; badge="[FAIL]" ;;
             *) color="$BLUE"; badge="[INFO]" ;;
         esac
-        printf '%b%-7s%b %-27.27s %s\n' "$color" "$badge" "$NC" "$label" "$details"
+        printf '%b' "$color"
+        printf '%-7s' "$badge"
+        printf '%b' "$NC"
+        printf '  %-27.27s  %s\n' "$label" "$details"
     done
     separator
     printf '%s ' "$(ui audit_summary):"
-    printf '%b%d %s%b | ' "$GREEN" "$AUDIT_OK" "$(ui audit_ok)" "$NC"
-    printf '%b%d %s%b | ' "$YELLOW" "$AUDIT_WARN" "$(ui audit_warnings)" "$NC"
-    printf '%b%d %s%b | ' "$RED" "$AUDIT_FAIL" "$(ui audit_errors)" "$NC"
-    printf '%b%d %s%b\n' "$BLUE" "$AUDIT_INFO" "$(ui audit_info)" "$NC"
+    printf '%b' "$GREEN"; printf '%d %s' "$AUDIT_OK" "$(ui audit_ok)"; printf '%b' "$NC"; printf '  |  '
+    printf '%b' "$YELLOW"; printf '%d %s' "$AUDIT_WARN" "$(ui audit_warnings)"; printf '%b' "$NC"; printf '  |  '
+    printf '%b' "$RED"; printf '%d %s' "$AUDIT_FAIL" "$(ui audit_errors)"; printf '%b' "$NC"; printf '  |  '
+    printf '%b' "$BLUE"; printf '%d %s\n' "$AUDIT_INFO" "$(ui audit_info)"; printf '%b' "$NC"
 }
 
 service_name_ssh() {
