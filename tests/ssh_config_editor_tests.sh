@@ -8,7 +8,7 @@ source "$SCRIPT"
 TEST_ROOT=$(mktemp -d)
 trap 'rm -rf "$TEST_ROOT"' EXIT
 SSH_BACKUP_DIR="$TEST_ROOT"
-assert_true "test backup directory is private" test "$(stat -c '%a' "$SSH_BACKUP_DIR")" = 700
+export SSH_BACKUP_DIR
 
 pass=0
 fail=0
@@ -34,6 +34,7 @@ assert_not_contains() {
  local name="$1" expected="$2" file="$3"
  if grep -Fq -- "$expected" "$file"; then printf 'FAIL: %s\n' "$name"; ((fail+=1)); else printf 'PASS: %s\n' "$name"; ((pass+=1)); fi
 }
+assert_true "test backup directory is private" test "$(stat -c '%a' "$SSH_BACKUP_DIR")" = 700
 
 cfg="$TEST_ROOT/sshd_config"
 printf 'Port 22\nPasswordAuthentication yes\n' > "$cfg"
@@ -696,7 +697,7 @@ if command -v setsid >/dev/null 2>&1; then
         sleep 0.05
     done
     assert_true "transaction reaches final rename after backup creation" test -f "$interrupt_marker"
-    interrupt_backup=$(find "$TEST_ROOT" -maxdepth 1 -type f -name 'transaction-interrupt.conf.backup.*' -print -quit)
+    interrupt_backup=$(find "$SSH_BACKUP_DIR" -maxdepth 1 -type f -name 'transaction-interrupt.conf.backup.*' -print -quit)
     assert_true "backup exists before simulated interruption" test -n "$interrupt_backup" -a -f "$interrupt_backup"
     if [[ -n "$interrupt_backup" ]] && cmp -s -- "$cfg_tx_interrupt_original" "$interrupt_backup"; then
         printf 'PASS: pre-interruption backup matches original bytes\n'; ((pass+=1))
@@ -742,7 +743,7 @@ real_mktemp=$(command -v mktemp)
 cat > "$backup_stub_dir/mktemp" <<EOF
 #!/usr/bin/env bash
 case "\${1:-}" in
-    *.backup.XXXXXX) exit 1 ;;
+    "$SSH_BACKUP_DIR/"*.backup.XXXXXX) exit 1 ;;
     *) exec "$real_mktemp" "\$@" ;;
 esac
 EOF
@@ -811,7 +812,7 @@ assert_contains "symlink target content unchanged" "PasswordAuthentication yes" 
 
 
 # The successful transaction leaves a durable backup with original bytes and mode.
-backup_path=$(find "$TEST_ROOT" -maxdepth 1 -type f -name 'transaction-success.conf.backup.*' -print -quit)
+backup_path=$(find "$SSH_BACKUP_DIR" -maxdepth 1 -type f -name 'transaction-success.conf.backup.*' -print -quit)
 if [[ -n "$backup_path" ]] && grep -q 'PasswordAuthentication yes' "$backup_path"; then
     printf 'PASS: successful transaction keeps original backup\n'; ((pass+=1))
 else
@@ -1412,7 +1413,10 @@ cat > "$reload_mode_bin/systemctl" <<'RELOAD_MODE_SYSTEMCTL'
 #!/usr/bin/env bash
 if [[ "$1" == show ]]; then
     if [[ "${3:-}" == NeedDaemonReload ]]; then
-        printf '%s\n' "${SSH_TEST_NEED_DAEMON_RELOAD:-no}"
+        case "${5:-}" in
+            ssh.socket) printf '%s\n' "${SSH_TEST_SOCKET_NEED_DAEMON_RELOAD:-no}" ;;
+            *) printf '%s\n' "${SSH_TEST_NEED_DAEMON_RELOAD:-no}" ;;
+        esac
     else
         printf 'loaded\n'
     fi
@@ -1432,6 +1436,10 @@ assert_contains "service-only mode uses reload" "reload ssh" "$reload_mode_log"
 SSH_TEST_NEED_DAEMON_RELOAD=yes SSH_RELOAD_MODE_LOG="$reload_mode_log" ssh_config_editor_reload_service ssh active "$reload_mode_bin/systemctl"
 assert_contains "daemon-reload runs when systemd reports stale unit metadata" "daemon-reload " "$reload_mode_log"
 assert_contains "socket service reload follows daemon-reload" "try-reload-or-restart ssh" "$reload_mode_log"
+: > "$reload_mode_log"
+SSH_TEST_SOCKET_NEED_DAEMON_RELOAD=yes SSH_RELOAD_MODE_LOG="$reload_mode_log" ssh_config_editor_reload_service ssh active "$reload_mode_bin/systemctl"
+assert_contains "socket daemon-reload runs when its generated unit is stale" "daemon-reload " "$reload_mode_log"
+assert_contains "socket action runs after socket daemon-reload" "try-reload-or-restart ssh" "$reload_mode_log"
 
 # UTF-8 table regression: Russian labels stay complete and long result text wraps, not truncates.
 LANGUAGE=ru
