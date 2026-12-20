@@ -619,7 +619,7 @@ audit_print_separator() {
 audit_print_row() {
     local level="$1" label="$2" details="$3" terminal_width="$4"
     local LC_CTYPE=C.UTF-8
-    local status_width=7 label_width=32 gap=2 details_width
+    local status_width=7 label_width=38 gap=2 details_width
     local color badge current="" token segment first=yes
     local -a words=()
 
@@ -699,7 +699,7 @@ audit_print() {
     printf '\n'
     audit_print_padded "$(ui audit_status)" 7
     printf '  '
-    audit_print_padded "$(ui audit_check)" 32
+    audit_print_padded "$(ui audit_check)" 38
     printf '  %s\n' "$(ui audit_details)"
     audit_print_separator "$terminal_width"
 
