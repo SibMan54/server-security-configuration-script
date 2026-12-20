@@ -1405,7 +1405,8 @@ ssh_config_match_context_report() {
 
 ssh_config_editor_socket_mode() {
     local systemctl_bin="${1:-systemctl}" preferred_service="${2:-ssh}"
-    local socket_load socket_active socket_sub service_name service_load service_active
+    local socket_load="" socket_active="" socket_sub="" socket_listen="" socket_triggers=""
+    local service_name="" service_load="" service_active="" candidate=""
     local -a candidates=("$preferred_service")
 
     if [[ "$preferred_service" == ssh ]]; then
@@ -1414,45 +1415,83 @@ ssh_config_editor_socket_mode() {
         candidates+=(ssh)
     fi
 
-    SSH_EDITOR_SOCKET_MODE="inactive"
+    SSH_EDITOR_SOCKET_MODE="unknown"
     SSH_EDITOR_SOCKET_SERVICE_STATE=""
+    SSH_EDITOR_SOCKET_DIAGNOSTIC=""
 
-    socket_load=$("$systemctl_bin" show -p LoadState --value ssh.socket 2>/dev/null) || return 1
+    socket_load=$("$systemctl_bin" show -p LoadState --value ssh.socket 2>/dev/null) || {
+        SSH_EDITOR_SOCKET_DIAGNOSTIC="cannot read ssh.socket LoadState"
+        return 1
+    }
     case "$socket_load" in
-        not-found) return 0 ;;
+        not-found)
+            SSH_EDITOR_SOCKET_MODE="inactive"
+            return 0
+            ;;
         loaded) ;;
-        *) return 1 ;;
+        *)
+            SSH_EDITOR_SOCKET_DIAGNOSTIC="ssh.socket LoadState=${socket_load:-<empty>}"
+            return 1
+            ;;
     esac
 
-    socket_active=$("$systemctl_bin" show -p ActiveState --value ssh.socket 2>/dev/null) || return 1
+    socket_active=$("$systemctl_bin" show -p ActiveState --value ssh.socket 2>/dev/null) || {
+        SSH_EDITOR_SOCKET_DIAGNOSTIC="cannot read ssh.socket ActiveState"
+        return 1
+    }
     case "$socket_active" in
-        inactive) return 0 ;;
+        inactive)
+            SSH_EDITOR_SOCKET_MODE="inactive"
+            return 0
+            ;;
         active) ;;
-        *) return 1 ;;
+        *)
+            SSH_EDITOR_SOCKET_DIAGNOSTIC="ssh.socket ActiveState=${socket_active:-<empty>}"
+            return 1
+            ;;
     esac
 
-    socket_sub=$("$systemctl_bin" show -p SubState --value ssh.socket 2>/dev/null) || return 1
-    [[ "$socket_sub" == listening ]] || return 1
+    # ActiveState=active is the primary runtime signal. Do not require the
+    # SubState string to be exactly "listening": inspect Listen as well, because
+    # systemd may report different active substates for a socket unit.
+    socket_sub=$("$systemctl_bin" show -p SubState --value ssh.socket 2>/dev/null) || socket_sub=""
+    socket_listen=$("$systemctl_bin" show -p Listen --value ssh.socket 2>/dev/null) || socket_listen=""
+    if [[ -z "$socket_listen" && "$socket_sub" != listening && "$socket_sub" != running ]]; then
+        SSH_EDITOR_SOCKET_DIAGNOSTIC="ssh.socket active but no listener confirmed (SubState=${socket_sub:-<empty>}; Listen=<empty>)"
+        return 1
+    fi
 
+    socket_triggers=$("$systemctl_bin" show -p Triggers --value ssh.socket 2>/dev/null) || socket_triggers=""
     service_name=""
     for candidate in "${candidates[@]}"; do
-        service_load=$("$systemctl_bin" show -p LoadState --value "${candidate}.service" 2>/dev/null) || return 1
+        service_load=$("$systemctl_bin" show -p LoadState --value "${candidate}.service" 2>/dev/null) || service_load=""
         if [[ "$service_load" == loaded ]]; then
             service_name="$candidate"
             break
         fi
     done
-    [[ -n "$service_name" ]] || return 1
 
-    service_active=$("$systemctl_bin" show -p ActiveState --value "${service_name}.service" 2>/dev/null) || return 1
+    if [[ -z "$service_name" ]]; then
+        SSH_EDITOR_SOCKET_DIAGNOSTIC="ssh.socket active (SubState=${socket_sub:-<empty>}; Listen=${socket_listen:-<empty>}; Triggers=${socket_triggers:-<empty>}) but ssh.service/sshd.service is not loaded"
+        return 1
+    fi
+
+    service_active=$("$systemctl_bin" show -p ActiveState --value "${service_name}.service" 2>/dev/null) || {
+        SSH_EDITOR_SOCKET_DIAGNOSTIC="cannot read ${service_name}.service ActiveState"
+        return 1
+    }
     case "$service_active" in
-        active|inactive) ;;
-        *) return 1 ;;
+        active|inactive|activating)
+            SSH_EDITOR_SOCKET_MODE="active"
+            SSH_EDITOR_SOCKET_SERVICE_STATE="$service_active"
+            SSH_EDITOR_SOCKET_DIAGNOSTIC="ssh.socket=active; SubState=${socket_sub:-<empty>}; Listen=${socket_listen:-<empty>}; Triggers=${socket_triggers:-${service_name}.service}; ${service_name}.service=${service_active}"
+            return 0
+            ;;
+        *)
+            SSH_EDITOR_SOCKET_DIAGNOSTIC="${service_name}.service ActiveState=${service_active:-<empty>} while ssh.socket is active"
+            return 1
+            ;;
     esac
-
-    SSH_EDITOR_SOCKET_MODE="active"
-    SSH_EDITOR_SOCKET_SERVICE_STATE="$service_active"
-    return 0
 }
 
 ssh_config_editor_reload_service() {
@@ -2469,6 +2508,9 @@ ssh_editor_interactive() {
     screen_title ssh_preflight_title
     if ! ssh_config_editor_preflight "$config" "$dropins" "$sshd_bin"; then
         error "$(ui "${SSH_EDITOR_PREFLIGHT_REASON:-preflight_generic}")"
+        if [[ -n "${SSH_EDITOR_SOCKET_DIAGNOSTIC:-}" ]]; then
+            info "systemd: $SSH_EDITOR_SOCKET_DIAGNOSTIC"
+        fi
         info "$(ui editor_preflight_blocked)"
         info "$(ui editor_no_changes)"
         pause_menu; return
