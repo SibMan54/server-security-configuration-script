@@ -757,10 +757,12 @@ mkdir -p "$backup_stub_dir"
 cat > "$backup_stub_dir/date" <<'BACKUP_DATE_FAILURE'
 #!/usr/bin/env bash
 exit 1
-BACKUP_DATE_FAILUREchmod 700 "$backup_stub_dir/date"
+BACKUP_DATE_FAILURE
+chmod 700 "$backup_stub_dir/date"
+backup_fail_saved_path="$PATH"
 PATH="$backup_stub_dir:$PATH"
 assert_false "transaction aborts when backup creation fails" ssh_config_editor_transaction "$cfg_tx_backup_fail" PasswordAuthentication no validator_accept
-PATH="${PATH#"$backup_stub_dir:"}"
+PATH="$backup_fail_saved_path"
 assert_true "backup failure leaves source bytes unchanged" test "$(sha256sum "$cfg_tx_backup_fail")" = "$backup_fail_before"
 if ! compgen -G "$cfg_tx_backup_fail.candidate.*" >/dev/null; then
     printf 'PASS: backup failure cleans candidate\n'; ((pass+=1))
@@ -1485,8 +1487,7 @@ timestamp_stub_dir="$TEST_ROOT/timestamp-date-bin"
 mkdir -p "$timestamp_stub_dir"
 cat > "$timestamp_stub_dir/date" <<'FIXED_BACKUP_DATE'
 #!/usr/bin/env bash
-printf '2026-12-21_23-59-59
-'
+printf '%s\n' '2026-12-21_23-59-59'
 FIXED_BACKUP_DATE
 chmod 700 "$timestamp_stub_dir/date"
 timestamp_saved_path="$PATH"
