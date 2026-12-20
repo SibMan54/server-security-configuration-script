@@ -1559,11 +1559,16 @@ ssh_config_editor_socket_mode() {
 
 ssh_config_editor_reload_service() {
     local service_name="$1" socket_mode="${2:-inactive}" systemctl_bin="${3:-systemctl}"
-    local daemon_reload_state=""
-    daemon_reload_state=$("$systemctl_bin" show -p NeedDaemonReload --value "${service_name}.service" 2>/dev/null) || daemon_reload_state=""
-    if [[ "$daemon_reload_state" == yes ]]; then
+    local service_daemon_reload="" socket_daemon_reload=""
+
+    service_daemon_reload=$("$systemctl_bin" show -p NeedDaemonReload --value "${service_name}.service" 2>/dev/null) || service_daemon_reload=""
+    if [[ "$socket_mode" == active ]]; then
+        socket_daemon_reload=$("$systemctl_bin" show -p NeedDaemonReload --value ssh.socket 2>/dev/null) || socket_daemon_reload=""
+    fi
+    if [[ "$service_daemon_reload" == yes || "$socket_daemon_reload" == yes ]]; then
         "$systemctl_bin" daemon-reload || return 1
     fi
+
     if [[ "$socket_mode" == active ]]; then
         "$systemctl_bin" try-reload-or-restart "$service_name"
     elif [[ "$socket_mode" == inactive ]]; then
