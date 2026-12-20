@@ -993,9 +993,9 @@ ssh_config_reserve_timestamped_path() {
     # O_EXCL-style creation via noclobber prevents collisions without opaque random suffixes.
     while (( sequence < 1000 )); do
         if (( sequence == 0 )); then
-            name="\${prefix}\${timestamp}\${suffix}"
+            name="$prefix$timestamp\${suffix}"
         else
-            name="\${prefix}\${timestamp}-\${sequence}\${suffix}"
+            name="$prefix$timestamp-$sequence\${suffix}"
         fi
         path="$directory/$name"
         if ( set -o noclobber; : > "$path" ) 2>/dev/null; then
@@ -1719,7 +1719,7 @@ ssh_config_rewrite_directive() {
     [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*$ ]] || return 1
     [[ "$value" =~ ^[A-Za-z0-9-]+$ ]] || return 1
 
-    temp=$(mktemp "\${config}.tmp.XXXXXX") || return 1
+    temp=$(mktemp "$config.tmp.XXXXXX") || return 1
     if awk -v key="$key" -v val="$value" '
         {
             lines[NR]=$0
