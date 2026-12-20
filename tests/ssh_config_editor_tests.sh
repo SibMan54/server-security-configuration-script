@@ -7,6 +7,8 @@ source "$SCRIPT"
 
 TEST_ROOT=$(mktemp -d)
 trap 'rm -rf "$TEST_ROOT"' EXIT
+SSH_BACKUP_DIR="$TEST_ROOT"
+assert_true "test backup directory is private" test "$(stat -c '%a' "$SSH_BACKUP_DIR")" = 700
 
 pass=0
 fail=0
@@ -1000,6 +1002,54 @@ OPENSSH_PORT
     assert_true "post-apply validation failure retains backup" test -f "$finalize_invalid_backup"
     assert_true "restored config passes real sshd validation" ssh_config_validate_openssh_candidate "$finalize_invalid" "$(command -v sshd)"
 
+
+    # End-to-end global SSH Editor path: MaxAuthTries=4 must be in the committed file
+    # and confirmed by sshd -T before the apply transaction may report success.
+    maxauth_config="$finalize_root/maxauthtries.conf"
+    maxauth_backup_expected="$finalize_root/maxauthtries-original.conf"
+    cp -a -- "$openssh_root/valid.conf" "$maxauth_config"
+    cp -a -- "$maxauth_config" "$maxauth_backup_expected"
+    maxauth_bin="$finalize_root/maxauth-bin"
+    mkdir -p "$maxauth_bin"
+    cat > "$maxauth_bin/systemctl" <<'MAXAUTH_SYSTEMCTL'
+#!/usr/bin/env bash
+case "$1" in
+    show)
+        if [[ "${3:-}" == NeedDaemonReload ]]; then printf 'no\\n'; else printf 'loaded\\n'; fi
+        ;;
+    reload|try-reload-or-restart|daemon-reload) exit 0 ;;
+    *) exit 1 ;;
+esac
+MAXAUTH_SYSTEMCTL
+    chmod 700 "$maxauth_bin/systemctl"
+    SSH_EDITOR_CONFIG_PATH="$maxauth_config"
+    SSH_EDITOR_TREE_FINGERPRINT=$(_ssh_config_tree_fingerprint "$maxauth_config")
+    SSH_EDITOR_PENDING_DIRECTIVE=MaxAuthTries
+    SSH_EDITOR_PENDING_VALUE=4
+    SSH_EDITOR_KEY_CONFIRMED=no
+    SSH_EDITOR_ADMIN_CONFIRMED=no
+    SSH_EDITOR_FIREWALL_CONFIRMED=no
+    SSH_EDITOR_SSHD_BIN="$(command -v sshd)"
+    SSH_EDITOR_ADMIN_USER=""
+    SSH_EDITOR_APPLY_SOCKET_MODE=inactive
+    maxauth_before=$(_ssh_config_file_fingerprint "$maxauth_config")
+    PATH="$maxauth_bin:$PATH" assert_true "MaxAuthTries=4 transaction applies successfully" \
+        ssh_config_editor_apply_transaction "$maxauth_config" MaxAuthTries 4 ssh_config_editor_pending_validator "$maxauth_before" ssh_config_editor_stage_global_override MaxAuthTries 4
+    assert_contains "MaxAuthTries=4 is persisted in managed block" "MaxAuthTries 4" "$maxauth_config"
+    assert_true "sshd -T confirms effective MaxAuthTries=4" ssh_config_validate_openssh_setting "$maxauth_config" MaxAuthTries 4 "$(command -v sshd)"
+    assert_true "MaxAuthTries transaction keeps original backup in central dir" test -n "$SSH_CONFIG_LAST_BACKUP" -a -f "$SSH_CONFIG_LAST_BACKUP"
+    assert_true "MaxAuthTries backup is outside /etc/ssh config directory" test "$(dirname "$SSH_CONFIG_LAST_BACKUP")" = "$SSH_BACKUP_DIR"
+
+    # A mismatch between the committed file and requested effective value must roll back.
+    maxauth_mismatch="$finalize_root/maxauthtries-mismatch.conf"
+    maxauth_mismatch_backup="$finalize_root/maxauthtries-mismatch.backup"
+    cp -a -- "$openssh_root/valid.conf" "$maxauth_mismatch"
+    cp -a -- "$maxauth_mismatch" "$maxauth_mismatch_backup"
+    maxauth_mismatch_applied=$(_ssh_config_file_fingerprint "$maxauth_mismatch")
+    assert_status 1 "effective-value mismatch is reported as an apply failure" \
+        ssh_config_editor_finalize_apply "$maxauth_mismatch" "$maxauth_mismatch_backup" "$(command -v sshd)" "$maxauth_mismatch_applied" MaxAuthTries 4
+    assert_true "effective-value mismatch restores exact original file" cmp -s "$maxauth_mismatch" "$maxauth_mismatch_backup"
+
     # Reload failure: first reload fails, rollback restores the original file, second reload succeeds.
     finalize_reload="$finalize_root/reload-failure.conf"
     finalize_reload_backup="$finalize_root/reload-failure.backup"
@@ -1360,7 +1410,15 @@ reload_mode_bin="$TEST_ROOT/reload-mode-bin"
 mkdir -p "$reload_mode_bin"
 cat > "$reload_mode_bin/systemctl" <<'RELOAD_MODE_SYSTEMCTL'
 #!/usr/bin/env bash
-printf '%s %s\\n' "$1" "${2:-}" >> "$SSH_RELOAD_MODE_LOG"
+if [[ "$1" == show ]]; then
+    if [[ "${3:-}" == NeedDaemonReload ]]; then
+        printf '%s\n' "${SSH_TEST_NEED_DAEMON_RELOAD:-no}"
+    else
+        printf 'loaded\n'
+    fi
+    exit 0
+fi
+printf '%s %s\n' "$1" "${2:-}" >> "$SSH_RELOAD_MODE_LOG"
 exit 0
 RELOAD_MODE_SYSTEMCTL
 chmod 700 "$reload_mode_bin/systemctl"
@@ -1370,6 +1428,10 @@ assert_contains "socket activation uses try-reload-or-restart" "try-reload-or-re
 : > "$reload_mode_log"
 SSH_RELOAD_MODE_LOG="$reload_mode_log" ssh_config_editor_reload_service ssh inactive "$reload_mode_bin/systemctl"
 assert_contains "service-only mode uses reload" "reload ssh" "$reload_mode_log"
+: > "$reload_mode_log"
+SSH_TEST_NEED_DAEMON_RELOAD=yes SSH_RELOAD_MODE_LOG="$reload_mode_log" ssh_config_editor_reload_service ssh active "$reload_mode_bin/systemctl"
+assert_contains "daemon-reload runs when systemd reports stale unit metadata" "daemon-reload " "$reload_mode_log"
+assert_contains "socket service reload follows daemon-reload" "try-reload-or-restart ssh" "$reload_mode_log"
 
 # UTF-8 table regression: Russian labels stay complete and long result text wraps, not truncates.
 LANGUAGE=ru
@@ -1380,6 +1442,22 @@ assert_contains "audit result heading is printed" "РЕЗУЛЬТАТ" "$TEST_RO
 assert_contains "long audit result wraps without losing trailing text" "displayed" "$TEST_ROOT/audit-table.txt"
 assert_not_contains "audit table does not print escaped newline sequences" '\\n' "$TEST_ROOT/audit-table.txt"
 
+# Backups live in a single private directory. Symlink destinations must be refused.
+backup_helper_dir="$TEST_ROOT/private-backups"
+assert_true "backup helper creates private directory" ssh_config_prepare_backup_dir "$backup_helper_dir"
+assert_true "backup helper creates mode-700 directory" test "$(stat -c '%a' "$backup_helper_dir")" = 700
+assert_true "backup helper directory owner is current user" test "$(stat -c '%u' "$backup_helper_dir")" = "$EUID"
+backup_helper_link="$TEST_ROOT/backup-link"
+ln -s "$backup_helper_dir" "$backup_helper_link"
+assert_false "backup helper refuses symlink directory" ssh_config_prepare_backup_dir "$backup_helper_link"
+
+
+
+# SSH Editor rows use a stable, aligned label/value separator and never show raw diff markers.
+ssh_editor_print_setting "MaxAuthTries" "4" > "$TEST_ROOT/ssh-editor-setting.txt"
+assert_contains "SSH editor value renderer aligns with colon separator" "MaxAuthTries" "$TEST_ROOT/ssh-editor-setting.txt"
+assert_contains "SSH editor renderer prints clean value" ": 4" "$TEST_ROOT/ssh-editor-setting.txt"
+assert_not_contains "SSH editor renderer does not print diff markers" "@@" "$TEST_ROOT/ssh-editor-setting.txt"
 
 # Root access policy: prohibit-password also requires a confirmed alternate admin.
 root_prohibit_candidate="$openssh_root/root-prohibit.conf"
@@ -1409,7 +1487,7 @@ assert_false "transaction aborts when Include tree changes after candidate valid
     ssh_config_editor_transaction "$include_race_config" PasswordAuthentication no validator_mutates_include
 assert_true "Include-tree race leaves main config unchanged" test "$(sha256sum "$include_race_config")" = "$include_race_before"
 assert_contains "Include-tree race preserves external drop-in edit" "MaxAuthTries 4" "$include_race_dropin"
-assert_false "Include-tree race does not commit a backup" compgen -G "$include_race_config.backup.*"
+assert_false "Include-tree race does not commit a backup" compgen -G "$SSH_BACKUP_DIR/sshd_config.backup.*"
 
 # TERM while reloading is deferred until the apply transaction finishes.
 signal_root="$openssh_root/signal-defer"
@@ -1465,7 +1543,7 @@ cat "$signal_root/signal-process.log"
 printf 'SIGNAL TEST SUBPROCESS LOG END\\n'
 assert_true "TERM is processed after finalization with exit 130" test "$signal_status" -eq 130
 assert_contains "deferred signal leaves new setting applied" "PasswordAuthentication no" "$signal_config"
-assert_true "deferred signal preserves original backup" test -f "$(find "$signal_root" -maxdepth 1 -name "sshd_config.backup.*" -type f -print -quit)"
+assert_true "deferred signal preserves original backup" test -f "$(find "$SSH_BACKUP_DIR" -maxdepth 1 -name "sshd_config.backup.*" -type f -print -quit)"
 assert_true "deferred signal releases editor lock on process exit" flock -n "$signal_config.lock" true
 
 printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
