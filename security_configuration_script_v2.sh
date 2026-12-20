@@ -348,6 +348,10 @@ ui() {
         en:preflight_socket_mode) printf 'Socket-activated SSH detected. The listening port will remain unchanged; supported security settings can be edited.' ;;
         ru:preflight_socket_unavailable) printf 'Сокет SSH активен, но состояние ssh.service или прослушивания не удалось подтвердить.' ;;
         en:preflight_socket_unavailable) printf 'SSH socket is active, but the ssh.service or listening state could not be verified.' ;;
+        ru:preflight_socket_service_active) printf 'Служба SSH уже запущена: после сохранения она будет перечитана.' ;;
+        en:preflight_socket_service_active) printf 'SSH service is already running; it will be reloaded after the change.' ;;
+        ru:preflight_socket_service_inactive) printf 'Служба SSH сейчас не запущена: она не будет запущена принудительно, новые настройки применятся при следующем подключении.' ;;
+        en:preflight_socket_service_inactive) printf 'SSH service is not running; it will not be started manually. New settings will be read on the next connection.' ;;
         ru:preflight_socket_reload) printf 'При активном сокете служба будет перезагружена только если уже запущена. Если она неактивна, новые настройки вступят в силу при следующем подключении.' ;;
         en:preflight_socket_reload) printf 'With socket activation, a running service is reloaded; if inactive, the new settings are read on the next connection.' ;;
         *) printf '%s' "$key" ;;
@@ -556,7 +560,7 @@ audit_localize_text() {
         "Active (ssh)") printf 'Активна (ssh)' ;;
         "Active") printf 'Активен' ;;
         "Inactive (ssh)") printf 'Не активна (ssh)' ;;
-        "Not enabled") printf 'Не включён' ;;
+
         "UFW not installed") printf 'UFW не установлен' ;;
         "Status: active") printf 'Статус: активен' ;;
         "Status: inactive") printf 'Статус: не активен' ;;
@@ -1408,7 +1412,6 @@ ssh_config_editor_socket_mode() {
 
     SSH_EDITOR_SOCKET_MODE="inactive"
     SSH_EDITOR_SOCKET_SERVICE_STATE=""
-    SSH_EDITOR_SOCKET_SERVICE_NAME=""
 
     socket_load=$("$systemctl_bin" show -p LoadState --value ssh.socket 2>/dev/null) || return 1
     case "$socket_load" in
@@ -1445,7 +1448,6 @@ ssh_config_editor_socket_mode() {
 
     SSH_EDITOR_SOCKET_MODE="active"
     SSH_EDITOR_SOCKET_SERVICE_STATE="$service_active"
-    SSH_EDITOR_SOCKET_SERVICE_NAME="$service_name"
     return 0
 }
 
@@ -2420,7 +2422,11 @@ ssh_editor_interactive() {
     SSH_EDITOR_APPLY_SOCKET_MODE="$SSH_EDITOR_SOCKET_MODE"
     if [[ "$SSH_EDITOR_SOCKET_MODE" == active ]]; then
         info "$(ui preflight_socket_mode)"
-        info "$(ui preflight_socket_reload)"
+        if [[ "$SSH_EDITOR_SOCKET_SERVICE_STATE" == active ]]; then
+            info "$(ui preflight_socket_service_active)"
+        else
+            info "$(ui preflight_socket_service_inactive)"
+        fi
     fi
 
     if ! ssh_config_editor_supported "$config" "$dropins"; then
