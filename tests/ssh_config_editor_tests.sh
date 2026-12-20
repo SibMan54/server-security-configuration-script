@@ -867,10 +867,10 @@ case "$property:$unit" in
         fi
         ;;
     SubState:ssh.socket)
-        if [[ "${SSH_TEST_SOCKET_STATE:-${SSH_TEST_SOCKET_ACTIVE:-no}}" == active ]]; then
-            printf 'listening\n'
-        elif [[ -n "${SSH_TEST_SOCKET_SUBSTATE:-}" ]]; then
+        if [[ -n "${SSH_TEST_SOCKET_SUBSTATE:-}" ]]; then
             printf '%s\n' "$SSH_TEST_SOCKET_SUBSTATE"
+        elif [[ "${SSH_TEST_SOCKET_STATE:-${SSH_TEST_SOCKET_ACTIVE:-no}}" == active ]]; then
+            printf 'listening\n'
         else
             printf 'dead\n'
         fi
