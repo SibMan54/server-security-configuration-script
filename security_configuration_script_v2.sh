@@ -354,6 +354,10 @@ ui() {
         en:preflight_socket_service_inactive) printf 'SSH service is not running; it will not be started manually. New settings will be read on the next connection.' ;;
         ru:preflight_socket_reload) printf 'При активном сокете служба будет перезагружена только если уже запущена. Если она неактивна, новые настройки вступят в силу при следующем подключении.' ;;
         en:preflight_socket_reload) printf 'With socket activation, a running service is reloaded; if inactive, the new settings are read on the next connection.' ;;
+        ru:preflight_runtime_dir_unsafe) printf 'Каталог /run или /run/sshd имеет небезопасные права, владельца или тип. Изменения заблокированы.' ;;
+        en:preflight_runtime_dir_unsafe) printf '/run or /run/sshd has unsafe permissions, ownership, or type. Changes are blocked.' ;;
+        ru:preflight_runtime_dir_created) printf 'Для проверки OpenSSH создан отсутствовавший runtime-каталог /run/sshd (права 0755).' ;;
+        en:preflight_runtime_dir_created) printf 'Created the missing OpenSSH runtime directory /run/sshd (mode 0755) for validation.' ;;
         *) printf '%s' "$key" ;;
     esac
 }
@@ -1462,12 +1466,50 @@ ssh_config_editor_reload_service() {
     fi
 }
 
+ssh_config_editor_ensure_runtime_dir() {
+    local runtime_root="${1:-/run}" runtime_dir owner mode group_id
+    SSH_EDITOR_RUNTIME_DIR_CREATED=no
+
+    [[ -d "$runtime_root" && ! -L "$runtime_root" ]] || return 1
+    owner=$(stat -c '%u' -- "$runtime_root" 2>/dev/null) || return 1
+    [[ "$owner" == "$EUID" ]] || return 1
+    mode=$(stat -c '%a' -- "$runtime_root" 2>/dev/null) || return 1
+    [[ "$mode" =~ ^[0-7]{3,4}$ ]] || return 1
+    (( (8#$mode & 0022) == 0 )) || return 1
+
+    runtime_dir="${runtime_root%/}/sshd"
+    [[ -n "$runtime_dir" ]] || runtime_dir="/sshd"
+    [[ ! -L "$runtime_dir" ]] || return 1
+    if [[ -e "$runtime_dir" ]]; then
+        [[ -d "$runtime_dir" ]] || return 1
+        owner=$(stat -c '%u' -- "$runtime_dir" 2>/dev/null) || return 1
+        [[ "$owner" == "$EUID" ]] || return 1
+        mode=$(stat -c '%a' -- "$runtime_dir" 2>/dev/null) || return 1
+        [[ "$mode" =~ ^[0-7]{3,4}$ ]] || return 1
+        (( (8#$mode & 0022) == 0 )) || return 1
+        return 0
+    fi
+
+    group_id=$(id -g) || return 1
+    install -d -o "$EUID" -g "$group_id" -m 0755 -- "$runtime_dir" || return 1
+    [[ -d "$runtime_dir" && ! -L "$runtime_dir" ]] || return 1
+    owner=$(stat -c '%u' -- "$runtime_dir" 2>/dev/null) || return 1
+    [[ "$owner" == "$EUID" ]] || return 1
+    mode=$(stat -c '%a' -- "$runtime_dir" 2>/dev/null) || return 1
+    [[ "$mode" =~ ^[0-7]{3,4}$ ]] || return 1
+    (( (8#$mode & 0022) == 0 )) || return 1
+    SSH_EDITOR_RUNTIME_DIR_CREATED=yes
+    return 0
+}
+
 ssh_config_editor_preflight() {
     local config="$1" dropin_dir="$2" sshd_bin="${3:-sshd}" systemctl_bin="${4:-systemctl}"
+    local runtime_root="${5:-${SSH_EDITOR_RUNTIME_ROOT:-/run}}" sshd_test_output=""
 
     SSH_EDITOR_PREFLIGHT_REASON="preflight_generic"
     SSH_EDITOR_SOCKET_MODE="unknown"
     SSH_EDITOR_SOCKET_SERVICE_STATE=""
+    SSH_EDITOR_RUNTIME_DIR_CREATED=no
 
     if [[ ! -f "$config" || -L "$config" ]]; then
         SSH_EDITOR_PREFLIGHT_REASON="preflight_config_missing"
@@ -1485,10 +1527,23 @@ ssh_config_editor_preflight() {
         SSH_EDITOR_PREFLIGHT_REASON="preflight_systemctl_missing"
         return 1
     fi
-    if ! "$sshd_bin" -t -f "$config" >/dev/null 2>&1; then
-        SSH_EDITOR_PREFLIGHT_REASON="preflight_config_invalid"
-        return 1
+
+    if ! sshd_test_output=$("$sshd_bin" -t -f "$config" 2>&1); then
+        if [[ "$sshd_test_output" == *'Missing privilege separation directory: /run/sshd'* ]]; then
+            if ! ssh_config_editor_ensure_runtime_dir "$runtime_root"; then
+                SSH_EDITOR_PREFLIGHT_REASON="preflight_runtime_dir_unsafe"
+                return 1
+            fi
+            if ! "$sshd_bin" -t -f "$config" >/dev/null 2>&1; then
+                SSH_EDITOR_PREFLIGHT_REASON="preflight_config_invalid"
+                return 1
+            fi
+        else
+            SSH_EDITOR_PREFLIGHT_REASON="preflight_config_invalid"
+            return 1
+        fi
     fi
+
     if ! ssh_config_editor_socket_mode "$systemctl_bin" ssh; then
         SSH_EDITOR_PREFLIGHT_REASON="preflight_socket_unavailable"
         SSH_EDITOR_SOCKET_MODE="unknown"
@@ -2418,6 +2473,9 @@ ssh_editor_interactive() {
         pause_menu; return
     fi
     success "$(ui preflight_ready)"
+    if [[ "$SSH_EDITOR_RUNTIME_DIR_CREATED" == yes ]]; then
+        info "$(ui preflight_runtime_dir_created)"
+    fi
     SSH_EDITOR_APPLY_SOCKET_MODE="$SSH_EDITOR_SOCKET_MODE"
     if [[ "$SSH_EDITOR_SOCKET_MODE" == active ]]; then
         info "$(ui preflight_socket_mode)"
