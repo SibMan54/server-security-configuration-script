@@ -855,37 +855,37 @@ property="${3:-}"
 unit="${5:-}"
 case "$property:$unit" in
     LoadState:ssh.socket)
-        printf '%s\\n' "${SSH_TEST_SOCKET_LOAD_STATE:-loaded}"
+        printf '%s\n' "${SSH_TEST_SOCKET_LOAD_STATE:-loaded}"
         ;;
     ActiveState:ssh.socket)
         if [[ -n "${SSH_TEST_SOCKET_STATE:-}" ]]; then
-            printf '%s\\n' "$SSH_TEST_SOCKET_STATE"
+            printf '%s\n' "$SSH_TEST_SOCKET_STATE"
         elif [[ "${SSH_TEST_SOCKET_ACTIVE:-no}" == yes ]]; then
-            printf 'active\\n'
+            printf 'active\n'
         else
-            printf 'inactive\\n'
+            printf 'inactive\n'
         fi
         ;;
     SubState:ssh.socket)
         if [[ "${SSH_TEST_SOCKET_STATE:-${SSH_TEST_SOCKET_ACTIVE:-no}}" == active ]]; then
-            printf 'listening\\n'
+            printf 'listening\n'
         elif [[ -n "${SSH_TEST_SOCKET_SUBSTATE:-}" ]]; then
-            printf '%s\\n' "$SSH_TEST_SOCKET_SUBSTATE"
+            printf '%s\n' "$SSH_TEST_SOCKET_SUBSTATE"
         else
-            printf 'dead\\n'
+            printf 'dead\n'
         fi
         ;;
     LoadState:ssh.service)
-        printf '%s\\n' "${SSH_TEST_SSH_SERVICE_LOAD_STATE:-loaded}"
+        printf '%s\n' "${SSH_TEST_SSH_SERVICE_LOAD_STATE:-loaded}"
         ;;
     ActiveState:ssh.service)
-        printf '%s\\n' "${SSH_TEST_SSH_SERVICE_STATE:-inactive}"
+        printf '%s\n' "${SSH_TEST_SSH_SERVICE_STATE:-inactive}"
         ;;
     LoadState:sshd.service)
-        printf '%s\\n' "${SSH_TEST_SSHD_SERVICE_LOAD_STATE:-not-found}"
+        printf '%s\n' "${SSH_TEST_SSHD_SERVICE_LOAD_STATE:-not-found}"
         ;;
     ActiveState:sshd.service)
-        printf '%s\\n' "${SSH_TEST_SSHD_SERVICE_STATE:-inactive}"
+        printf '%s\n' "${SSH_TEST_SSHD_SERVICE_STATE:-inactive}"
         ;;
     *) exit 1 ;;
 esac
@@ -1289,6 +1289,12 @@ assert_false "shared preflight blocks unknown ssh.socket state" \
     env SSH_TEST_SOCKET_STATE=unknown bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
 assert_false "shared preflight blocks unreadable ssh.socket state" \
     env SSH_TEST_SYSTEMCTL_ERROR=yes bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+
+assert_false "shared preflight rejects active ssh.socket with unknown substate" \
+    env SSH_TEST_SOCKET_STATE=active SSH_TEST_SOCKET_SUBSTATE=failed PATH="$guard_bin:$PATH" bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_true "shared preflight restores service-only mode after inactive socket" \
+    env SSH_TEST_SOCKET_STATE=inactive PATH="$guard_bin:$PATH" bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5" && [[ "$SSH_EDITOR_SOCKET_MODE" == inactive ]]' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+
 assert_false "shared preflight rejects invalid SSH config" \
     ssh_config_editor_preflight "$openssh_root/invalid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
 
