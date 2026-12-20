@@ -36,6 +36,7 @@ assert_not_contains() {
 }
 assert_true "test backup directory is private" test "$(stat -c '%a' "$SSH_BACKUP_DIR")" = 700
 
+
 cfg="$TEST_ROOT/sshd_config"
 printf 'Port 22\nPasswordAuthentication yes\n' > "$cfg"
 assert_true "rewrite existing directive succeeds" ssh_config_rewrite_directive "$cfg" PasswordAuthentication no
