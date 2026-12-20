@@ -1456,10 +1456,19 @@ ssh_config_editor_socket_mode() {
     # systemd may report different active substates for a socket unit.
     socket_sub=$("$systemctl_bin" show -p SubState --value ssh.socket 2>/dev/null) || socket_sub=""
     socket_listen=$("$systemctl_bin" show -p Listen --value ssh.socket 2>/dev/null) || socket_listen=""
-    if [[ -z "$socket_listen" && "$socket_sub" != listening && "$socket_sub" != running ]]; then
-        SSH_EDITOR_SOCKET_DIAGNOSTIC="ssh.socket active but no listener confirmed (SubState=${socket_sub:-<empty>}; Listen=<empty>)"
-        return 1
-    fi
+    case "$socket_sub" in
+        listening|running) ;;
+        failed|dead|inactive|stop-sigterm|stop-sigkill|stop-post)
+            SSH_EDITOR_SOCKET_DIAGNOSTIC="ssh.socket ActiveState=active but SubState=$socket_sub (Listen=${socket_listen:-<empty>})"
+            return 1
+            ;;
+        *)
+            if [[ -z "$socket_listen" ]]; then
+                SSH_EDITOR_SOCKET_DIAGNOSTIC="ssh.socket active but no listener confirmed (SubState=${socket_sub:-<empty>}; Listen=<empty>)"
+                return 1
+            fi
+            ;;
+    esac
 
     socket_triggers=$("$systemctl_bin" show -p Triggers --value ssh.socket 2>/dev/null) || socket_triggers=""
     service_name=""
