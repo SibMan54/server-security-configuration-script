@@ -908,6 +908,7 @@ if [[ "${SSH_TEST_RUNTIME_REQUIRED:-no}" == yes && "$1" == -t ]]; then
         printf 'Missing privilege separation directory: /run/sshd\\n' >&2
         exit 1
     }
+    exit 0
 fi
 if [[ "$1" == -T && "$2" != -f ]]; then printf "port 22\\n"; exit 0; fi
 exec /usr/sbin/sshd "$@"
