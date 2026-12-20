@@ -902,7 +902,14 @@ GUARD_UFW
     chmod 700 "$guard_bin/systemctl" "$guard_bin/ufw"
     cat > "$guard_bin/sshd" <<'GUARD_SSHD'
 #!/usr/bin/env bash
-if [[ "$1" == -T && "$2" != -f ]]; then printf "port 22\n"; exit 0; fi
+if [[ "${SSH_TEST_RUNTIME_REQUIRED:-no}" == yes && "$1" == -t ]]; then
+    runtime_root="${SSH_TEST_RUNTIME_ROOT:-/run}"
+    [[ -d "$runtime_root/sshd" ]] || {
+        printf 'Missing privilege separation directory: /run/sshd\\n' >&2
+        exit 1
+    }
+fi
+if [[ "$1" == -T && "$2" != -f ]]; then printf "port 22\\n"; exit 0; fi
 exec /usr/sbin/sshd "$@"
 GUARD_SSHD
     chmod 700 "$guard_bin/sshd"
@@ -1297,6 +1304,42 @@ assert_true "shared preflight restores service-only mode after inactive socket" 
 
 assert_false "shared preflight rejects invalid SSH config" \
     ssh_config_editor_preflight "$openssh_root/invalid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+
+# Ubuntu 24.04 socket activation may leave /run/sshd absent until ssh.service starts.
+runtime_root_test="$TEST_ROOT/runtime-root"
+mkdir -m 700 "$runtime_root_test"
+assert_true "runtime helper creates missing sshd runtime directory" ssh_config_editor_ensure_runtime_dir "$runtime_root_test"
+assert_true "created sshd runtime directory has mode 755" test "$(stat -c '%a' "$runtime_root_test/sshd")" = 755
+assert_true "created sshd runtime directory has current owner" test "$(stat -c '%u' "$runtime_root_test/sshd")" = "$EUID"
+assert_true "runtime helper is idempotent" ssh_config_editor_ensure_runtime_dir "$runtime_root_test"
+runtime_link_root="$TEST_ROOT/runtime-link-root"
+mkdir -m 700 "$runtime_link_root"
+runtime_link_target="$TEST_ROOT/runtime-link-target"
+mkdir -m 700 "$runtime_link_target"
+ln -s "$runtime_link_target" "$runtime_link_root/sshd"
+assert_false "runtime helper rejects sshd runtime symlink" ssh_config_editor_ensure_runtime_dir "$runtime_link_root"
+
+runtime_preflight_root="$TEST_ROOT/runtime-preflight-root"
+mkdir -m 700 "$runtime_preflight_root"
+SSH_TEST_RUNTIME_REQUIRED=yes SSH_TEST_RUNTIME_ROOT="$runtime_preflight_root" \
+    PATH="$guard_bin:$PATH" \
+    assert_true "shared preflight repairs only missing OpenSSH runtime directory" \
+    ssh_config_editor_preflight "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl" "$runtime_preflight_root"
+assert_true "preflight runtime directory created with expected mode" test "$(stat -c '%a' "$runtime_preflight_root/sshd")" = 755
+assert_true "preflight records runtime directory creation" test "$SSH_EDITOR_RUNTIME_DIR_CREATED" = yes
+
+# An unrelated sshd -t failure must not create /run/sshd.
+runtime_invalid_root="$TEST_ROOT/runtime-invalid-root"
+mkdir -m 700 "$runtime_invalid_root"
+if SSH_TEST_RUNTIME_REQUIRED=no SSH_TEST_RUNTIME_ROOT="$runtime_invalid_root" \
+    PATH="$guard_bin:$PATH" \
+    ssh_config_editor_preflight "$openssh_root/invalid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl" "$runtime_invalid_root"; then
+    printf 'FAIL: unrelated sshd validation error remains blocked\\n'; ((fail+=1))
+else
+    printf 'PASS: unrelated sshd validation error remains blocked\\n'; ((pass+=1))
+fi
+assert_true "unrelated validation failure does not create runtime directory" test ! -e "$runtime_invalid_root/sshd"
+
 
 # Socket mode must use a non-starting reload operation; regular service mode keeps reload.
 reload_mode_bin="$TEST_ROOT/reload-mode-bin"
