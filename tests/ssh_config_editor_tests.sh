@@ -877,9 +877,9 @@ case "$property:$unit" in
         ;;
     Listen:ssh.socket)
         case "${SSH_TEST_SOCKET_LISTEN-__default__}" in
-            __default__) printf '0.0.0.0:22 (Stream)\\n' ;;
-            __empty__) printf '\\n' ;;
-            *) printf '%s\\n' "$SSH_TEST_SOCKET_LISTEN" ;;
+            __default__) printf '0.0.0.0:22 (Stream)\n' ;;
+            __empty__) printf '\n' ;;
+            *) printf '%s\n' "$SSH_TEST_SOCKET_LISTEN" ;;
         esac
         ;;
     Triggers:ssh.socket)
