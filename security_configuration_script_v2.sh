@@ -1468,7 +1468,6 @@ ssh_config_editor_preflight() {
     SSH_EDITOR_PREFLIGHT_REASON="preflight_generic"
     SSH_EDITOR_SOCKET_MODE="unknown"
     SSH_EDITOR_SOCKET_SERVICE_STATE=""
-    SSH_EDITOR_SOCKET_SERVICE_NAME=""
 
     if [[ ! -f "$config" || -L "$config" ]]; then
         SSH_EDITOR_PREFLIGHT_REASON="preflight_config_missing"
