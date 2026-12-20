@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.5
+# Version: 2.0.0-dev.6
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.5"
+SCRIPT_VERSION="2.0.0-dev.6"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 
@@ -366,8 +366,8 @@ ui() {
         en:editor_preview_current) printf 'Current value' ;;
         ru:editor_preview_new) printf 'Новое значение' ;;
         en:editor_preview_new) printf 'New value' ;;
-        ru:editor_override_note) printf 'Старая закомментированная строка останется без изменений. Активное значение будет записано в управляемый блок в начале файла.' ;;
-        en:editor_override_note) printf 'The old commented line will remain unchanged. The active value is written to a managed block at the beginning of the file.' ;;
+        ru:editor_in_place_note) printf 'Существующая директива будет изменена на месте. Если найдена одна закомментированная строка, она будет активирована и обновлена; новая строка добавляться не будет.' ;;
+        en:editor_in_place_note) printf 'The existing directive will be changed in place. A single matching commented line will be activated and updated; no new line will be appended.' ;;
         ru:editor_effective_mismatch) printf 'После сохранения OpenSSH не подтвердил ожидаемое эффективное значение. Изменение отменено, исходная конфигурация восстановлена.' ;;
         en:editor_effective_mismatch) printf 'OpenSSH did not report the expected effective value after saving. The change was cancelled and the original configuration restored.' ;;
         ru:editor_daemon_reloaded) printf 'Обнаружены изменения unit-файла systemd. Выполнен daemon-reload перед перечитыванием SSH.' ;;
@@ -981,6 +981,36 @@ ssh_config_prepare_backup_dir() {
     return 0
 }
 
+ssh_config_reserve_timestamped_path() {
+    local directory="$1" prefix="$2" suffix="$3"
+    local timestamp name path sequence=0
+
+    [[ -d "$directory" && ! -L "$directory" ]] || return 1
+    [[ "$prefix" != */* && "$suffix" != */* ]] || return 1
+    timestamp=$(date '+%Y-%m-%d_%H-%M-%S') || return 1
+    [[ "$timestamp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]] || return 1
+
+    # O_EXCL-style creation via noclobber prevents collisions without opaque random suffixes.
+    while (( sequence < 1000 )); do
+        if (( sequence == 0 )); then
+            name="\${prefix}\${timestamp}\${suffix}"
+        else
+            name="\${prefix}\${timestamp}-\${sequence}\${suffix}"
+        fi
+        path="$directory/$name"
+        if ( set -o noclobber; : > "$path" ) 2>/dev/null; then
+            if ! chmod 600 -- "$path"; then
+                rm -f -- "$path"
+                return 1
+            fi
+            printf '%s\n' "$path"
+            return 0
+        fi
+        ((sequence+=1))
+    done
+    return 1
+}
+
 SSH_BACKUP_DIR="${SSH_BACKUP_DIR:-/var/backups/ssh}"
 
 ssh_preflight_screen() {
@@ -1041,7 +1071,7 @@ ssh_preflight_screen() {
 ssh_backup_configs() {
     show_header
     screen_title ssh_backup_title
-    local timestamp archive
+    local archive
     if [[ ! -f /etc/ssh/sshd_config || -L /etc/ssh/sshd_config ]]; then
         error "$(ui preflight_config_missing)"
         pause_menu
@@ -1057,8 +1087,7 @@ ssh_backup_configs() {
         pause_menu
         return
     fi
-    timestamp=$(date '+%Y%m%d-%H%M%S')
-    archive=$(mktemp "$SSH_BACKUP_DIR/ssh-config-${timestamp}.XXXXXX.tar.gz") || {
+    archive=$(ssh_config_reserve_timestamped_path "$SSH_BACKUP_DIR" "ssh-config-" ".tar.gz") || {
         error "$(ui backup_failed)"; pause_menu; return;
     }
     local -a archive_paths=(sshd_config)
@@ -1681,30 +1710,64 @@ ssh_config_editor_supported() {
     return 0
 }
 
-# Rewrite exactly one active directive in a supplied file, or append it if absent.
-# This helper is intentionally path-parameterized so it can be unit-tested in temp dirs.
-# Callers must backup the real file and validate the resulting sshd config before reload.
+# Rewrite an existing SSH directive in place. An active directive takes priority;
+# otherwise exactly one matching commented default must exist. Missing or ambiguous
+# directives are refused: the editor never appends a new setting.
 ssh_config_rewrite_directive() {
-    local config="$1" key="$2" value="$3" temp count
+    local config="$1" key="$2" value="$3" temp
     [[ -f "$config" && ! -L "$config" ]] || return 1
     [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*$ ]] || return 1
     [[ "$value" =~ ^[A-Za-z0-9-]+$ ]] || return 1
-    count=$(grep -Eic "^[[:space:]]*${key}[[:space:]]+" "$config" || true)
-    (( count <= 1 )) || return 2
-    temp=$(mktemp "${config}.tmp.XXXXXX") || return 1
+
+    temp=$(mktemp "\${config}.tmp.XXXXXX") || return 1
     if awk -v key="$key" -v val="$value" '
-        BEGIN { found_directive=0 }
-        /^[[:space:]]*#/ { print; next }
         {
-            if (tolower($1) == tolower(key) && !found_directive) { print key " " val; found_directive=1; next }
-            print
+            lines[NR]=$0
+            line=$0
+            first=match(line, /[^[:space:]]/)
+            if (!first) next
+
+            indent=substr(line, 1, first-1)
+            content=substr(line, first)
+            commented=0
+            if (substr(content, 1, 1) == "#") {
+                commented=1
+                content=substr(content, 2)
+                sub(/^[[:space:]]*/, "", content)
+            }
+
+            n=split(content, fields, /[[:space:]]+/)
+            if (n >= 2 && tolower(fields[1]) == tolower(key)) {
+                if (commented) {
+                    commented_count++
+                    commented_line=NR
+                } else {
+                    active_count++
+                    active_line=NR
+                }
+                tail=content
+                sub(/^[^[:space:]]+[[:space:]]+[^[:space:]]+/, "", tail)
+                rewritten[NR]=indent key " " val tail
+            }
         }
-        END { if (!found_directive) print key " " val }
-    ' "$config" > "$temp" 2>"$temp.awk.err"; then
-        rm -f "$temp.awk.err"
+        END {
+            if (active_count > 1) exit 2
+            if (active_count == 1) {
+                target=active_line
+            } else if (commented_count == 1) {
+                target=commented_line
+            } else {
+                exit 2
+            }
+            for (i=1; i<=NR; i++) {
+                if (i == target) print rewritten[i]
+                else print lines[i]
+            }
+        }
+    ' "$config" > "$temp"; then
         # Preserve ownership, mode, ACLs, xattrs and security labels before replacement.
         if ! cp --attributes-only --preserve=all -- "$config" "$temp"; then
-            rm -f -- "$temp" "$temp.awk.err"
+            rm -f -- "$temp"
             return 1
         fi
         if ! mv -fT -- "$temp" "$config"; then
@@ -1713,11 +1776,9 @@ ssh_config_rewrite_directive() {
         fi
         return 0
     fi
-    if [[ -s "$temp.awk.err" ]]; then
-        cat "$temp.awk.err" >&2
-    fi
-    rm -f "$temp" "$temp.awk.err"
-    return 1
+
+    rm -f -- "$temp"
+    return 2
 }
 
 # Transaction wrapper for SSH directive edits. A caller-supplied validator (function or command)
@@ -1750,69 +1811,10 @@ ssh_config_editor_stage() {
     printf '%s\n' "$candidate"
 }
 
-ssh_config_editor_stage_global_override() {
-    local config="$1" key="$2" value="$3" candidate="" retained="" original="" output=""
-    local begin="# BEGIN Managed by VPS security configuration script: SSH editor"
-    local end="# END Managed by VPS security configuration script: SSH editor"
-
-    [[ -f "$config" && ! -L "$config" ]] || return 1
-    [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*$ && "$value" =~ ^[A-Za-z0-9-]+$ ]] || return 1
-    candidate=$(mktemp "${config}.candidate.XXXXXX") || return 1
-    retained=$(mktemp "${config}.retained.XXXXXX") || { rm -f -- "$candidate"; return 1; }
-    original=$(mktemp "${config}.original.XXXXXX") || { rm -f -- "$candidate" "$retained"; return 1; }
-    output=$(mktemp "${config}.output.XXXXXX") || { rm -f -- "$candidate" "$retained" "$original"; return 1; }
-
-    if ! cp -a -- "$config" "$candidate"; then
-        rm -f -- "$candidate" "$retained" "$original" "$output"
-        return 1
-    fi
-
-    if ! awk -v begin="$begin" -v end="$end" -v key="$key" -v retained="$retained" -v original="$original" '
-        $0 == begin {
-            if (in_block || seen_begin) exit 2
-            in_block=1
-            seen_begin++
-            next
-        }
-        $0 == end {
-            if (!in_block || seen_end) exit 2
-            in_block=0
-            seen_end++
-            next
-        }
-        in_block {
-            if ($0 !~ /^[A-Za-z][A-Za-z0-9]*[[:space:]]+[A-Za-z0-9-]+[[:space:]]*$/) exit 2
-            field=$1
-            if (tolower(field) != tolower(key)) print $0 >> retained
-            next
-        }
-        { print $0 >> original }
-        END {
-            if (in_block || seen_begin != seen_end) exit 2
-        }
-    ' "$candidate"; then
-        rm -f -- "$candidate" "$retained" "$original" "$output"
-        return 1
-    fi
-
-    if ! {
-        printf '%s\n' "$begin"
-        cat -- "$retained"
-        printf '%s %s\n' "$key" "$value"
-        printf '%s\n' "$end"
-        cat -- "$original"
-    } > "$output"; then
-        rm -f -- "$candidate" "$retained" "$original" "$output"
-        return 1
-    fi
-    if ! cp --attributes-only --preserve=all -- "$config" "$output" ||
-       ! mv -fT -- "$output" "$candidate"; then
-        rm -f -- "$candidate" "$retained" "$original" "$output"
-        return 1
-    fi
-    rm -f -- "$retained" "$original"
-    printf '%s\n' "$candidate"
+ssh_config_editor_stage_in_place() {
+    ssh_config_editor_stage "$1" "$2" "$3"
 }
+
 _ssh_config_tree_fingerprint() {
     local config="$1" base_dir record record_type file metadata digest payload=""
     base_dir=$(dirname -- "$config") || return 1
@@ -2025,7 +2027,7 @@ ssh_config_editor_transaction() {
         flock -u "$lock_fd"; exec {lock_fd}>&-; return 1;
     }
     backup_name=$(basename -- "$config")
-    backup=$(mktemp "$SSH_BACKUP_DIR/${backup_name}.backup.XXXXXX") || {
+    backup=$(ssh_config_reserve_timestamped_path "$SSH_BACKUP_DIR" "${backup_name}.backup." "") || {
         rm -f -- "$candidate"
         flock -u "$lock_fd"; exec {lock_fd}>&-; return 1;
     }
@@ -2711,7 +2713,7 @@ ssh_editor_interactive() {
     before=$(_ssh_config_file_fingerprint "$config") || { error "$(ui editor_fingerprint_failed)"; pause_menu; return; }
     SSH_EDITOR_CONFIG_PATH="$config"
     SSH_EDITOR_TREE_FINGERPRINT=$(_ssh_config_tree_fingerprint "$config") || { error "$(ui editor_tree_fingerprint_failed)"; pause_menu; return; }
-    candidate=$(ssh_config_editor_stage_global_override "$config" "$directive" "$value") || { error "$(ui editor_candidate_stage_failed)"; pause_menu; return; }
+    candidate=$(ssh_config_editor_stage_in_place "$config" "$directive" "$value") || { error "$(ui editor_candidate_stage_failed)"; pause_menu; return; }
     SSH_EDITOR_PENDING_DIRECTIVE="$directive"
     SSH_EDITOR_PENDING_VALUE="$value"
     SSH_EDITOR_KEY_CONFIRMED="$key_ok"
@@ -2730,7 +2732,7 @@ ssh_editor_interactive() {
     ssh_editor_print_setting "$(ui editor_preview_current)" "$current"
     ssh_editor_print_setting "$(ui editor_preview_new)" "$value"
     printf '\n'
-    info "$(ui editor_override_note)"
+    info "$(ui editor_in_place_note)"
     rm -f -- "$candidate"
     read -r -p "$(ui editor_apply_confirm_short) " answer || return
     if [[ "$answer" != APPLY ]]; then info "$(ui editor_cancelled)"; pause_menu; return; fi
@@ -2738,7 +2740,7 @@ ssh_editor_interactive() {
         error "$(ui editor_config_changed)"; pause_menu; return
     fi
     if ! ssh_config_editor_apply_transaction "$config" "$directive" "$value" \
-        ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_global_override "$directive" "$value"; then
+        ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_in_place "$directive" "$value"; then
         error "$(ui editor_transaction_failed)"
         pause_menu; return
     fi
