@@ -1490,7 +1490,8 @@ ssh_config_editor_ensure_runtime_dir() {
         return 0
     fi
 
-    group_id=$(id -g) || return 1
+    group_id=$(stat -c '%g' -- "$runtime_root" 2>/dev/null) || return 1
+    [[ "$group_id" =~ ^[0-9]+$ ]] || return 1
     install -d -o "$EUID" -g "$group_id" -m 0755 -- "$runtime_dir" || return 1
     [[ -d "$runtime_dir" && ! -L "$runtime_dir" ]] || return 1
     owner=$(stat -c '%u' -- "$runtime_dir" 2>/dev/null) || return 1
