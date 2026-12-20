@@ -360,9 +360,9 @@ select_language() {
         clear || true
         screen_title language_title
         printf '%s\n\n' "$(ui language_prompt)"
-        printf '%s\\n\\n' 'Choose interface language / Выберите язык интерфейса:'
-        printf '  [1] Русский / Russian\\n'
-        printf '  [2] English / Английский\\n\\n'
+        printf '%s\n\n' 'Choose interface language / Выберите язык интерфейса:'
+        printf '  [1] Русский / Russian\n'
+        printf '  [2] English / Английский\n\n'
         read -r -p 'Select / Выбор [1-2]: ' choice || choice=2
         case "$choice" in
             1) LANGUAGE="ru"; return 0 ;;
@@ -613,7 +613,7 @@ audit_print_padded() {
 
 audit_print_separator() {
     local width="$1"
-    printf '%s\n' "$(printf '%*s' "$width" '' | tr ' ' '─')"
+    printf '%s\n' "$(printf '%*s' "$width" '' | sed 's/ /─/g')"
 }
 
 audit_print_row() {
@@ -696,10 +696,11 @@ audit_print() {
     local row level label details terminal_width
     terminal_width=$(audit_terminal_width)
 
-    printf '\\n'
-    printf '%s  ' "$(ui audit_status)"
+    printf '\n'
+    audit_print_padded "$(ui audit_status)" 7
+    printf '  '
     audit_print_padded "$(ui audit_check)" 32
-    printf '  %s\\n' "$(ui audit_details)"
+    printf '  %s\n' "$(ui audit_details)"
     audit_print_separator "$terminal_width"
 
     for row in "${AUDIT_ROWS[@]}"; do
@@ -714,7 +715,7 @@ audit_print() {
     printf '%b' "$GREEN"; printf '%d %s' "$AUDIT_OK" "$(ui audit_ok)"; printf '%b' "$NC"; printf '  |  '
     printf '%b' "$YELLOW"; printf '%d %s' "$AUDIT_WARN" "$(ui audit_warnings)"; printf '%b' "$NC"; printf '  |  '
     printf '%b' "$RED"; printf '%d %s' "$AUDIT_FAIL" "$(ui audit_errors)"; printf '%b' "$NC"; printf '  |  '
-    printf '%b' "$BLUE"; printf '%d %s\\n' "$AUDIT_INFO" "$(ui audit_info)"; printf '%b' "$NC"
+    printf '%b' "$BLUE"; printf '%d %s\n' "$AUDIT_INFO" "$(ui audit_info)"; printf '%b' "$NC"
 }
 
 service_name_ssh() {
@@ -928,7 +929,7 @@ SSH_BACKUP_DIR="/var/backups/server-security-script/ssh"
 
 ssh_preflight_screen() {
     show_header
-    printf '%b' "${CYAN}SSH CONFIGURATION PREFLIGHT (READ-ONLY) ${NC}\\n\\n"
+    printf '%b' "${CYAN}SSH CONFIGURATION PREFLIGHT (READ-ONLY) ${NC}\n\n"
     local sshd_bin unit port_output ufw_state config_main
     config_main="/etc/ssh/sshd_config"
     sshd_bin=$(command -v sshd || true)
@@ -977,7 +978,7 @@ ssh_preflight_screen() {
     else
         status_fail "Main config" "$config_main not found"
     fi
-    printf "\\n"
+    printf "\n"
     pause_menu
 }
 
@@ -1902,9 +1903,9 @@ ssh_config_editor_transaction() {
         SSH_CONFIG_LAST_BACKUP="$backup"
         after=$(_ssh_config_file_fingerprint "$config") || after=""
         if [[ "$before" == "$after" ]]; then
-            printf 'ERROR: atomic replacement failed; source is unchanged. Backup retained: %s\\n' "$backup" >&2
+            printf 'ERROR: atomic replacement failed; source is unchanged. Backup retained: %s\n' "$backup" >&2
         else
-            printf 'ERROR: atomic replacement returned failure and source fingerprint changed. Backup retained for manual recovery: %s\\n' "$backup" >&2
+            printf 'ERROR: atomic replacement returned failure and source fingerprint changed. Backup retained for manual recovery: %s\n' "$backup" >&2
         fi
         flock -u "$lock_fd"
         exec {lock_fd}>&-
@@ -2013,13 +2014,13 @@ ssh_config_editor_restore_backup() {
 
     current=$(_ssh_config_file_fingerprint "$config") || current=""
     if [[ -z "$current" || "$current" != "$expected_current" ]]; then
-        printf 'WARNING: refusing rollback because SSH configuration changed after the expected version. Current changes were preserved; backup: %s\\n' "$backup" >&2
+        printf 'WARNING: refusing rollback because SSH configuration changed after the expected version. Current changes were preserved; backup: %s\n' "$backup" >&2
         if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
         return 3
     fi
 
     if ! ssh_config_validate_openssh_candidate "$backup" "$sshd_bin"; then
-        printf 'CRITICAL: recovery backup failed sshd validation; current file was not replaced. Backup: %s\\n' "$backup" >&2
+        printf 'CRITICAL: recovery backup failed sshd validation; current file was not replaced. Backup: %s\n' "$backup" >&2
         if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
         return 1
     fi
@@ -2039,7 +2040,7 @@ ssh_config_editor_restore_backup() {
     current=$(_ssh_config_file_fingerprint "$config") || current=""
     if [[ -z "$current" || "$current" != "$expected_current" ]]; then
         rm -f -- "$tmp"
-        printf 'WARNING: refusing rollback at commit point: configuration changed concurrently. Backup retained at %s\\n' "$backup" >&2
+        printf 'WARNING: refusing rollback at commit point: configuration changed concurrently. Backup retained at %s\n' "$backup" >&2
         if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
         return 3
     fi
@@ -2050,7 +2051,7 @@ ssh_config_editor_restore_backup() {
         return 1
     fi
     if ! ssh_config_validate_openssh_candidate "$config" "$sshd_bin"; then
-        printf 'CRITICAL: backup was copied into place but restored path failed validation: %s\\n' "$config" >&2
+        printf 'CRITICAL: backup was copied into place but restored path failed validation: %s\n' "$config" >&2
         if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
         return 2
     fi
@@ -2065,14 +2066,14 @@ ssh_config_editor_finalize_apply() {
     local config="$1" backup="$2" sshd_bin="${3:-sshd}" expected_applied="${4:-}"
     config=$(realpath -e -- "$config") || return 2
     local service_name="" current="" restored_fingerprint="" lock_fd rollback_rc existing_lock_fd="${SSH_CONFIG_TRANSACTION_LOCK_FD:-}"
-    local socket_mode="${SSH_EDITOR_SOCKET_MODE:-inactive}"
+    local socket_mode="${SSH_EDITOR_APPLY_SOCKET_MODE:-inactive}"
 
     # Reuse the transaction's already-held lock when the interactive editor
     # requested a continuous commit->reload critical section. Direct helper
     # callers without a retained descriptor acquire it here.
     if [[ -n "$existing_lock_fd" ]]; then
         if [[ "${SSH_CONFIG_TRANSACTION_LOCK_CONFIG:-}" != "$config" ]]; then
-            printf 'WARNING: retained transaction lock belongs to another config; releasing it. Backup: %s\\n' "$backup" >&2
+            printf 'WARNING: retained transaction lock belongs to another config; releasing it. Backup: %s\n' "$backup" >&2
             flock -u "$existing_lock_fd" 2>/dev/null || true
             exec {existing_lock_fd}>&-
             SSH_CONFIG_TRANSACTION_LOCK_FD=""
@@ -2080,7 +2081,7 @@ ssh_config_editor_finalize_apply() {
             return 2
         fi
         if ! flock -n "$existing_lock_fd"; then
-            printf 'WARNING: retained transaction lock is unavailable. Backup: %s\\n' "$backup" >&2
+            printf 'WARNING: retained transaction lock is unavailable. Backup: %s\n' "$backup" >&2
             exec {existing_lock_fd}>&-
             SSH_CONFIG_TRANSACTION_LOCK_FD=""
             SSH_CONFIG_TRANSACTION_LOCK_CONFIG=""
@@ -2094,20 +2095,20 @@ ssh_config_editor_finalize_apply() {
         exec {lock_fd}>>"${config}.lock" || return 2
         if ! flock -n "$lock_fd"; then
             exec {lock_fd}>&-
-            printf 'WARNING: another SSH editor transaction is active; finalization aborted. Backup: %s\\n' "$backup" >&2
+            printf 'WARNING: another SSH editor transaction is active; finalization aborted. Backup: %s\n' "$backup" >&2
             return 2
         fi
     fi
 
     [[ -n "$expected_applied" ]] || {
-        printf 'CRITICAL: applied-version fingerprint is missing; refusing automatic finalization/rollback. Backup: %s\\n' "$backup" >&2
+        printf 'CRITICAL: applied-version fingerprint is missing; refusing automatic finalization/rollback. Backup: %s\n' "$backup" >&2
         flock -u "$lock_fd"; exec {lock_fd}>&-
         return 2
     }
 
     current=$(_ssh_config_file_fingerprint "$config") || current=""
     if [[ -z "$current" || "$current" != "$expected_applied" ]]; then
-        printf 'WARNING: SSH configuration changed after our atomic replacement. Newer edits were preserved; no automatic rollback was attempted. Recovery backup: %s\\n' "$backup" >&2
+        printf 'WARNING: SSH configuration changed after our atomic replacement. Newer edits were preserved; no automatic rollback was attempted. Recovery backup: %s\n' "$backup" >&2
         flock -u "$lock_fd"; exec {lock_fd}>&-
         return 3
     fi
@@ -2122,7 +2123,7 @@ ssh_config_editor_finalize_apply() {
     # state was queried. Recheck before any further action.
     current=$(_ssh_config_file_fingerprint "$config") || current=""
     if [[ -z "$current" || "$current" != "$expected_applied" ]]; then
-        printf 'WARNING: SSH configuration changed during post-apply checks. Newer edits were preserved; inspect service state manually. Backup: %s\\n' "$backup" >&2
+        printf 'WARNING: SSH configuration changed during post-apply checks. Newer edits were preserved; inspect service state manually. Backup: %s\n' "$backup" >&2
         flock -u "$lock_fd"; exec {lock_fd}>&-
         return 3
     fi
@@ -2132,7 +2133,7 @@ ssh_config_editor_finalize_apply() {
     if ssh_config_validate_openssh_candidate "$config" "$sshd_bin" && [[ -n "$service_name" ]]; then
         current=$(_ssh_config_file_fingerprint "$config") || current=""
         if [[ -z "$current" || "$current" != "$expected_applied" ]]; then
-            printf 'WARNING: SSH configuration changed before reload. Newer edits were preserved; no rollback was attempted. Backup: %s\\n' "$backup" >&2
+            printf 'WARNING: SSH configuration changed before reload. Newer edits were preserved; no rollback was attempted. Backup: %s\n' "$backup" >&2
             flock -u "$lock_fd"; exec {lock_fd}>&-
             return 3
         fi
@@ -2142,12 +2143,12 @@ ssh_config_editor_finalize_apply() {
                 flock -u "$lock_fd"; exec {lock_fd}>&-
                 return 0
             fi
-            printf 'WARNING: SSH configuration changed while reload was running. No rollback was attempted; inspect the active service and newer file contents. Backup: %s\\n' "$backup" >&2
+            printf 'WARNING: SSH configuration changed while reload was running. No rollback was attempted; inspect the active service and newer file contents. Backup: %s\n' "$backup" >&2
             flock -u "$lock_fd"; exec {lock_fd}>&-
             return 3
         fi
     elif [[ -z "$service_name" ]]; then
-        printf 'ERROR: no reloadable SSH service was detected; restoring the previous configuration.\\n' >&2
+        printf 'ERROR: no reloadable SSH service was detected; restoring the previous configuration.\n' >&2
     fi
 
     # Roll back only if the file is still exactly the version committed by this
@@ -2157,18 +2158,18 @@ ssh_config_editor_finalize_apply() {
     else
         rollback_rc=$?
         if (( rollback_rc == 3 )); then
-            printf 'WARNING: rollback skipped because a newer configuration was detected. Backup retained at %s\\n' "$backup" >&2
+            printf 'WARNING: rollback skipped because a newer configuration was detected. Backup retained at %s\n' "$backup" >&2
             flock -u "$lock_fd"; exec {lock_fd}>&-
             return 3
         fi
-        printf 'CRITICAL: automatic rollback failed. Inspect SSH configuration and restore manually from %s\\n' "$backup" >&2
+        printf 'CRITICAL: automatic rollback failed. Inspect SSH configuration and restore manually from %s\n' "$backup" >&2
         flock -u "$lock_fd"; exec {lock_fd}>&-
         return 2
     fi
 
     restored_fingerprint=$(_ssh_config_file_fingerprint "$config") || restored_fingerprint=""
     if [[ -z "$restored_fingerprint" ]]; then
-        printf 'CRITICAL: original file was restored but its fingerprint could not be verified. Backup: %s\\n' "$backup" >&2
+        printf 'CRITICAL: original file was restored but its fingerprint could not be verified. Backup: %s\n' "$backup" >&2
         flock -u "$lock_fd"; exec {lock_fd}>&-
         return 2
     fi
@@ -2176,24 +2177,24 @@ ssh_config_editor_finalize_apply() {
     if [[ -n "$service_name" ]]; then
         current=$(_ssh_config_file_fingerprint "$config") || current=""
         if [[ "$current" != "$restored_fingerprint" ]]; then
-            printf 'WARNING: configuration changed after rollback and before reload. Newer edits were preserved; inspect service manually. Backup: %s\\n' "$backup" >&2
+            printf 'WARNING: configuration changed after rollback and before reload. Newer edits were preserved; inspect service manually. Backup: %s\n' "$backup" >&2
             flock -u "$lock_fd"; exec {lock_fd}>&-
             return 3
         fi
         if ! ssh_config_editor_reload_service "$service_name" "$socket_mode"; then
-            printf 'CRITICAL: original configuration was restored, but SSH service reload also failed. Inspect service %s; backup: %s\\n' "$service_name" "$backup" >&2
+            printf 'CRITICAL: original configuration was restored, but SSH service reload also failed. Inspect service %s; backup: %s\n' "$service_name" "$backup" >&2
             flock -u "$lock_fd"; exec {lock_fd}>&-
             return 2
         fi
         current=$(_ssh_config_file_fingerprint "$config") || current=""
         if [[ "$current" != "$restored_fingerprint" ]]; then
-            printf 'WARNING: configuration changed while reloading the restored version. Newer edits were preserved; inspect service manually. Backup: %s\\n' "$backup" >&2
+            printf 'WARNING: configuration changed while reloading the restored version. Newer edits were preserved; inspect service manually. Backup: %s\n' "$backup" >&2
             flock -u "$lock_fd"; exec {lock_fd}>&-
             return 3
         fi
     fi
 
-    printf 'ERROR: post-apply validation or reload failed. Original configuration restored%s; recovery copy retained at %s\\n'         "$([[ -n "$service_name" ]] && printf ' and reloaded' || printf '')" "$backup" >&2
+    printf 'ERROR: post-apply validation or reload failed. Original configuration restored%s; recovery copy retained at %s\n'         "$([[ -n "$service_name" ]] && printf ' and reloaded' || printf '')" "$backup" >&2
     flock -u "$lock_fd"; exec {lock_fd}>&-
     return 1
 }
@@ -2230,6 +2231,7 @@ ssh_config_editor_apply_transaction() {
     # The transaction/finalizer must have released its retained descriptor
     # before the original signal policy is restored.
     trap on_interrupt INT TERM
+    SSH_EDITOR_APPLY_SOCKET_MODE=""
     if [[ -n "$SSH_EDITOR_DEFERRED_SIGNAL" ]]; then
         warning "A signal was deferred until SSH configuration finalization completed."
         on_interrupt
@@ -2383,6 +2385,7 @@ ssh_editor_match_inspect() {
     fi
 }
 ssh_editor_interactive() {
+    SSH_EDITOR_APPLY_SOCKET_MODE=""
     show_header
     screen_title ssh_editor_title
     local config="/etc/ssh/sshd_config" dropins="/etc/ssh/sshd_config.d"
@@ -2406,6 +2409,7 @@ ssh_editor_interactive() {
         pause_menu; return
     fi
     success "$(ui preflight_ready)"
+    SSH_EDITOR_APPLY_SOCKET_MODE="$SSH_EDITOR_SOCKET_MODE"
     if [[ "$SSH_EDITOR_SOCKET_MODE" == active ]]; then
         info "$(ui preflight_socket_mode)"
         info "$(ui preflight_socket_reload)"
@@ -2532,7 +2536,7 @@ ssh_editor_interactive() {
 }
 ssh_editor_safe_mode() {
     show_header
-    printf '%b' "${CYAN}SSH EDITOR PREFLIGHT (READ-ONLY)${NC}\\n\\n"
+    printf '%b' "${CYAN}SSH EDITOR PREFLIGHT (READ-ONLY)${NC}\n\n"
     local config="/etc/ssh/sshd_config"
     if [[ ! -f "$config" ]]; then error "Missing $config"; pause_menu; return; fi
     if ! sshd -t 2>/dev/null; then
@@ -2552,7 +2556,7 @@ ssh_editor_safe_mode() {
 
 ssh_hardening_profile_preview() {
     show_header
-    printf '%b' "${CYAN}SSH HARDENING PROFILE — PREVIEW ONLY${NC}\\n\\n"
+    printf '%b' "${CYAN}SSH HARDENING PROFILE — PREVIEW ONLY${NC}\n\n"
     local config="/etc/ssh/sshd_config" effective root_value pass_value pub_value tries grace choice
     if [[ ! -f "$config" ]] || ! command -v sshd >/dev/null 2>&1; then
         error "sshd_config or sshd is missing."
@@ -2571,11 +2575,11 @@ ssh_hardening_profile_preview() {
     pub_value=$(awk '$1=="pubkeyauthentication"{print $2}' <<< "$effective" | tail -n1)
     tries=$(awk '$1=="maxauthtries"{print $2}' <<< "$effective" | tail -n1)
     grace=$(awk '$1=="logingracetime"{print $2}' <<< "$effective" | tail -n1)
-    printf "Current effective settings:\\n PermitRootLogin: %s\\n PasswordAuthentication: %s\\n PubkeyAuthentication: %s\\n MaxAuthTries: %s\\n LoginGraceTime: %s\\n\\n" "$root_value" "$pass_value" "$pub_value" "$tries" "$grace"
-    printf "Choose a preview profile (nothing will be written):\\n"
-    printf "1. Recommended: RootLogin no, PasswordAuthentication no, PubkeyAuthentication yes, MaxAuthTries 3, LoginGraceTime 30\\n"
-    printf "2. Conservative: RootLogin prohibit-password, PasswordAuthentication yes, PubkeyAuthentication yes, MaxAuthTries 3, LoginGraceTime 30\\n"
-    printf "0. Cancel\\n"
+    printf "Current effective settings:\n PermitRootLogin: %s\n PasswordAuthentication: %s\n PubkeyAuthentication: %s\n MaxAuthTries: %s\n LoginGraceTime: %s\n\n" "$root_value" "$pass_value" "$pub_value" "$tries" "$grace"
+    printf "Choose a preview profile (nothing will be written):\n"
+    printf "1. Recommended: RootLogin no, PasswordAuthentication no, PubkeyAuthentication yes, MaxAuthTries 3, LoginGraceTime 30\n"
+    printf "2. Conservative: RootLogin prohibit-password, PasswordAuthentication yes, PubkeyAuthentication yes, MaxAuthTries 3, LoginGraceTime 30\n"
+    printf "0. Cancel\n"
     read -r -p "Choice: " choice || { pause_menu; return; }
     case "$choice" in
         1) root_value=no; pass_value=no; pub_value=yes; tries=3; grace=30 ;;
@@ -2583,7 +2587,7 @@ ssh_hardening_profile_preview() {
         0) return ;;
         *) warning "Invalid choice."; pause_menu; return ;;
     esac
-    printf "\\nProposed values (preview):\\n PermitRootLogin %s\\n PasswordAuthentication %s\\n PubkeyAuthentication %s\\n MaxAuthTries %s\\n LoginGraceTime %s\\n\\n" "$root_value" "$pass_value" "$pub_value" "$tries" "$grace"
+    printf "\nProposed values (preview):\n PermitRootLogin %s\n PasswordAuthentication %s\n PubkeyAuthentication %s\n MaxAuthTries %s\n LoginGraceTime %s\n\n" "$root_value" "$pass_value" "$pub_value" "$tries" "$grace"
     warning "Preview only: no file edits, service reload, or firewall changes were made."
     log_action "SSH hardening profile preview selected: $choice (no modifications)"
     pause_menu
