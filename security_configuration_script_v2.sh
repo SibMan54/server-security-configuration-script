@@ -344,6 +344,12 @@ ui() {
         en:match_apply_success) printf 'Match setting applied and SSH service reloaded.' ;;
         ru:match_condition_invalid) printf 'Условие Match или структура конфигурации не поддерживается.' ;;
         en:match_condition_invalid) printf 'This Match condition or configuration layout is not supported.' ;;
+        ru:preflight_socket_mode) printf 'Обнаружен штатный режим ssh.socket. Порт не меняется; остальные поддерживаемые параметры доступны для редактирования.' ;;
+        en:preflight_socket_mode) printf 'Socket-activated SSH detected. The listening port will remain unchanged; supported security settings can be edited.' ;;
+        ru:preflight_socket_unavailable) printf 'Сокет SSH активен, но состояние ssh.service или прослушивания не удалось подтвердить.' ;;
+        en:preflight_socket_unavailable) printf 'SSH socket is active, but the ssh.service or listening state could not be verified.' ;;
+        ru:preflight_socket_reload) printf 'При активном сокете служба будет перезагружена только если уже запущена. Если она неактивна, новые настройки вступят в силу при следующем подключении.' ;;
+        en:preflight_socket_reload) printf 'With socket activation, a running service is reloaded; if inactive, the new settings are read on the next connection.' ;;
         *) printf '%s' "$key" ;;
     esac
 }
@@ -354,8 +360,9 @@ select_language() {
         clear || true
         screen_title language_title
         printf '%s\n\n' "$(ui language_prompt)"
-        menu_item 1 language_ru
-        menu_item 2 language_en
+        printf '%s\\n\\n' 'Choose interface language / Выберите язык интерфейса:'
+        printf '  [1] Русский / Russian\\n'
+        printf '  [2] English / Английский\\n\\n'
         read -r -p 'Select / Выбор [1-2]: ' choice || choice=2
         case "$choice" in
             1) LANGUAGE="ru"; return 0 ;;
@@ -538,36 +545,176 @@ audit_localize_text() {
         "No TCP listeners detected") printf 'TCP-порты не обнаружены' ;;
         "ss command not available") printf 'Команда ss недоступна' ;;
         "sshd -T completed successfully") printf 'Проверка sshd -T выполнена' ;;
+        "OS") printf 'Операционная система' ;;
+        "Firewall rules (sample)") printf 'Правила UFW (фрагмент)' ;;
+        "UFW status") printf 'Состояние UFW' ;;
+        "Fail2Ban service") printf 'Служба Fail2Ban' ;;
+        "Fail2Ban jails") printf 'Фильтры Fail2Ban' ;;
+        "Package updates") printf 'Обновления пакетов' ;;
+        "Automatic security updates") printf 'Автоматические обновления безопасности' ;;
+        "Sysctl: "*) printf 'Параметр Sysctl: %s' "${value#Sysctl: }" ;;
+        "Active (ssh)") printf 'Активна (ssh)' ;;
+        "Active") printf 'Активен' ;;
+        "Inactive (ssh)") printf 'Не активна (ssh)' ;;
+        "Not enabled") printf 'Не включён' ;;
+        "UFW not installed") printf 'UFW не установлен' ;;
+        "Status: active") printf 'Статус: активен' ;;
+        "Status: inactive") printf 'Статус: не активен' ;;
+        "APT metadata present; update check not run (read-only audit)") printf 'Списки APT доступны; обновление не запускалось (аудит без изменений)' ;;
+        "APT detected; audit does not refresh package lists") printf 'Обнаружен APT; аудит не обновляет списки пакетов' ;;
+        "unattended-upgrades installed") printf 'unattended-upgrades установлен' ;;
+        "unattended-upgrades not installed") printf 'unattended-upgrades не установлен' ;;
         *) printf '%s' "$value" ;;
     esac
 }
 
 
+
+audit_terminal_width() {
+    local columns
+    columns=$(tput cols 2>/dev/null || true)
+    [[ "$columns" =~ ^[0-9]+$ ]] || columns=${COLUMNS:-80}
+    [[ "$columns" =~ ^[0-9]+$ ]] || columns=80
+    (( columns < 70 )) && columns=70
+    (( columns > 140 )) && columns=140
+    printf '%s' "$columns"
+}
+
+audit_text_length() {
+    local LC_CTYPE=C.UTF-8
+    local value="${1:-}"
+    printf '%s' "${#value}"
+}
+
+audit_truncate_label() {
+    local LC_CTYPE=C.UTF-8
+    local value="$1" max_length="$2" prefix
+    if (( ${#value} <= max_length )); then
+        printf '%s' "$value"
+        return
+    fi
+    prefix="${value:0:max_length-1}"
+    if [[ "$prefix" == *" "* ]]; then
+        prefix="${prefix% *}"
+    fi
+    [[ -n "$prefix" ]] || prefix="${value:0:max_length-1}"
+    printf '%s…' "$prefix"
+}
+
+audit_print_padded() {
+    local LC_CTYPE=C.UTF-8
+    local value="$1" width="$2" length
+    length=${#value}
+    printf '%s' "$value"
+    if (( length < width )); then
+        printf '%*s' "$((width - length))" ''
+    fi
+}
+
+audit_print_separator() {
+    local width="$1"
+    printf '%s\n' "$(printf '%*s' "$width" '' | tr ' ' '─')"
+}
+
+audit_print_row() {
+    local level="$1" label="$2" details="$3" terminal_width="$4"
+    local LC_CTYPE=C.UTF-8
+    local status_width=7 label_width=32 gap=2 details_width
+    local color badge current="" token segment first=yes
+    local -a words=()
+
+    details_width=$((terminal_width - status_width - label_width - (gap * 2)))
+    (( details_width < 20 )) && details_width=20
+    label=$(audit_truncate_label "$label" "$label_width")
+
+    case "$level" in
+        OK) color="$GREEN"; badge="[OK]" ;;
+        WARN) color="$YELLOW"; badge="[WARN]" ;;
+        FAIL) color="$RED"; badge="[FAIL]" ;;
+        *) color="$BLUE"; badge="[INFO]" ;;
+    esac
+
+    read -r -a words <<< "$details"
+    if (( ${#words[@]} == 0 )); then
+        words=("")
+    fi
+
+    for token in "${words[@]}"; do
+        # A long path or identifier is split into display-width chunks rather than
+        # silently cut off. Ordinary phrases wrap at word boundaries.
+        while (( ${#token} > details_width )); do
+            if [[ -n "$current" ]]; then
+                if [[ "$first" == yes ]]; then
+                    printf '%b' "$color"; printf '%-*s' "$status_width" "$badge"; printf '%b' "$NC"
+                    printf '%s' '  '; audit_print_padded "$label" "$label_width"; printf '%s' '  '
+                    first=no
+                else
+                    printf '%*s' "$((status_width + gap + label_width + gap))" ''
+                fi
+                printf '%s\n' "$current"
+                current=""
+            fi
+            segment="${token:0:details_width}"
+            token="${token:details_width}"
+            if [[ "$first" == yes ]]; then
+                printf '%b' "$color"; printf '%-*s' "$status_width" "$badge"; printf '%b' "$NC"
+                printf '%s' '  '; audit_print_padded "$label" "$label_width"; printf '%s' '  '
+                first=no
+            else
+                printf '%*s' "$((status_width + gap + label_width + gap))" ''
+            fi
+            printf '%s\n' "$segment"
+        done
+
+        if [[ -z "$current" ]]; then
+            current="$token"
+        elif (( ${#current} + 1 + ${#token} <= details_width )); then
+            current+=" $token"
+        else
+            if [[ "$first" == yes ]]; then
+                printf '%b' "$color"; printf '%-*s' "$status_width" "$badge"; printf '%b' "$NC"
+                printf '%s' '  '; audit_print_padded "$label" "$label_width"; printf '%s' '  '
+                first=no
+            else
+                printf '%*s' "$((status_width + gap + label_width + gap))" ''
+            fi
+            printf '%s\n' "$current"
+            current="$token"
+        fi
+    done
+
+    if [[ "$first" == yes ]]; then
+        printf '%b' "$color"; printf '%-*s' "$status_width" "$badge"; printf '%b' "$NC"
+        printf '%s' '  '; audit_print_padded "$label" "$label_width"; printf '%s' '  '
+    else
+        printf '%*s' "$((status_width + gap + label_width + gap))" ''
+    fi
+    printf '%s\n' "$current"
+}
+
 audit_print() {
-    local row level label details color badge
-    printf '\n%-7s  %-27s  %s\n' "$(ui audit_status)" "$(ui audit_check)" "$(ui audit_details)"
-    separator
+    local row level label details terminal_width
+    terminal_width=$(audit_terminal_width)
+
+    printf '\\n'
+    printf '%s  ' "$(ui audit_status)"
+    audit_print_padded "$(ui audit_check)" 32
+    printf '  %s\\n' "$(ui audit_details)"
+    audit_print_separator "$terminal_width"
+
     for row in "${AUDIT_ROWS[@]}"; do
         IFS='|' read -r level label details <<< "$row"
         label=$(audit_localize_text "$label")
-        details=$(trim_display "$(audit_localize_text "$details")" 52)
-        case "$level" in
-            OK) color="$GREEN"; badge="[OK]" ;;
-            WARN) color="$YELLOW"; badge="[WARN]" ;;
-            FAIL) color="$RED"; badge="[FAIL]" ;;
-            *) color="$BLUE"; badge="[INFO]" ;;
-        esac
-        printf '%b' "$color"
-        printf '%-7s' "$badge"
-        printf '%b' "$NC"
-        printf '  %-27.27s  %s\n' "$label" "$details"
+        details=$(audit_localize_text "$details")
+        audit_print_row "$level" "$label" "$details" "$terminal_width"
     done
-    separator
+
+    audit_print_separator "$terminal_width"
     printf '%s ' "$(ui audit_summary):"
     printf '%b' "$GREEN"; printf '%d %s' "$AUDIT_OK" "$(ui audit_ok)"; printf '%b' "$NC"; printf '  |  '
     printf '%b' "$YELLOW"; printf '%d %s' "$AUDIT_WARN" "$(ui audit_warnings)"; printf '%b' "$NC"; printf '  |  '
     printf '%b' "$RED"; printf '%d %s' "$AUDIT_FAIL" "$(ui audit_errors)"; printf '%b' "$NC"; printf '  |  '
-    printf '%b' "$BLUE"; printf '%d %s\n' "$AUDIT_INFO" "$(ui audit_info)"; printf '%b' "$NC"
+    printf '%b' "$BLUE"; printf '%d %s\\n' "$AUDIT_INFO" "$(ui audit_info)"; printf '%b' "$NC"
 }
 
 service_name_ssh() {
@@ -1247,9 +1394,78 @@ ssh_config_match_context_report() {
     done
 }
 
+ssh_config_editor_socket_mode() {
+    local systemctl_bin="${1:-systemctl}" preferred_service="${2:-ssh}"
+    local socket_load socket_active socket_sub service_name service_load service_active
+    local -a candidates=("$preferred_service")
+
+    if [[ "$preferred_service" == ssh ]]; then
+        candidates+=(sshd)
+    elif [[ "$preferred_service" == sshd ]]; then
+        candidates+=(ssh)
+    fi
+
+    SSH_EDITOR_SOCKET_MODE="inactive"
+    SSH_EDITOR_SOCKET_SERVICE_STATE=""
+    SSH_EDITOR_SOCKET_SERVICE_NAME=""
+
+    socket_load=$("$systemctl_bin" show -p LoadState --value ssh.socket 2>/dev/null) || return 1
+    case "$socket_load" in
+        not-found) return 0 ;;
+        loaded) ;;
+        *) return 1 ;;
+    esac
+
+    socket_active=$("$systemctl_bin" show -p ActiveState --value ssh.socket 2>/dev/null) || return 1
+    case "$socket_active" in
+        inactive) return 0 ;;
+        active) ;;
+        *) return 1 ;;
+    esac
+
+    socket_sub=$("$systemctl_bin" show -p SubState --value ssh.socket 2>/dev/null) || return 1
+    [[ "$socket_sub" == listening ]] || return 1
+
+    service_name=""
+    for candidate in "${candidates[@]}"; do
+        service_load=$("$systemctl_bin" show -p LoadState --value "${candidate}.service" 2>/dev/null) || return 1
+        if [[ "$service_load" == loaded ]]; then
+            service_name="$candidate"
+            break
+        fi
+    done
+    [[ -n "$service_name" ]] || return 1
+
+    service_active=$("$systemctl_bin" show -p ActiveState --value "${service_name}.service" 2>/dev/null) || return 1
+    case "$service_active" in
+        active|inactive) ;;
+        *) return 1 ;;
+    esac
+
+    SSH_EDITOR_SOCKET_MODE="active"
+    SSH_EDITOR_SOCKET_SERVICE_STATE="$service_active"
+    SSH_EDITOR_SOCKET_SERVICE_NAME="$service_name"
+    return 0
+}
+
+ssh_config_editor_reload_service() {
+    local service_name="$1" socket_mode="${2:-inactive}" systemctl_bin="${3:-systemctl}"
+    if [[ "$socket_mode" == active ]]; then
+        "$systemctl_bin" try-reload-or-restart "$service_name"
+    elif [[ "$socket_mode" == inactive ]]; then
+        "$systemctl_bin" reload "$service_name"
+    else
+        return 1
+    fi
+}
+
 ssh_config_editor_preflight() {
-    local config="$1" dropin_dir="$2" sshd_bin="${3:-sshd}" systemctl_bin="${4:-systemctl}" socket_state socket_load_state
+    local config="$1" dropin_dir="$2" sshd_bin="${3:-sshd}" systemctl_bin="${4:-systemctl}"
+
     SSH_EDITOR_PREFLIGHT_REASON="preflight_generic"
+    SSH_EDITOR_SOCKET_MODE="unknown"
+    SSH_EDITOR_SOCKET_SERVICE_STATE=""
+    SSH_EDITOR_SOCKET_SERVICE_NAME=""
 
     if [[ ! -f "$config" || -L "$config" ]]; then
         SSH_EDITOR_PREFLIGHT_REASON="preflight_config_missing"
@@ -1271,31 +1487,14 @@ ssh_config_editor_preflight() {
         SSH_EDITOR_PREFLIGHT_REASON="preflight_config_invalid"
         return 1
     fi
-
-    # Socket activation must be positively inactive when the unit exists.
-    # A missing unit means socket activation is unavailable; unknown states fail closed.
-    socket_load_state=$("$systemctl_bin" show -p LoadState --value ssh.socket 2>/dev/null) || {
-        SSH_EDITOR_PREFLIGHT_REASON="preflight_socket_unknown"
+    if ! ssh_config_editor_socket_mode "$systemctl_bin" ssh; then
+        SSH_EDITOR_PREFLIGHT_REASON="preflight_socket_unavailable"
+        SSH_EDITOR_SOCKET_MODE="unknown"
         return 1
-    }
-    case "$socket_load_state" in
-        not-found) SSH_EDITOR_PREFLIGHT_REASON=""; return 0 ;;
-        loaded) ;;
-        *) SSH_EDITOR_PREFLIGHT_REASON="preflight_socket_unknown"; return 1 ;;
-    esac
-    socket_state=$("$systemctl_bin" show -p ActiveState --value ssh.socket 2>/dev/null) || {
-        SSH_EDITOR_PREFLIGHT_REASON="preflight_socket_unknown"
-        return 1
-    }
-    if [[ "$socket_state" == inactive ]]; then
-        SSH_EDITOR_PREFLIGHT_REASON=""
-        return 0
     fi
-    case "$socket_state" in
-        unknown|failed|'') SSH_EDITOR_PREFLIGHT_REASON="preflight_socket_unknown" ;;
-        *) SSH_EDITOR_PREFLIGHT_REASON="preflight_socket_active" ;;
-    esac
-    return 1
+
+    SSH_EDITOR_PREFLIGHT_REASON=""
+    return 0
 }
 ssh_config_editor_supported() {
     local config="${1:-/etc/ssh/sshd_config}" dropin_dir="${2:-/etc/ssh/sshd_config.d}"
@@ -1866,6 +2065,7 @@ ssh_config_editor_finalize_apply() {
     local config="$1" backup="$2" sshd_bin="${3:-sshd}" expected_applied="${4:-}"
     config=$(realpath -e -- "$config") || return 2
     local service_name="" current="" restored_fingerprint="" lock_fd rollback_rc existing_lock_fd="${SSH_CONFIG_TRANSACTION_LOCK_FD:-}"
+    local socket_mode="${SSH_EDITOR_SOCKET_MODE:-inactive}"
 
     # Reuse the transaction's already-held lock when the interactive editor
     # requested a continuous commit->reload critical section. Direct helper
@@ -1936,7 +2136,7 @@ ssh_config_editor_finalize_apply() {
             flock -u "$lock_fd"; exec {lock_fd}>&-
             return 3
         fi
-        if systemctl reload "$service_name"; then
+        if ssh_config_editor_reload_service "$service_name" "$socket_mode"; then
             current=$(_ssh_config_file_fingerprint "$config") || current=""
             if [[ "$current" == "$expected_applied" ]]; then
                 flock -u "$lock_fd"; exec {lock_fd}>&-
@@ -1980,7 +2180,7 @@ ssh_config_editor_finalize_apply() {
             flock -u "$lock_fd"; exec {lock_fd}>&-
             return 3
         fi
-        if ! systemctl reload "$service_name"; then
+        if ! ssh_config_editor_reload_service "$service_name" "$socket_mode"; then
             printf 'CRITICAL: original configuration was restored, but SSH service reload also failed. Inspect service %s; backup: %s\\n' "$service_name" "$backup" >&2
             flock -u "$lock_fd"; exec {lock_fd}>&-
             return 2
@@ -2206,6 +2406,10 @@ ssh_editor_interactive() {
         pause_menu; return
     fi
     success "$(ui preflight_ready)"
+    if [[ "$SSH_EDITOR_SOCKET_MODE" == active ]]; then
+        info "$(ui preflight_socket_mode)"
+        info "$(ui preflight_socket_reload)"
+    fi
 
     if ! ssh_config_editor_supported "$config" "$dropins"; then
         local tree_tmp=""
