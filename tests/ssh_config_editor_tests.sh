@@ -875,6 +875,12 @@ case "$property:$unit" in
             printf 'dead\n'
         fi
         ;;
+    Listen:ssh.socket)
+        printf '%s\\n' "${SSH_TEST_SOCKET_LISTEN:-0.0.0.0:22 (Stream)}"
+        ;;
+    Triggers:ssh.socket)
+        printf '%s\\n' "${SSH_TEST_SOCKET_TRIGGERS:-ssh.service}"
+        ;;
     LoadState:ssh.service)
         printf '%s\n' "${SSH_TEST_SSH_SERVICE_LOAD_STATE:-loaded}"
         ;;
@@ -1291,8 +1297,11 @@ assert_true "shared preflight accepts active listening ssh.socket with active se
     env SSH_TEST_SOCKET_STATE=active SSH_TEST_SSH_SERVICE_STATE=active PATH="$guard_bin:$PATH" bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5" && [[ "$SSH_EDITOR_SOCKET_MODE" == active && "$SSH_EDITOR_SOCKET_SERVICE_STATE" == active ]]' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
 assert_false "shared preflight rejects active ssh.socket without ssh.service" \
     env SSH_TEST_SOCKET_STATE=active SSH_TEST_SSH_SERVICE_LOAD_STATE=not-found PATH="$guard_bin:$PATH" bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
-assert_false "shared preflight rejects active socket not in listening state" \
-    env SSH_TEST_SOCKET_STATE=active SSH_TEST_SOCKET_SUBSTATE=failed PATH="$guard_bin:$PATH" bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_true "shared preflight accepts active socket with running substate and valid Listen property" \
+    env SSH_TEST_SOCKET_STATE=active SSH_TEST_SOCKET_SUBSTATE=running PATH="$guard_bin:$PATH" bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5" && [[ "$SSH_EDITOR_SOCKET_MODE" == active ]]' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_false "shared preflight rejects active socket without Listen property and valid substate" \
+    env SSH_TEST_SOCKET_STATE=active SSH_TEST_SOCKET_SUBSTATE=failed SSH_TEST_SOCKET_LISTEN= PATH="$guard_bin:$PATH" bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_contains "socket preflight records listener diagnostic" "no listener confirmed" <(env SSH_TEST_SOCKET_STATE=active SSH_TEST_SOCKET_SUBSTATE=failed SSH_TEST_SOCKET_LISTEN= PATH="$guard_bin:$PATH" bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5" || true; printf "%s\\n" "$SSH_EDITOR_SOCKET_DIAGNOSTIC"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl")
 assert_false "shared preflight blocks unknown ssh.socket state" \
     env SSH_TEST_SOCKET_STATE=unknown bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
 assert_false "shared preflight blocks unreadable ssh.socket state" \
