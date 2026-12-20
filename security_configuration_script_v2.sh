@@ -2119,6 +2119,14 @@ ssh_config_editor_finalize_apply() {
         service_name=sshd
     fi
 
+    if [[ -n "$service_name" && "$socket_mode" == active ]]; then
+        if ssh_config_editor_socket_mode systemctl "$service_name"; then
+            socket_mode="$SSH_EDITOR_SOCKET_MODE"
+        else
+            socket_mode="unknown"
+        fi
+    fi
+
     # A non-cooperating administrator may have edited the file while systemd
     # state was queried. Recheck before any further action.
     current=$(_ssh_config_file_fingerprint "$config") || current=""
