@@ -1522,7 +1522,7 @@ include_race_root="$openssh_root/include-race"
 mkdir -p "$include_race_root"
 include_race_config="$include_race_root/sshd_config"
 include_race_dropin="$include_race_root/10-hardening.conf"
-printf 'HostKey %s\nInclude %s\n' "$openssh_root/host_ed25519" "$include_race_root/*.conf" > "$include_race_config"
+printf 'HostKey %s\nInclude %s\nPasswordAuthentication yes\n' "$openssh_root/host_ed25519" "$include_race_root/*.conf" > "$include_race_config"
 printf "PasswordAuthentication yes\n" > "$include_race_dropin"
 SSH_EDITOR_CONFIG_PATH="$include_race_config"
 SSH_EDITOR_TREE_FINGERPRINT=$(_ssh_config_tree_fingerprint "$include_race_config")
