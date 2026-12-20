@@ -358,6 +358,20 @@ ui() {
         en:preflight_runtime_dir_unsafe) printf '/run or /run/sshd has unsafe permissions, ownership, or type. Changes are blocked.' ;;
         ru:preflight_runtime_dir_created) printf 'Для проверки OpenSSH создан отсутствовавший runtime-каталог /run/sshd (права 0755).' ;;
         en:preflight_runtime_dir_created) printf 'Created the missing OpenSSH runtime directory /run/sshd (mode 0755) for validation.' ;;
+        ru:editor_preview_file) printf 'Файл конфигурации' ;;
+        en:editor_preview_file) printf 'Configuration file' ;;
+        ru:editor_preview_parameter) printf 'Параметр' ;;
+        en:editor_preview_parameter) printf 'Setting' ;;
+        ru:editor_preview_current) printf 'Текущее значение' ;;
+        en:editor_preview_current) printf 'Current value' ;;
+        ru:editor_preview_new) printf 'Новое значение' ;;
+        en:editor_preview_new) printf 'New value' ;;
+        ru:editor_override_note) printf 'Старая закомментированная строка останется без изменений. Активное значение будет записано в управляемый блок в начале файла.' ;;
+        en:editor_override_note) printf 'The old commented line will remain unchanged. The active value is written to a managed block at the beginning of the file.' ;;
+        ru:editor_effective_mismatch) printf 'После сохранения OpenSSH не подтвердил ожидаемое эффективное значение. Изменение отменено, исходная конфигурация восстановлена.' ;;
+        en:editor_effective_mismatch) printf 'OpenSSH did not report the expected effective value after saving. The change was cancelled and the original configuration restored.' ;;
+        ru:editor_daemon_reloaded) printf 'Обнаружены изменения unit-файла systemd. Выполнен daemon-reload перед перечитыванием SSH.' ;;
+        en:editor_daemon_reloaded) printf 'Systemd unit changes were detected. daemon-reload was run before reloading SSH.' ;;
         *) printf '%s' "$key" ;;
     esac
 }
@@ -933,7 +947,41 @@ ssh_hostkeys_screen() {
     info "$(ui keys_readonly_hint)"
     pause_menu
 }
-SSH_BACKUP_DIR="/var/backups/server-security-script/ssh"
+ssh_config_prepare_backup_dir() {
+    local backup_dir="${1:-${SSH_BACKUP_DIR:-/var/backups/ssh}}"
+    local parent parent_owner parent_mode dir_owner dir_mode resolved_parent
+
+    [[ "$backup_dir" == /* && "$backup_dir" != "/" ]] || return 1
+    parent=$(dirname -- "$backup_dir") || return 1
+    [[ -d "$parent" && ! -L "$parent" ]] || return 1
+    resolved_parent=$(realpath -e -- "$parent") || return 1
+    [[ "$resolved_parent" == "$parent" ]] || return 1
+
+    parent_owner=$(stat -c '%u' -- "$parent" 2>/dev/null) || return 1
+    [[ "$parent_owner" == "$EUID" || "$parent_owner" == 0 ]] || return 1
+    parent_mode=$(stat -c '%a' -- "$parent" 2>/dev/null) || return 1
+    [[ "$parent_mode" =~ ^[0-7]{3,4}$ ]] || return 1
+    # A sticky shared parent such as /tmp is acceptable for isolated tests;
+    # normal production parents must not be group/world writable.
+    if (( (8#$parent_mode & 0022) != 0 && (8#$parent_mode & 01000) == 0 )); then
+        return 1
+    fi
+
+    [[ ! -L "$backup_dir" ]] || return 1
+    if [[ ! -e "$backup_dir" ]]; then
+        install -d -m 0700 -- "$backup_dir" || return 1
+    fi
+    [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || return 1
+    dir_owner=$(stat -c '%u' -- "$backup_dir" 2>/dev/null) || return 1
+    [[ "$dir_owner" == "$EUID" ]] || return 1
+    chmod 0700 -- "$backup_dir" || return 1
+    dir_mode=$(stat -c '%a' -- "$backup_dir" 2>/dev/null) || return 1
+    [[ "$dir_mode" == 700 ]] || return 1
+    SSH_BACKUP_DIR="$backup_dir"
+    return 0
+}
+
+SSH_BACKUP_DIR="${SSH_BACKUP_DIR:-/var/backups/ssh}"
 
 ssh_preflight_screen() {
     show_header
@@ -1004,9 +1052,15 @@ ssh_backup_configs() {
         pause_menu
         return
     fi
-    install -d -m 700 "$SSH_BACKUP_DIR" || { error "$(ui backup_failed)"; pause_menu; return; }
+    if ! ssh_config_prepare_backup_dir "$SSH_BACKUP_DIR"; then
+        error "$(ui backup_failed)"
+        pause_menu
+        return
+    fi
     timestamp=$(date '+%Y%m%d-%H%M%S')
-    archive="$SSH_BACKUP_DIR/ssh-config-${timestamp}.tar.gz"
+    archive=$(mktemp "$SSH_BACKUP_DIR/ssh-config-${timestamp}.XXXXXX.tar.gz") || {
+        error "$(ui backup_failed)"; pause_menu; return;
+    }
     local -a archive_paths=(sshd_config)
     [[ -d /etc/ssh/sshd_config.d && ! -L /etc/ssh/sshd_config.d ]] && archive_paths+=(sshd_config.d)
     if tar -czf "$archive" -C /etc/ssh "${archive_paths[@]}"; then
@@ -1505,6 +1559,11 @@ ssh_config_editor_socket_mode() {
 
 ssh_config_editor_reload_service() {
     local service_name="$1" socket_mode="${2:-inactive}" systemctl_bin="${3:-systemctl}"
+    local daemon_reload_state=""
+    daemon_reload_state=$("$systemctl_bin" show -p NeedDaemonReload --value "${service_name}.service" 2>/dev/null) || daemon_reload_state=""
+    if [[ "$daemon_reload_state" == yes ]]; then
+        "$systemctl_bin" daemon-reload || return 1
+    fi
     if [[ "$socket_mode" == active ]]; then
         "$systemctl_bin" try-reload-or-restart "$service_name"
     elif [[ "$socket_mode" == inactive ]]; then
@@ -1896,7 +1955,7 @@ _ssh_config_editor_prepare_lockfile() {
 
 ssh_config_editor_transaction() {
     local config="$1" key="$2" value="$3" validator="$4" expected_before="${5:-}" stage_function="${6:-ssh_config_editor_stage}" hold_lock="${7:-no}"
-    local candidate="" backup="" lock_file="" before="" after="" dir editor_tree_config="" current_tree=""
+    local candidate="" backup="" backup_name="" lock_file="" before="" after="" dir editor_tree_config="" current_tree=""
     local lock_fd
 
     [[ -f "$config" && ! -L "$config" ]] || return 1
@@ -1956,7 +2015,12 @@ ssh_config_editor_transaction() {
         return 1
     fi
 
-    backup=$(mktemp "${config}.backup.XXXXXX") || {
+    ssh_config_prepare_backup_dir "${SSH_BACKUP_DIR:-/var/backups/ssh}" || {
+        rm -f -- "$candidate"
+        flock -u "$lock_fd"; exec {lock_fd}>&-; return 1;
+    }
+    backup_name=$(basename -- "$config")
+    backup=$(mktemp "$SSH_BACKUP_DIR/${backup_name}.backup.XXXXXX") || {
         rm -f -- "$candidate"
         flock -u "$lock_fd"; exec {lock_fd}>&-; return 1;
     }
@@ -2169,6 +2233,7 @@ ssh_config_editor_restore_backup() {
 # 3=a newer external edit was detected and deliberately left untouched.
 ssh_config_editor_finalize_apply() {
     local config="$1" backup="$2" sshd_bin="${3:-sshd}" expected_applied="${4:-}"
+    local verify_directive="${5:-}" verify_value="${6:-}"
     config=$(realpath -e -- "$config") || return 2
     local service_name="" current="" restored_fingerprint="" lock_fd rollback_rc existing_lock_fd="${SSH_CONFIG_TRANSACTION_LOCK_FD:-}"
     local socket_mode="${SSH_EDITOR_APPLY_SOCKET_MODE:-inactive}"
@@ -2241,27 +2306,41 @@ ssh_config_editor_finalize_apply() {
         return 3
     fi
 
-    # If the applied file is invalid or no reloadable SSH unit exists,
-    # fall through to guarded rollback. Otherwise reload it.
+    # Verify both syntax and the exact effective directive after atomic replacement.
+    # A successful rename/reload is not enough: never report success unless sshd -T
+    # on the committed file returns the requested value.
     if ssh_config_validate_openssh_candidate "$config" "$sshd_bin" && [[ -n "$service_name" ]]; then
-        current=$(_ssh_config_file_fingerprint "$config") || current=""
-        if [[ -z "$current" || "$current" != "$expected_applied" ]]; then
-            printf 'WARNING: SSH configuration changed before reload. Newer edits were preserved; no rollback was attempted. Backup: %s\n' "$backup" >&2
-            flock -u "$lock_fd"; exec {lock_fd}>&-
-            return 3
-        fi
-        if ssh_config_editor_reload_service "$service_name" "$socket_mode"; then
+        if [[ -n "$verify_directive" ]] &&
+           ! ssh_config_validate_openssh_setting "$config" "$verify_directive" "$verify_value" "$sshd_bin"; then
+            printf 'ERROR: committed SSH file does not produce the requested effective value (%s=%s). Rolling back. Backup: %s\n' "$verify_directive" "$verify_value" "$backup" >&2
+        else
             current=$(_ssh_config_file_fingerprint "$config") || current=""
-            if [[ "$current" == "$expected_applied" ]]; then
+            if [[ -z "$current" || "$current" != "$expected_applied" ]]; then
+                printf 'WARNING: SSH configuration changed before reload. Newer edits were preserved; no rollback was attempted. Backup: %s\n' "$backup" >&2
                 flock -u "$lock_fd"; exec {lock_fd}>&-
-                return 0
+                return 3
             fi
-            printf 'WARNING: SSH configuration changed while reload was running. No rollback was attempted; inspect the active service and newer file contents. Backup: %s\n' "$backup" >&2
-            flock -u "$lock_fd"; exec {lock_fd}>&-
-            return 3
+            if ssh_config_editor_reload_service "$service_name" "$socket_mode"; then
+                current=$(_ssh_config_file_fingerprint "$config") || current=""
+                if [[ "$current" == "$expected_applied" ]]; then
+                    if [[ -n "$verify_directive" ]] &&
+                       ! ssh_config_validate_openssh_setting "$config" "$verify_directive" "$verify_value" "$sshd_bin"; then
+                        printf 'ERROR: after SSH reload, sshd -T reports a different value than requested (%s=%s). Rolling back. Backup: %s\n' "$verify_directive" "$verify_value" "$backup" >&2
+                    else
+                        flock -u "$lock_fd"; exec {lock_fd}>&-
+                        return 0
+                    fi
+                else
+                    printf 'WARNING: SSH configuration changed while reload was running. No rollback was attempted; inspect the active service and newer file contents. Backup: %s\n' "$backup" >&2
+                    flock -u "$lock_fd"; exec {lock_fd}>&-
+                    return 3
+                fi
+            fi
         fi
     elif [[ -z "$service_name" ]]; then
         printf 'ERROR: no reloadable SSH service was detected; restoring the previous configuration.\n' >&2
+    else
+        printf 'ERROR: committed SSH configuration failed validation; restoring the previous configuration. Backup: %s\n' "$backup" >&2
     fi
 
     # Roll back only if the file is still exactly the version committed by this
@@ -2318,6 +2397,7 @@ ssh_config_editor_finalize_apply() {
 ssh_config_editor_apply_transaction() {
     local config="$1" key="$2" value="$3" validator="$4"
     local expected_before="${5:-}" stage_function="${6:-ssh_config_editor_stage}"
+    local verify_directive="${7:-}" verify_value="${8:-}"
     local backup="" rc=0
 
     SSH_EDITOR_DEFERRED_SIGNAL=""
@@ -2332,7 +2412,7 @@ ssh_config_editor_apply_transaction() {
         "$expected_before" "$stage_function" yes; then
         backup="$SSH_CONFIG_LAST_BACKUP"
         if ssh_config_editor_finalize_apply "$config" "$backup" "${SSH_EDITOR_SSHD_BIN:-sshd}" \
-            "$SSH_CONFIG_LAST_APPLIED_FINGERPRINT"; then
+            "$SSH_CONFIG_LAST_APPLIED_FINGERPRINT" "$verify_directive" "$verify_value"; then
             rc=0
         else
             rc=$?
@@ -2341,8 +2421,6 @@ ssh_config_editor_apply_transaction() {
         rc=$?
     fi
 
-    # The transaction/finalizer must have released its retained descriptor
-    # before the original signal policy is restored.
     trap on_interrupt INT TERM
     SSH_EDITOR_APPLY_SOCKET_MODE=""
     if [[ -n "$SSH_EDITOR_DEFERRED_SIGNAL" ]]; then
@@ -2497,6 +2575,11 @@ ssh_editor_match_inspect() {
         return 1
     fi
 }
+ssh_editor_print_setting() {
+    local LC_CTYPE=C.UTF-8
+    printf '  %-38s : %s\n' "$1" "$2"
+}
+
 ssh_editor_interactive() {
     SSH_EDITOR_APPLY_SOCKET_MODE=""
     show_header
@@ -2504,7 +2587,7 @@ ssh_editor_interactive() {
     local config="/etc/ssh/sshd_config" dropins="/etc/ssh/sshd_config.d"
     local sshd_bin="" effective directive value current choice candidate before answer
     local key_ok=no admin_ok=no firewall_ok=no admin_user=""
-    local diff_status backup label
+    local backup label
 
     if (( EUID != 0 )); then error "$(ui root_required)"; pause_menu; return; fi
     if ! command -v sshd >/dev/null 2>&1 || ! command -v systemctl >/dev/null 2>&1; then
@@ -2554,13 +2637,13 @@ ssh_editor_interactive() {
     fi
 
     effective=$("$sshd_bin" -T -f "$config" 2>/dev/null) || { error "$(ui ssh_effective_failed)"; pause_menu; return; }
-    printf '\n%s\n' "$(ui current_effective)"
-    printf '%-32s %s\n' "$(ui effective_root)" "$(effective_display_value "$(ssh_effective_value "$effective" permitrootlogin)" root)"
-    printf '%-32s %s\n' "$(ui effective_password)" "$(effective_display_value "$(ssh_effective_value "$effective" passwordauthentication)" password)"
-    printf '%-32s %s\n' "$(ui effective_pubkey)" "$(effective_display_value "$(ssh_effective_value "$effective" pubkeyauthentication)" pubkey)"
-    printf '%-32s %s\n' "$(ui effective_tries)" "$(ssh_effective_value "$effective" maxauthtries)"
-    printf '%-32s %s %s\n' "$(ui effective_grace)" "$(ssh_effective_value "$effective" logingracetime)" "$(ui effective_seconds)"
-    printf '%-32s %s\n' "$(ui effective_port)" "$(ssh_effective_value "$effective" port)"
+    printf '\n%s\n\n' "$(ui current_effective)"
+    ssh_editor_print_setting "$(ui effective_root)" "$(effective_display_value "$(ssh_effective_value "$effective" permitrootlogin)" root)"
+    ssh_editor_print_setting "$(ui effective_password)" "$(effective_display_value "$(ssh_effective_value "$effective" passwordauthentication)" password)"
+    ssh_editor_print_setting "$(ui effective_pubkey)" "$(effective_display_value "$(ssh_effective_value "$effective" pubkeyauthentication)" pubkey)"
+    ssh_editor_print_setting "$(ui effective_tries)" "$(ssh_effective_value "$effective" maxauthtries)"
+    ssh_editor_print_setting "$(ui effective_grace)" "$(ssh_effective_value "$effective" logingracetime) $(ui effective_seconds)"
+    ssh_editor_print_setting "$(ui effective_port)" "$(ssh_effective_value "$effective" port)"
 
     printf '\n%s\n' "$(ui editor_group_auth)"
     separator
@@ -2635,11 +2718,14 @@ ssh_editor_interactive() {
         rm -f -- "$candidate"
         error "$(ui editor_validation_failed)"; pause_menu; return
     fi
+    current=$(ssh_effective_value "$effective" "${directive,,}")
     printf '\n%s\n' "$(ui proposed_change)"
-    if diff -u -- "$config" "$candidate"; then :; else
-        diff_status=$?
-        if (( diff_status > 1 )); then rm -f -- "$candidate"; error "$(ui editor_diff_failed)"; pause_menu; return; fi
-    fi
+    ssh_editor_print_setting "$(ui editor_preview_file)" "$config"
+    ssh_editor_print_setting "$(ui editor_preview_parameter)" "$directive"
+    ssh_editor_print_setting "$(ui editor_preview_current)" "$current"
+    ssh_editor_print_setting "$(ui editor_preview_new)" "$value"
+    printf '\n'
+    info "$(ui editor_override_note)"
     rm -f -- "$candidate"
     read -r -p "$(ui editor_apply_confirm_short) " answer || return
     if [[ "$answer" != APPLY ]]; then info "$(ui editor_cancelled)"; pause_menu; return; fi
@@ -2647,7 +2733,7 @@ ssh_editor_interactive() {
         error "$(ui editor_config_changed)"; pause_menu; return
     fi
     if ! ssh_config_editor_apply_transaction "$config" "$directive" "$value" \
-        ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_global_override; then
+        ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_global_override "$directive" "$value"; then
         error "$(ui editor_transaction_failed)"
         pause_menu; return
     fi
