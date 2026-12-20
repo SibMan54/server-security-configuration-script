@@ -993,9 +993,9 @@ ssh_config_reserve_timestamped_path() {
     # O_EXCL-style creation via noclobber prevents collisions without opaque random suffixes.
     while (( sequence < 1000 )); do
         if (( sequence == 0 )); then
-            name="$prefix$timestamp\${suffix}"
+            name="$prefix$timestamp$suffix"
         else
-            name="$prefix$timestamp-$sequence\${suffix}"
+            name="$prefix$timestamp-$sequence$suffix"
         fi
         path="$directory/$name"
         if ( set -o noclobber; : > "$path" ) 2>/dev/null; then
