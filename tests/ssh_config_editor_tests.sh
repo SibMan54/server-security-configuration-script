@@ -850,19 +850,44 @@ OPENSSH_INVALID
     cat > "$guard_bin/systemctl" <<'GUARD_SYSTEMCTL'
 #!/usr/bin/env bash
 [[ "${SSH_TEST_SYSTEMCTL_ERROR:-no}" != yes ]] || exit 1
-if [[ "${3:-}" == LoadState ]]; then
-    printf '%s\n' "${SSH_TEST_SOCKET_LOAD_STATE:-loaded}"
-    exit 0
-fi
-case "${SSH_TEST_SOCKET_STATE:-}" in
-    active|inactive|unknown) printf "%s\n" "$SSH_TEST_SOCKET_STATE" ;;
-    *)
-        if [[ "${SSH_TEST_SOCKET_ACTIVE:-no}" == yes ]]; then
-            printf "active\n"
+[[ "$1" == show ]] || exit 1
+property="${3:-}"
+unit="${5:-}"
+case "$property:$unit" in
+    LoadState:ssh.socket)
+        printf '%s\\n' "${SSH_TEST_SOCKET_LOAD_STATE:-loaded}"
+        ;;
+    ActiveState:ssh.socket)
+        if [[ -n "${SSH_TEST_SOCKET_STATE:-}" ]]; then
+            printf '%s\\n' "$SSH_TEST_SOCKET_STATE"
+        elif [[ "${SSH_TEST_SOCKET_ACTIVE:-no}" == yes ]]; then
+            printf 'active\\n'
         else
-            printf "inactive\n"
+            printf 'inactive\\n'
         fi
         ;;
+    SubState:ssh.socket)
+        if [[ "${SSH_TEST_SOCKET_STATE:-${SSH_TEST_SOCKET_ACTIVE:-no}}" == active ]]; then
+            printf 'listening\\n'
+        elif [[ -n "${SSH_TEST_SOCKET_SUBSTATE:-}" ]]; then
+            printf '%s\\n' "$SSH_TEST_SOCKET_SUBSTATE"
+        else
+            printf 'dead\\n'
+        fi
+        ;;
+    LoadState:ssh.service)
+        printf '%s\\n' "${SSH_TEST_SSH_SERVICE_LOAD_STATE:-loaded}"
+        ;;
+    ActiveState:ssh.service)
+        printf '%s\\n' "${SSH_TEST_SSH_SERVICE_STATE:-inactive}"
+        ;;
+    LoadState:sshd.service)
+        printf '%s\\n' "${SSH_TEST_SSHD_SERVICE_LOAD_STATE:-not-found}"
+        ;;
+    ActiveState:sshd.service)
+        printf '%s\\n' "${SSH_TEST_SSHD_SERVICE_STATE:-inactive}"
+        ;;
+    *) exit 1 ;;
 esac
 GUARD_SYSTEMCTL
     cat > "$guard_bin/ufw" <<'GUARD_UFW'
@@ -1252,14 +1277,46 @@ assert_true "shared preflight accepts absent ssh.socket unit" \
     env SSH_TEST_SOCKET_LOAD_STATE=not-found bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
 assert_false "shared preflight rejects unknown ssh.socket LoadState" \
     env SSH_TEST_SOCKET_LOAD_STATE=unknown bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
-assert_false "shared preflight blocks active ssh.socket" \
-    env SSH_TEST_SOCKET_STATE=active bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_true "shared preflight accepts active listening ssh.socket with inactive service" \
+    env SSH_TEST_SOCKET_STATE=active SSH_TEST_SSH_SERVICE_STATE=inactive PATH="$guard_bin:$PATH" bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5" && [[ "$SSH_EDITOR_SOCKET_MODE" == active && "$SSH_EDITOR_SOCKET_SERVICE_STATE" == inactive ]]' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_true "shared preflight accepts active listening ssh.socket with active service" \
+    env SSH_TEST_SOCKET_STATE=active SSH_TEST_SSH_SERVICE_STATE=active PATH="$guard_bin:$PATH" bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5" && [[ "$SSH_EDITOR_SOCKET_MODE" == active && "$SSH_EDITOR_SOCKET_SERVICE_STATE" == active ]]' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_false "shared preflight rejects active ssh.socket without ssh.service" \
+    env SSH_TEST_SOCKET_STATE=active SSH_TEST_SSH_SERVICE_LOAD_STATE=not-found PATH="$guard_bin:$PATH" bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+assert_false "shared preflight rejects active socket not in listening state" \
+    env SSH_TEST_SOCKET_STATE=active SSH_TEST_SOCKET_SUBSTATE=failed PATH="$guard_bin:$PATH" bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
 assert_false "shared preflight blocks unknown ssh.socket state" \
     env SSH_TEST_SOCKET_STATE=unknown bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
 assert_false "shared preflight blocks unreadable ssh.socket state" \
     env SSH_TEST_SYSTEMCTL_ERROR=yes bash -c 'source "$1"; ssh_config_editor_preflight "$2" "$3" "$4" "$5"' _ "$SCRIPT" "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
 assert_false "shared preflight rejects invalid SSH config" \
     ssh_config_editor_preflight "$openssh_root/invalid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
+
+# Socket mode must use a non-starting reload operation; regular service mode keeps reload.
+reload_mode_bin="$TEST_ROOT/reload-mode-bin"
+mkdir -p "$reload_mode_bin"
+cat > "$reload_mode_bin/systemctl" <<'RELOAD_MODE_SYSTEMCTL'
+#!/usr/bin/env bash
+printf '%s %s\\n' "$1" "${2:-}" >> "$SSH_RELOAD_MODE_LOG"
+exit 0
+RELOAD_MODE_SYSTEMCTL
+chmod 700 "$reload_mode_bin/systemctl"
+reload_mode_log="$TEST_ROOT/reload-mode.log"
+SSH_RELOAD_MODE_LOG="$reload_mode_log" ssh_config_editor_reload_service ssh active "$reload_mode_bin/systemctl"
+assert_contains "socket activation uses try-reload-or-restart" "try-reload-or-restart ssh" "$reload_mode_log"
+: > "$reload_mode_log"
+SSH_RELOAD_MODE_LOG="$reload_mode_log" ssh_config_editor_reload_service ssh inactive "$reload_mode_bin/systemctl"
+assert_contains "service-only mode uses reload" "reload ssh" "$reload_mode_log"
+
+# UTF-8 table regression: Russian labels stay complete and long result text wraps, not truncates.
+LANGUAGE=ru
+AUDIT_ROWS=("INFO|TCP listening endpoints|198.51.100.1:8080, 198.51.100.2:9090, all monitored TCP endpoints are displayed")
+COLUMNS=90 audit_print > "$TEST_ROOT/audit-table.txt"
+assert_contains "UTF-8 audit label is not byte-truncated" "TCP-точки прослушивания" "$TEST_ROOT/audit-table.txt"
+assert_contains "audit result heading is printed" "РЕЗУЛЬТАТ" "$TEST_ROOT/audit-table.txt"
+assert_contains "long audit result wraps without losing trailing text" "displayed" "$TEST_ROOT/audit-table.txt"
+assert_not_contains "audit table does not print escaped newline sequences" '\\n' "$TEST_ROOT/audit-table.txt"
+
 
 # Root access policy: prohibit-password also requires a confirmed alternate admin.
 root_prohibit_candidate="$openssh_root/root-prohibit.conf"
