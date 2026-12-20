@@ -42,21 +42,33 @@ printf 'Port 22\nPasswordAuthentication yes\n' > "$cfg"
 assert_true "rewrite existing directive succeeds" ssh_config_rewrite_directive "$cfg" PasswordAuthentication no
 assert_contains "existing directive updated" "PasswordAuthentication no" "$cfg"
 assert_not_contains "old active value removed" "PasswordAuthentication yes" "$cfg"
-assert_true "append missing directive succeeds" ssh_config_rewrite_directive "$cfg" PermitRootLogin no
-assert_contains "missing directive appended" "PermitRootLogin no" "$cfg"
+
+cfg_missing="$TEST_ROOT/missing-directive.conf"
+printf 'Port 22\n' > "$cfg_missing"
+missing_before=$(sha256sum "$cfg_missing")
+assert_status 2 "missing directive is refused rather than appended" ssh_config_rewrite_directive "$cfg_missing" PermitRootLogin no
+assert_true "missing directive refusal leaves file unchanged" test "$(sha256sum "$cfg_missing")" = "$missing_before"
 
 cfg_comment="$TEST_ROOT/commented.conf"
-printf '# PasswordAuthentication yes\nPort 22\n' > "$cfg_comment"
-assert_true "commented directive rewrite succeeds" ssh_config_rewrite_directive "$cfg_comment" PasswordAuthentication no
-assert_contains "comment remains" "# PasswordAuthentication yes" "$cfg_comment"
-assert_contains "active value appended" "PasswordAuthentication no" "$cfg_comment"
+printf '# MaxAuthTries 6 # OpenSSH default\nPort 22\n' > "$cfg_comment"
+comment_lines_before=$(wc -l < "$cfg_comment")
+assert_true "commented directive rewrite succeeds" ssh_config_rewrite_directive "$cfg_comment" MaxAuthTries 4
+assert_contains "commented directive is activated and updated in place" "MaxAuthTries 4 # OpenSSH default" "$cfg_comment"
+assert_not_contains "old commented directive is replaced" "# MaxAuthTries 6" "$cfg_comment"
+assert_true "commented directive edit does not add a line" test "$(wc -l < "$cfg_comment")" -eq "$comment_lines_before"
 
 cfg_dupe="$TEST_ROOT/duplicate.conf"
 printf 'PasswordAuthentication yes\nPasswordAuthentication no\n' > "$cfg_dupe"
 before=$(sha256sum "$cfg_dupe")
-assert_false "duplicate directives refused" ssh_config_rewrite_directive "$cfg_dupe" PasswordAuthentication no
+assert_status 2 "duplicate active directives refused" ssh_config_rewrite_directive "$cfg_dupe" PasswordAuthentication no
 after=$(sha256sum "$cfg_dupe")
 if [[ "$before" == "$after" ]]; then printf 'PASS: duplicate file remains unchanged\n'; ((pass+=1)); else printf 'FAIL: duplicate file remains unchanged\n'; ((fail+=1)); fi
+
+cfg_comment_dupe="$TEST_ROOT/commented-duplicate.conf"
+printf '#MaxAuthTries 6\n# MaxAuthTries 5\n' > "$cfg_comment_dupe"
+before_comment_dupe=$(sha256sum "$cfg_comment_dupe")
+assert_status 2 "ambiguous commented defaults refused" ssh_config_rewrite_directive "$cfg_comment_dupe" MaxAuthTries 4
+assert_true "ambiguous commented defaults leave file unchanged" test "$(sha256sum "$cfg_comment_dupe")" = "$before_comment_dupe"
 
 assert_false "reject invalid directive name" ssh_config_rewrite_directive "$cfg" 'Bad Key' no
 assert_false "reject unsafe value" ssh_config_rewrite_directive "$cfg" PasswordAuthentication 'no; touch /tmp/x'
@@ -71,15 +83,14 @@ assert_not_contains "mixed-case old value absent" "passwordauthentication yes" "
 cfg_case_dupe="$TEST_ROOT/case-duplicate.conf"
 printf 'PasswordAuthentication yes\npasswordauthentication no\n' > "$cfg_case_dupe"
 before_case=$(sha256sum "$cfg_case_dupe")
-assert_false "case-insensitive duplicates rejected" ssh_config_rewrite_directive "$cfg_case_dupe" PasswordAuthentication no
+assert_status 2 "case-insensitive duplicates rejected" ssh_config_rewrite_directive "$cfg_case_dupe" PasswordAuthentication no
 after_case=$(sha256sum "$cfg_case_dupe")
 if [[ "$before_case" == "$after_case" ]]; then printf 'PASS: mixed-case duplicate file remains unchanged\n'; ((pass+=1)); else printf 'FAIL: mixed-case duplicate file remains unchanged\n'; ((fail+=1)); fi
 
 cfg_mode="$TEST_ROOT/mode.conf"
-printf 'Port 22\n' > "$cfg_mode"
+printf 'Port 22\n# LoginGraceTime 2m\n' > "$cfg_mode"
 chmod 640 "$cfg_mode"
-assert_true "rewrite with permissions" ssh_config_rewrite_directive "$cfg_mode" Port 2222
-
+assert_true "rewrite preserves permissions" ssh_config_rewrite_directive "$cfg_mode" LoginGraceTime 60
 # A failed final rename must be reported and its temporary file removed.
 cfg_mv_fail="$TEST_ROOT/mv-failure.conf"
 printf "Port 22\n" > "$cfg_mv_fail"
@@ -155,26 +166,29 @@ mkdir -p "$include_editor_root/sshd_config.d"
 include_editor_config="$include_editor_root/sshd_config"
 cat > "$include_editor_config" <<'INCLUDE_EDITOR_ROOT'
 Include sshd_config.d/*.conf
+#PasswordAuthentication yes
+#PermitRootLogin prohibit-password
 Port 22
 INCLUDE_EDITOR_ROOT
 cat > "$include_editor_root/sshd_config.d/50-cloud.conf" <<'INCLUDE_EDITOR_DROPIN'
-PasswordAuthentication yes
+UseDNS no
 INCLUDE_EDITOR_DROPIN
 assert_true "Include and regular drop-in tree is editor-eligible" ssh_config_editor_supported "$include_editor_config" "$include_editor_root/sshd_config.d"
-include_candidate=$(ssh_config_editor_stage_global_override "$include_editor_config" PasswordAuthentication no)
-assert_true "global override candidate stages successfully" test -f "$include_candidate"
-assert_contains "managed override marker is present" "Managed by VPS security configuration script: SSH editor" "$include_candidate"
-assert_contains "managed override appears before Include" "PasswordAuthentication no" "$include_candidate"
+include_candidate=$(ssh_config_editor_stage_in_place "$include_editor_config" PasswordAuthentication no)
+assert_true "in-place candidate stages successfully" test -f "$include_candidate"
+assert_contains "commented setting is changed in place" "PasswordAuthentication no" "$include_candidate"
+assert_not_contains "old commented setting is removed" "#PasswordAuthentication yes" "$include_candidate"
+assert_not_contains "managed override marker is not added" "Managed by VPS security configuration script: SSH editor" "$include_candidate"
 assert_contains "original Include remains in main config" "Include sshd_config.d/*.conf" "$include_candidate"
-assert_contains "drop-in source remains unchanged" "PasswordAuthentication yes" "$include_editor_root/sshd_config.d/50-cloud.conf"
+assert_contains "drop-in source remains unchanged" "UseDNS no" "$include_editor_root/sshd_config.d/50-cloud.conf"
 
-include_candidate_second=$(ssh_config_editor_stage_global_override "$include_candidate" PermitRootLogin no)
-assert_true "second managed override stages successfully" test -f "$include_candidate_second"
-assert_contains "second managed override is retained" "PermitRootLogin no" "$include_candidate_second"
-assert_contains "first managed override is retained" "PasswordAuthentication no" "$include_candidate_second"
-assert_true "managed block has one begin marker" test "$(grep -Fc "# BEGIN Managed by VPS security configuration script: SSH editor" "$include_candidate_second")" -eq 1
-assert_true "managed block has one end marker" test "$(grep -Fc "# END Managed by VPS security configuration script: SSH editor" "$include_candidate_second")" -eq 1
-assert_false "Port is excluded from global override editor" ssh_config_editor_directive_supported Port
+include_candidate_second=$(ssh_config_editor_stage_in_place "$include_candidate" PermitRootLogin no)
+assert_true "second in-place edit stages successfully" test -f "$include_candidate_second"
+assert_contains "second existing commented setting is updated" "PermitRootLogin no" "$include_candidate_second"
+assert_contains "first setting remains updated" "PasswordAuthentication no" "$include_candidate_second"
+assert_not_contains "second edit does not add managed block" "Managed by VPS security configuration script: SSH editor" "$include_candidate_second"
+
+assert_false "Port is excluded from global editor" ssh_config_editor_directive_supported Port
 
 # Effective configuration queries are delegated to OpenSSH, including optional Match context.
 fake_sshd="$TEST_ROOT/fake-sshd"
@@ -740,15 +754,10 @@ printf 'PasswordAuthentication yes\nPort 22\n' > "$cfg_tx_backup_fail"
 backup_fail_before=$(sha256sum "$cfg_tx_backup_fail")
 backup_stub_dir="$TEST_ROOT/backup-fail-bin"
 mkdir -p "$backup_stub_dir"
-real_mktemp=$(command -v mktemp)
-cat > "$backup_stub_dir/mktemp" <<EOF
+cat > "$backup_stub_dir/date" <<'BACKUP_DATE_FAILURE'
 #!/usr/bin/env bash
-case "\${1:-}" in
-    "$SSH_BACKUP_DIR/"*.backup.XXXXXX) exit 1 ;;
-    *) exec "$real_mktemp" "\$@" ;;
-esac
-EOF
-chmod 700 "$backup_stub_dir/mktemp"
+exit 1
+BACKUP_DATE_FAILUREchmod 700 "$backup_stub_dir/date"
 PATH="$backup_stub_dir:$PATH"
 assert_false "transaction aborts when backup creation fails" ssh_config_editor_transaction "$cfg_tx_backup_fail" PasswordAuthentication no validator_accept
 PATH="${PATH#"$backup_stub_dir:"}"
@@ -1010,6 +1019,8 @@ OPENSSH_PORT
     maxauth_config="$finalize_root/maxauthtries.conf"
     maxauth_backup_expected="$finalize_root/maxauthtries-original.conf"
     cp -a -- "$openssh_root/valid.conf" "$maxauth_config"
+    printf '#MaxAuthTries 6
+' >> "$maxauth_config"
     cp -a -- "$maxauth_config" "$maxauth_backup_expected"
     maxauth_bin="$finalize_root/maxauth-bin"
     mkdir -p "$maxauth_bin"
@@ -1039,8 +1050,10 @@ MAXAUTH_SYSTEMCTL
     PATH="$maxauth_bin:$PATH"
     export PATH
     assert_true "MaxAuthTries=4 transaction applies successfully" \
-        ssh_config_editor_apply_transaction "$maxauth_config" MaxAuthTries 4 ssh_config_editor_pending_validator "$maxauth_before" ssh_config_editor_stage_global_override MaxAuthTries 4
-    assert_contains "MaxAuthTries=4 is persisted in managed block" "MaxAuthTries 4" "$maxauth_config"
+        ssh_config_editor_apply_transaction "$maxauth_config" MaxAuthTries 4 ssh_config_editor_pending_validator "$maxauth_before" ssh_config_editor_stage_in_place MaxAuthTries 4
+    assert_contains "MaxAuthTries=4 replaces the commented default in place" "MaxAuthTries 4" "$maxauth_config"
+    assert_not_contains "old commented MaxAuthTries default is removed" "#MaxAuthTries 6" "$maxauth_config"
+    assert_not_contains "MaxAuthTries edit does not create a managed block" "Managed by VPS security configuration script: SSH editor" "$maxauth_config"
     assert_true "sshd -T confirms effective MaxAuthTries=4" ssh_config_validate_openssh_setting "$maxauth_config" MaxAuthTries 4 "$(command -v sshd)"
     assert_true "MaxAuthTries transaction keeps original backup in central dir" test -n "$SSH_CONFIG_LAST_BACKUP" -a -f "$SSH_CONFIG_LAST_BACKUP"
     assert_true "MaxAuthTries backup is outside /etc/ssh config directory" test "$(dirname "$SSH_CONFIG_LAST_BACKUP")" = "$SSH_BACKUP_DIR"
@@ -1464,6 +1477,26 @@ assert_true "backup helper directory owner is current user" test "$(stat -c '%u'
 backup_helper_link="$TEST_ROOT/backup-link"
 ln -s "$backup_helper_dir" "$backup_helper_link"
 assert_false "backup helper refuses symlink directory" ssh_config_prepare_backup_dir "$backup_helper_link"
+
+timestamp_test_dir="$TEST_ROOT/timestamp-backups"
+mkdir -p "$timestamp_test_dir"
+chmod 700 "$timestamp_test_dir"
+timestamp_stub_dir="$TEST_ROOT/timestamp-date-bin"
+mkdir -p "$timestamp_stub_dir"
+cat > "$timestamp_stub_dir/date" <<'FIXED_BACKUP_DATE'
+#!/usr/bin/env bash
+printf '2026-12-21_23-59-59
+'
+FIXED_BACKUP_DATE
+chmod 700 "$timestamp_stub_dir/date"
+timestamp_saved_path="$PATH"
+PATH="$timestamp_stub_dir:$PATH"
+timestamp_backup_one=$(ssh_config_reserve_timestamped_path "$timestamp_test_dir" "sshd_config.backup." "")
+timestamp_backup_two=$(ssh_config_reserve_timestamped_path "$timestamp_test_dir" "sshd_config.backup." "")
+PATH="$timestamp_saved_path"
+assert_true "backup filename contains a readable timestamp" test "$(basename "$timestamp_backup_one")" = "sshd_config.backup.2026-12-21_23-59-59"
+assert_true "same-second backup collision gets a numeric suffix" test "$(basename "$timestamp_backup_two")" = "sshd_config.backup.2026-12-21_23-59-59-1"
+assert_true "timestamped backup path creates a private placeholder" test -f "$timestamp_backup_one" -a "$(stat -c '%a' "$timestamp_backup_one")" = 600
 
 
 
