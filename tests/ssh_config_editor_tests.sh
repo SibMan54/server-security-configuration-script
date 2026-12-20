@@ -1017,7 +1017,7 @@ OPENSSH_PORT
 #!/usr/bin/env bash
 case "$1" in
     show)
-        if [[ "${3:-}" == NeedDaemonReload ]]; then printf 'no\\n'; else printf 'loaded\\n'; fi
+        if [[ "${3:-}" == NeedDaemonReload ]]; then printf 'no\n'; else printf 'loaded\n'; fi
         ;;
     reload|try-reload-or-restart|daemon-reload) exit 0 ;;
     *) exit 1 ;;
@@ -1035,7 +1035,10 @@ MAXAUTH_SYSTEMCTL
     SSH_EDITOR_ADMIN_USER=""
     SSH_EDITOR_APPLY_SOCKET_MODE=inactive
     maxauth_before=$(_ssh_config_file_fingerprint "$maxauth_config")
-    PATH="$maxauth_bin:$PATH" assert_true "MaxAuthTries=4 transaction applies successfully" \
+    maxauth_saved_path="$PATH"
+    PATH="$maxauth_bin:$PATH"
+    export PATH
+    assert_true "MaxAuthTries=4 transaction applies successfully" \
         ssh_config_editor_apply_transaction "$maxauth_config" MaxAuthTries 4 ssh_config_editor_pending_validator "$maxauth_before" ssh_config_editor_stage_global_override MaxAuthTries 4
     assert_contains "MaxAuthTries=4 is persisted in managed block" "MaxAuthTries 4" "$maxauth_config"
     assert_true "sshd -T confirms effective MaxAuthTries=4" ssh_config_validate_openssh_setting "$maxauth_config" MaxAuthTries 4 "$(command -v sshd)"
@@ -1051,6 +1054,8 @@ MAXAUTH_SYSTEMCTL
     assert_status 1 "effective-value mismatch is reported as an apply failure" \
         ssh_config_editor_finalize_apply "$maxauth_mismatch" "$maxauth_mismatch_backup" "$(command -v sshd)" "$maxauth_mismatch_applied" MaxAuthTries 4
     assert_true "effective-value mismatch restores exact original file" cmp -s "$maxauth_mismatch" "$maxauth_mismatch_backup"
+    PATH="$maxauth_saved_path"
+    export PATH
 
     # Reload failure: first reload fails, rollback restores the original file, second reload succeeds.
     finalize_reload="$finalize_root/reload-failure.conf"
