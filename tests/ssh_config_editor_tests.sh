@@ -189,6 +189,7 @@ assert_contains "first setting remains updated" "PasswordAuthentication no" "$in
 assert_not_contains "second edit does not add managed block" "Managed by VPS security configuration script: SSH editor" "$include_candidate_second"
 
 assert_true "Port is supported by the guarded global editor" ssh_config_editor_directive_supported Port
+assert_false "unsupported directive name is rejected by allowlist" ssh_config_editor_directive_supported UnsupportedDirective
 assert_true "PermitEmptyPasswords is supported by the global editor" ssh_config_editor_directive_supported PermitEmptyPasswords
 assert_true "AllowTcpForwarding is supported by the global editor" ssh_config_editor_directive_supported AllowTcpForwarding
 assert_true "X11Forwarding is supported by the global editor" ssh_config_editor_directive_supported X11Forwarding
