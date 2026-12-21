@@ -1996,7 +1996,8 @@ ssh_config_validate_openssh_setting() {
 ssh_config_editor_safety_guard() {
     local candidate="$1" directive="$2" expected="$3" key_confirmed="${4:-no}" admin_confirmed="${5:-no}" firewall_confirmed="${6:-no}" sshd_bin="${7:-sshd}" admin_user="${8:-}"
     local effective pubkey current_ports ufw_status socket_state admin_uid admin_groups
-    local validation_config="${9:-$candidate}"
+    local validation_config="${9:-$candidate}" validation_config_explicit=no
+    [[ -n "${9:-}" ]] && validation_config_explicit=yes
 
     if [[ "$validation_config" == "$candidate" ]]; then
         ssh_config_validate_openssh_candidate "$candidate" "$sshd_bin" || return 1
@@ -2028,10 +2029,10 @@ ssh_config_editor_safety_guard() {
             ;;
         port:*)
             ssh_config_editor_validate_value Port "$expected" || return 1
-            if [[ "$validation_config" == "$candidate" ]]; then
-                current_ports=$("$sshd_bin" -T 2>/dev/null | awk '$1 == "port" { print $2 }') || return 1
-            else
+            if [[ "$validation_config_explicit" == yes ]]; then
                 current_ports=$("$sshd_bin" -T -f "$validation_config" 2>/dev/null | awk '$1 == "port" { print $2 }') || return 1
+            else
+                current_ports=$("$sshd_bin" -T 2>/dev/null | awk '$1 == "port" { print $2 }') || return 1
             fi
             if ! grep -Fxq -- "$expected" <<< "$current_ports"; then
                 command -v systemctl >/dev/null 2>&1 || return 1
