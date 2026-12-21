@@ -1753,7 +1753,7 @@ ssh_config_editor_supported() {
 ssh_config_editor_resolve_directive_source() {
     local config="$1" key="$2" base_dir record record_type order source line scope directive rest
     local active_source="" active_count=0 comment_source="" comment_count=0
-    local active_in_file comments_in_file port_tokens
+    local active_in_file comments_in_file
     local -A seen_files=()
 
     SSH_EDITOR_RESOLVED_SOURCE=""
@@ -1799,23 +1799,6 @@ ssh_config_editor_resolve_directive_source() {
         # listener only, so reject multiple active Port directives or value lists.
         if [[ "${key,,}" == port ]]; then
             ((active_count == 1)) || {
-                SSH_EDITOR_SOURCE_ERROR="ambiguous"
-                return 1
-            }
-            port_tokens=$(awk '
-                {
-                    line=$0
-                    sub(/^[[:space:]]+/, "", line)
-                    if (line == "" || substr(line,1,1) == "#") next
-                    sub(/[[:space:]]+#.*/, "", line)
-                    n=split(line, fields, /[[:space:]]+/)
-                    if (n >= 2 && tolower(fields[1]) == "port") {
-                        count++
-                        if (n != 2) invalid=1
-                    }
-                }
-                END { if (count != 1 || invalid) exit 1 }
-            ' "$active_source") || {
                 SSH_EDITOR_SOURCE_ERROR="ambiguous"
                 return 1
             }
@@ -3068,7 +3051,7 @@ ssh_editor_interactive() {
     rm -f -- "$candidate"
     read -r -p "$(ui editor_apply_confirm_short) " answer || return
     if [[ "$answer" != APPLY ]]; then info "$(ui editor_cancelled)"; pause_menu; return; fi
-    if [[ "$(_ssh_config_file_fingerprint "$config")" != "$before" ]]; then
+    if [[ "$(_ssh_config_file_fingerprint "$target_config")" != "$before" ]]; then
         error "$(ui editor_config_changed)"; pause_menu; return
     fi
     if ! ssh_config_editor_apply_transaction "$target_config" "$directive" "$value" \
@@ -3082,7 +3065,7 @@ ssh_editor_interactive() {
     if [[ "$directive" == Port ]]; then
         warning "$(ui editor_port_success_hint)"
     fi
-    log_action "SSH directive changed: $directive=$value; source=$target_config; root=$config; backup=$backup"
+    log_action "SSH directive changed: $directive=$value; source_kind=$SSH_EDITOR_SOURCE_KIND; source=$target_config; root=$config; backup=$backup"
     pause_menu
 }
 ssh_editor_safe_mode() {
