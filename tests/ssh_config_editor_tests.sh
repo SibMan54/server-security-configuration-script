@@ -1145,7 +1145,7 @@ MAXAUTH_SYSTEMCTL
     PATH="$maxauth_bin:$PATH"
     export PATH
     assert_true "MaxAuthTries=4 transaction applies successfully" \
-        ssh_config_editor_apply_transaction "$maxauth_config" MaxAuthTries 4 ssh_config_editor_pending_validator "$maxauth_before" ssh_config_editor_stage_in_place MaxAuthTries 4
+        ssh_config_editor_apply_transaction "$maxauth_config" MaxAuthTries 4 ssh_config_editor_pending_validator "$maxauth_before" ssh_config_editor_stage_in_place MaxAuthTries 4 "$maxauth_config" "$SSH_EDITOR_TREE_FINGERPRINT"
     assert_contains "MaxAuthTries=4 replaces the commented default in place" "MaxAuthTries 4" "$maxauth_config"
     assert_not_contains "old commented MaxAuthTries default is removed" "#MaxAuthTries 6" "$maxauth_config"
     assert_not_contains "MaxAuthTries edit does not create a managed block" "Managed by VPS security configuration script: SSH editor" "$maxauth_config"
@@ -1657,7 +1657,7 @@ validator_mutates_include() {
     ssh_config_validate_openssh_candidate "$1" "$(command -v sshd)"
 }
 assert_false "transaction aborts when Include tree changes after candidate validation" \
-    ssh_config_editor_transaction "$include_race_config" PasswordAuthentication no validator_mutates_include
+    ssh_config_editor_transaction "$include_race_config" PasswordAuthentication no validator_mutates_include "" ssh_config_editor_stage no "$include_race_config" "$SSH_EDITOR_TREE_FINGERPRINT"
 assert_true "Include-tree race leaves main config unchanged" test "$(sha256sum "$include_race_config")" = "$include_race_before"
 assert_contains "Include-tree race preserves external drop-in edit" "MaxAuthTries 4" "$include_race_dropin"
 assert_false "Include-tree race does not commit a backup" compgen -G "$SSH_BACKUP_DIR/sshd_config.backup.*"
