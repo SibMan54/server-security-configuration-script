@@ -941,6 +941,193 @@ SOURCE_TREE_SYSTEMCTL
     printf '# MaxAuthTries 5\n' >> "$comment_tree_config"
     assert_false "multiple commented defaults across Include tree are refused" ssh_config_editor_resolve_directive_source "$comment_tree_config" MaxAuthTries
 
+    # End-to-end matrix: every legacy SSH hardening directive is changed in
+    # a real Include drop-in, then checked through the effective root config.
+    dropin_matrix_root="$TEST_ROOT/dropin-matrix"
+    mkdir -p "$dropin_matrix_root/sshd_config.d" "$dropin_matrix_root/bin"
+    dropin_matrix_config="$dropin_matrix_root/sshd_config"
+    dropin_matrix_file="$dropin_matrix_root/sshd_config.d/10-security.conf"
+    cat > "$dropin_matrix_config" <<DROPIN_MATRIX_ROOT
+HostKey $openssh_root/host_ed25519
+Include $dropin_matrix_root/sshd_config.d/*.conf
+DROPIN_MATRIX_ROOT
+    cat > "$dropin_matrix_file" <<'DROPIN_MATRIX_FILE'
+PermitRootLogin prohibit-password
+PasswordAuthentication yes
+PermitEmptyPasswords yes
+PubkeyAuthentication yes
+MaxAuthTries 6
+LoginGraceTime 120
+AllowTcpForwarding yes
+X11Forwarding yes
+ClientAliveInterval 0
+ClientAliveCountMax 3
+DROPIN_MATRIX_FILE
+
+    cat > "$dropin_matrix_root/bin/systemctl" <<'DROPIN_MATRIX_SYSTEMCTL'
+#!/usr/bin/env bash
+case "$*" in
+    "show -p LoadState --value ssh.service") printf 'loaded\n' ;;
+    "show -p NeedDaemonReload --value ssh.service") printf 'no\n' ;;
+    "show -p ActiveState --value ssh.socket") printf 'inactive\n' ;;
+    "reload ssh") exit 0 ;;
+    *) exit 1 ;;
+esac
+DROPIN_MATRIX_SYSTEMCTL
+    cat > "$dropin_matrix_root/bin/ufw" <<'DROPIN_MATRIX_UFW'
+#!/usr/bin/env bash
+printf 'Status: inactive\n'
+DROPIN_MATRIX_UFW
+    cat > "$dropin_matrix_root/bin/id" <<'DROPIN_MATRIX_ID'
+#!/usr/bin/env bash
+operation="$1"
+shift
+[[ "${1:-}" == -- ]] && shift
+case "$operation" in
+    -u) [[ "${1:-}" == nobody ]] && printf '65534\n' || exit 1 ;;
+    -nG) [[ "${1:-}" == nobody ]] && printf 'nobody sudo\n' || exit 1 ;;
+    *) exit 1 ;;
+esac
+DROPIN_MATRIX_ID
+    chmod 700 "$dropin_matrix_root/bin/systemctl" "$dropin_matrix_root/bin/ufw" "$dropin_matrix_root/bin/id"
+
+    run_dropin_matrix_setting() {
+        local config="$1" directive="$2" value="$3"
+        local key_confirmed="${4:-no}" admin_confirmed="${5:-no}" firewall_confirmed="${6:-no}"
+        local source before candidate
+
+        ssh_config_editor_resolve_directive_source "$config" "$directive" || return 1
+        source="$SSH_EDITOR_RESOLVED_SOURCE"
+        before=$(_ssh_config_file_fingerprint "$source") || return 1
+
+        SSH_EDITOR_CONFIG_PATH="$config"
+        SSH_EDITOR_TREE_FINGERPRINT=$(_ssh_config_tree_fingerprint "$config") || return 1
+        SSH_EDITOR_PENDING_DIRECTIVE="$directive"
+        SSH_EDITOR_PENDING_VALUE="$value"
+        SSH_EDITOR_KEY_CONFIRMED="$key_confirmed"
+        SSH_EDITOR_ADMIN_CONFIRMED="$admin_confirmed"
+        SSH_EDITOR_FIREWALL_CONFIRMED="$firewall_confirmed"
+        SSH_EDITOR_SSHD_BIN="$(command -v sshd)"
+        SSH_EDITOR_ADMIN_USER="nobody"
+        SSH_EDITOR_APPLY_SOCKET_MODE=inactive
+
+        candidate=$(ssh_config_editor_stage_in_place "$source" "$directive" "$value") || return 1
+        if ! ssh_config_editor_pending_validator "$candidate"; then
+            rm -f -- "$candidate"
+            return 1
+        fi
+        rm -f -- "$candidate"
+
+        ssh_config_editor_apply_transaction "$source" "$directive" "$value" \
+            ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_in_place \
+            "$directive" "$value" "$config" "$config" "$SSH_EDITOR_TREE_FINGERPRINT"
+    }
+
+    dropin_matrix_saved_path="$PATH"
+    PATH="$dropin_matrix_root/bin:$PATH"
+    export PATH
+
+    assert_true "drop-in PermitRootLogin=no transaction succeeds" \
+        run_dropin_matrix_setting "$dropin_matrix_config" PermitRootLogin no no yes
+    assert_true "drop-in PermitRootLogin=no is effective" \
+        ssh_config_validate_openssh_setting "$dropin_matrix_config" PermitRootLogin no
+
+    assert_true "drop-in PasswordAuthentication=no transaction succeeds" \
+        run_dropin_matrix_setting "$dropin_matrix_config" PasswordAuthentication no yes
+    assert_true "drop-in PasswordAuthentication=no is effective" \
+        ssh_config_validate_openssh_setting "$dropin_matrix_config" PasswordAuthentication no
+
+    assert_true "drop-in PasswordAuthentication=yes can be restored" \
+        run_dropin_matrix_setting "$dropin_matrix_config" PasswordAuthentication yes
+    assert_true "drop-in PasswordAuthentication=yes is effective" \
+        ssh_config_validate_openssh_setting "$dropin_matrix_config" PasswordAuthentication yes
+
+    assert_true "drop-in PubkeyAuthentication=no transaction succeeds" \
+        run_dropin_matrix_setting "$dropin_matrix_config" PubkeyAuthentication no yes
+    assert_true "drop-in PubkeyAuthentication=no is effective" \
+        ssh_config_validate_openssh_setting "$dropin_matrix_config" PubkeyAuthentication no
+
+    assert_true "drop-in PubkeyAuthentication=yes can be restored" \
+        run_dropin_matrix_setting "$dropin_matrix_config" PubkeyAuthentication yes
+    assert_true "drop-in PubkeyAuthentication=yes is effective" \
+        ssh_config_validate_openssh_setting "$dropin_matrix_config" PubkeyAuthentication yes
+
+    assert_true "drop-in PermitEmptyPasswords=no transaction succeeds" \
+        run_dropin_matrix_setting "$dropin_matrix_config" PermitEmptyPasswords no
+    assert_true "drop-in PermitEmptyPasswords=no is effective" \
+        ssh_config_validate_openssh_setting "$dropin_matrix_config" PermitEmptyPasswords no
+
+    assert_true "drop-in MaxAuthTries=4 transaction succeeds" \
+        run_dropin_matrix_setting "$dropin_matrix_config" MaxAuthTries 4
+    assert_true "drop-in MaxAuthTries=4 is effective" \
+        ssh_config_validate_openssh_setting "$dropin_matrix_config" MaxAuthTries 4
+
+    assert_true "drop-in LoginGraceTime=60 transaction succeeds" \
+        run_dropin_matrix_setting "$dropin_matrix_config" LoginGraceTime 60
+    assert_true "drop-in LoginGraceTime=60 is effective" \
+        ssh_config_validate_openssh_setting "$dropin_matrix_config" LoginGraceTime 60
+
+    assert_true "drop-in AllowTcpForwarding=no transaction succeeds" \
+        run_dropin_matrix_setting "$dropin_matrix_config" AllowTcpForwarding no
+    assert_true "drop-in AllowTcpForwarding=no is effective" \
+        ssh_config_validate_openssh_setting "$dropin_matrix_config" AllowTcpForwarding no
+
+    assert_true "drop-in X11Forwarding=no transaction succeeds" \
+        run_dropin_matrix_setting "$dropin_matrix_config" X11Forwarding no
+    assert_true "drop-in X11Forwarding=no is effective" \
+        ssh_config_validate_openssh_setting "$dropin_matrix_config" X11Forwarding no
+
+    assert_true "drop-in ClientAliveInterval=300 transaction succeeds" \
+        run_dropin_matrix_setting "$dropin_matrix_config" ClientAliveInterval 300
+    assert_true "drop-in ClientAliveInterval=300 is effective" \
+        ssh_config_validate_openssh_setting "$dropin_matrix_config" ClientAliveInterval 300
+
+    assert_true "drop-in ClientAliveCountMax=2 transaction succeeds" \
+        run_dropin_matrix_setting "$dropin_matrix_config" ClientAliveCountMax 2
+    assert_true "drop-in ClientAliveCountMax=2 is effective" \
+        ssh_config_validate_openssh_setting "$dropin_matrix_config" ClientAliveCountMax 2
+
+    # Port uses a separate root tree because the editor intentionally rejects
+    # multiple active Port directives. Mock ss so the preflight sees no listener
+    # and the post-reload probe sees the expected listener.
+    dropin_port_root="$TEST_ROOT/dropin-port-matrix"
+    mkdir -p "$dropin_port_root/sshd_config.d" "$dropin_port_root/bin"
+    dropin_port_config="$dropin_port_root/sshd_config"
+    dropin_port_file="$dropin_port_root/sshd_config.d/10-port.conf"
+    cat > "$dropin_port_config" <<DROPIN_PORT_ROOT
+HostKey $openssh_root/host_ed25519
+Include $dropin_port_root/sshd_config.d/*.conf
+DROPIN_PORT_ROOT
+    printf 'Port 2222\n' > "$dropin_port_file"
+    cp -- "$dropin_matrix_root/bin/systemctl" "$dropin_port_root/bin/systemctl"
+    cp -- "$dropin_matrix_root/bin/ufw" "$dropin_port_root/bin/ufw"
+    cat > "$dropin_port_root/bin/ss" <<'DROPIN_PORT_SS'
+#!/usr/bin/env bash
+count=0
+[[ -f "$SSH_TEST_SS_COUNT_FILE" ]] && read -r count < "$SSH_TEST_SS_COUNT_FILE"
+count=$((count + 1))
+printf '%s\n' "$count" > "$SSH_TEST_SS_COUNT_FILE"
+if (( count >= 2 )); then
+    printf 'LISTEN 0 128 0.0.0.0:2223 0.0.0.0:*\n'
+fi
+DROPIN_PORT_SS
+    chmod 700 "$dropin_port_root/bin/systemctl" "$dropin_port_root/bin/ufw" "$dropin_port_root/bin/ss"
+
+    SSH_TEST_SS_COUNT_FILE="$dropin_port_root/ss-count"
+    export SSH_TEST_SS_COUNT_FILE
+    dropin_port_saved_path="$PATH"
+    PATH="$dropin_port_root/bin:$PATH"
+    export PATH
+    assert_true "drop-in Port=2223 transaction succeeds" \
+        run_dropin_matrix_setting "$dropin_port_config" Port 2223 no no yes
+    assert_true "drop-in Port=2223 is effective" \
+        ssh_config_validate_openssh_setting "$dropin_port_config" Port 2223
+    assert_contains "drop-in SSH port source is updated in place" "Port 2223" "$dropin_port_file"
+
+    PATH="$dropin_port_saved_path"
+    export PATH
+    unset SSH_TEST_SS_COUNT_FILE
+
     # Do not leak the temporary Include-tree context into later independent tests.
     SSH_EDITOR_CONFIG_PATH=""
     SSH_EDITOR_TREE_FINGERPRINT=""
