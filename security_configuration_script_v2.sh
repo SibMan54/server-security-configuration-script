@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.6
+# Version: 2.0.0-dev.7
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.6"
+SCRIPT_VERSION="2.0.0-dev.7"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 
@@ -2451,19 +2451,19 @@ ssh_editor_match_user_interactive() {
     menu_item 2 match_condition_address
     menu_item 3 match_condition_both
     menu_item 0 editor_option_cancel
-    read -r -p "$(ui select_option): " criteria_choice || return 1
+    read -r -p "$(ssh_editor_prompt_prefix "$(ui select_option)")" criteria_choice || return 1
     case "$criteria_choice" in
         1)
-            read -r -p "$(ui match_exact_user_prompt): " user || return 1
+            read -r -p "$(ssh_editor_prompt_prefix "$(ui match_exact_user_prompt)")" user || return 1
             criteria="User $user"
             ;;
         2)
-            read -r -p "$(ui match_address_prompt): " cidr || return 1
+            read -r -p "$(ssh_editor_prompt_prefix "$(ui match_address_prompt)")" cidr || return 1
             criteria="Address $cidr"
             ;;
         3)
-            read -r -p "$(ui match_exact_user_prompt): " user || return 1
-            read -r -p "$(ui match_address_prompt): " cidr || return 1
+            read -r -p "$(ssh_editor_prompt_prefix "$(ui match_exact_user_prompt)")" user || return 1
+            read -r -p "$(ssh_editor_prompt_prefix "$(ui match_address_prompt)")" cidr || return 1
             criteria="User $user Address $cidr"
             ;;
         0) return 0 ;;
@@ -2473,10 +2473,10 @@ ssh_editor_match_user_interactive() {
         error "$(ui match_condition_invalid)"
         return 1
     fi
-    read -r -p "$(ui match_effective_user_prompt): " user || return 1
+    read -r -p "$(ssh_editor_prompt_prefix "$(ui match_effective_user_prompt)")" user || return 1
     [[ "$user" =~ ^[A-Za-z_][A-Za-z0-9_.-]*[$]?$ ]] || { warning "$(ui editor_username_invalid)"; return 1; }
-    read -r -p "$(ui match_hostname_prompt): " host || return 1
-    read -r -p "$(ui match_client_address_prompt): " addr || return 1
+    read -r -p "$(ssh_editor_prompt_prefix "$(ui match_hostname_prompt)")" host || return 1
+    read -r -p "$(ssh_editor_prompt_prefix "$(ui match_client_address_prompt)")" addr || return 1
     if [[ "$criteria" == Address\ * || "$criteria" == User\ *Address\ * ]]; then
         cidr="${criteria##*Address }"
         ssh_config_ipv4_in_cidr "$addr" "$cidr" || {
@@ -2494,21 +2494,21 @@ ssh_editor_match_user_interactive() {
     menu_item 2 match_option_grace
     menu_item 3 match_option_password
     menu_item 0 editor_option_cancel
-    read -r -p "$(ui match_choice_prompt): " choice || return 1
+    read -r -p "$(ssh_editor_prompt_prefix "$(ui match_choice_prompt)")" choice || return 1
     case "$choice" in
         1)
             directive=MaxAuthTries
-            read -r -p "$(ui editor_value_tries): " value || return 1
+            read -r -p "$(ssh_editor_prompt_prefix "$(ui editor_value_tries)")" value || return 1
             [[ "$value" == 3 || "$value" == 4 || "$value" == 5 ]] || { warning "$(ui editor_value_invalid)"; return 1; }
             ;;
         2)
             directive=LoginGraceTime
-            read -r -p "$(ui editor_value_grace): " value || return 1
+            read -r -p "$(ssh_editor_prompt_prefix "$(ui editor_value_grace)")" value || return 1
             [[ "$value" == 30 || "$value" == 60 ]] || { warning "$(ui editor_value_invalid)"; return 1; }
             ;;
         3)
             directive=PasswordAuthentication
-            read -r -p "$(ui editor_value_yesno): " value || return 1
+            read -r -p "$(ssh_editor_prompt_prefix "$(ui editor_value_yesno)")" value || return 1
             [[ "$value" == yes || "$value" == no ]] || { warning "$(ui editor_value_invalid)"; return 1; }
             ;;
         0) return 0 ;;
@@ -2574,17 +2574,38 @@ ssh_editor_match_inspect() {
     base_dir=$(dirname -- "$config") || return 1
     screen_title match_inspect_title
     info "$(ui match_inspect_hint)"
-    read -r -p "$(ui match_connection_user): " user || return 1
-    read -r -p "$(ui match_client_hostname): " host || return 1
-    read -r -p "$(ui match_client_ip): " addr || return 1
+    read -r -p "$(ssh_editor_prompt_prefix "$(ui match_connection_user)")" user || return 1
+    read -r -p "$(ssh_editor_prompt_prefix "$(ui match_client_hostname)")" host || return 1
+    read -r -p "$(ssh_editor_prompt_prefix "$(ui match_client_ip)")" addr || return 1
     if ! ssh_config_match_context_report "$config" "$base_dir" "$sshd_bin" "$user" "$host" "$addr"; then
         error "$(ui match_eval_failed)"
         return 1
     fi
 }
-ssh_editor_print_setting() {
+# Calculate padding by Unicode character count. Bash printf field widths count
+# UTF-8 bytes on some builds, which makes Russian labels drift across columns.
+ssh_editor_label_padding() {
     local LC_CTYPE=C.UTF-8
-    printf '  %-38s : %s\n' "$1" "$2"
+    local label="$1" width="${2:-38}" display_length
+    display_length=${#label}
+    if (( display_length < width )); then
+        printf '%*s' "$((width - display_length))" ''
+    else
+        printf ' '
+    fi
+}
+
+ssh_editor_print_setting() {
+    local label="$1" value="$2" padding
+    padding=$(ssh_editor_label_padding "$label" 38) || return 1
+    printf '  %s%s : %s\n' "$label" "$padding" "$value"
+}
+
+# Shared prompt prefix keeps typed values in the same display column.
+ssh_editor_prompt_prefix() {
+    local label="$1" padding
+    padding=$(ssh_editor_label_padding "$label" 38) || return 1
+    printf '  %s%s : ' "$label" "$padding"
 }
 
 ssh_editor_interactive() {
@@ -2666,27 +2687,27 @@ ssh_editor_interactive() {
     menu_item 6 editor_option_port
     printf '\n'
     menu_item 0 editor_option_cancel
-    read -r -p "$(ui editor_prompt_choice): " choice || { pause_menu; return; }
+    read -r -p "$(ssh_editor_prompt_prefix "$(ui editor_prompt_choice)")" choice || { pause_menu; return; }
     case "$choice" in
         1)
             directive=PermitRootLogin
-            read -r -p "$(ui editor_value_root): " value || return
+            read -r -p "$(ssh_editor_prompt_prefix "$(ui editor_value_root)")" value || return
             [[ "$value" == no || "$value" == prohibit-password ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
             ;;
         2)
             directive=PasswordAuthentication
-            read -r -p "$(ui editor_value_yesno): " value || return
+            read -r -p "$(ssh_editor_prompt_prefix "$(ui editor_value_yesno)")" value || return
             [[ "$value" == yes || "$value" == no ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
             ;;
         3) directive=PubkeyAuthentication; value=yes ;;
         4)
             directive=MaxAuthTries
-            read -r -p "$(ui editor_value_tries): " value || return
+            read -r -p "$(ssh_editor_prompt_prefix "$(ui editor_value_tries)")" value || return
             [[ "$value" == 3 || "$value" == 4 || "$value" == 5 ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
             ;;
         5)
             directive=LoginGraceTime
-            read -r -p "$(ui editor_value_grace): " value || return
+            read -r -p "$(ssh_editor_prompt_prefix "$(ui editor_value_grace)")" value || return
             [[ "$value" == 30 || "$value" == 60 ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
             ;;
         6) warning "$(ui editor_port_disabled)"; info "$(ui editor_no_changes)"; pause_menu; return ;;
@@ -2823,7 +2844,7 @@ ssh_configuration_menu() {
         printf '\n'
         separator
         menu_item 0 back
-        read -r -p "$(ui select_option): " choice || return
+        read -r -p "$(ssh_editor_prompt_prefix "$(ui select_option)")" choice || return
         case "$choice" in
             1) ssh_audit_screen ;;
             2) ssh_keys_audit_screen ;;
@@ -2939,7 +2960,7 @@ main_menu() {
         printf '\n'
         separator
         menu_item 0 main_0
-        read -r -p "$(ui select_option): " choice || exit 0
+        read -r -p "$(ssh_editor_prompt_prefix "$(ui select_option)")" choice || exit 0
         case "$choice" in
             1) audit_basic ;;
             2) ssh_configuration_menu ;;
