@@ -941,6 +941,17 @@ SOURCE_TREE_SYSTEMCTL
     printf '# MaxAuthTries 5\n' >> "$comment_tree_config"
     assert_false "multiple commented defaults across Include tree are refused" ssh_config_editor_resolve_directive_source "$comment_tree_config" MaxAuthTries
 
+    # Do not leak the temporary Include-tree context into later independent tests.
+    SSH_EDITOR_CONFIG_PATH=""
+    SSH_EDITOR_TREE_FINGERPRINT=""
+    SSH_EDITOR_PENDING_DIRECTIVE=""
+    SSH_EDITOR_PENDING_VALUE=""
+    SSH_EDITOR_KEY_CONFIRMED=no
+    SSH_EDITOR_ADMIN_CONFIRMED=no
+    SSH_EDITOR_FIREWALL_CONFIRMED=no
+    SSH_EDITOR_ADMIN_USER=""
+    SSH_EDITOR_APPLY_SOCKET_MODE=""
+
     # Risk guard tests use command stubs; no host SSH service or firewall is touched.
     guard_bin="$TEST_ROOT/guard-bin"
     mkdir -p "$guard_bin"
