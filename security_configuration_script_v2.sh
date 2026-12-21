@@ -1751,26 +1751,21 @@ ssh_config_editor_supported() {
 # active occurrence, a single commented default across the entire tree may be used.
 # Ambiguous or Match-scoped sources are deliberately refused.
 ssh_config_editor_resolve_directive_source() {
-    local config="$1" key="$2" base_dir record record_type order source line scope directive rest
+    local config="$1" key="$2" base_dir record record_type source line scope directive rest
     local active_source="" active_count=0 comment_source="" comment_count=0
     local active_in_file comments_in_file
     local -A seen_files=()
 
     SSH_EDITOR_RESOLVED_SOURCE=""
     SSH_EDITOR_SOURCE_KIND=""
-    SSH_EDITOR_SOURCE_ERROR=""
-
     [[ -f "$config" && ! -L "$config" ]] || return 1
     [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*$ ]] || return 1
     base_dir=$(dirname -- "$config") || return 1
-    ssh_config_editor_supported "$config" "${config}.d" || {
-        SSH_EDITOR_SOURCE_ERROR="unsupported"
-        return 1
-    }
+    ssh_config_editor_supported "$config" "${config}.d" || return 1
 
     # ssh_config_editor_supported() populated the ordered source-map records.
     for record in "${SSH_CONFIG_TREE_RECORDS[@]}"; do
-        IFS=$'\t' read -r record_type order source line scope directive rest <<< "$record"
+        IFS=$'\t' read -r record_type _ source line scope directive rest <<< "$record"
         [[ "$record_type" == DIRECTIVE && "$scope" == GLOBAL ]] || continue
         [[ "${directive,,}" == "${key,,}" ]] || continue
         ((active_count+=1))
@@ -1792,15 +1787,13 @@ ssh_config_editor_resolve_directive_source() {
             END { print count+0 }
         ' "$active_source") || return 1
         [[ "$active_in_file" == 1 ]] || {
-            SSH_EDITOR_SOURCE_ERROR="ambiguous"
             return 1
         }
         # Port is additive in OpenSSH. The guarded editor supports one effective
         # listener only, so reject multiple active Port directives or value lists.
         if [[ "${key,,}" == port ]]; then
             ((active_count == 1)) || {
-                SSH_EDITOR_SOURCE_ERROR="ambiguous"
-                return 1
+                    return 1
             }
         fi
         SSH_EDITOR_RESOLVED_SOURCE="$active_source"
@@ -1832,7 +1825,6 @@ ssh_config_editor_resolve_directive_source() {
     done
 
     if (( comment_count != 1 )); then
-        SSH_EDITOR_SOURCE_ERROR="ambiguous"
         return 1
     fi
     SSH_EDITOR_RESOLVED_SOURCE="$comment_source"
