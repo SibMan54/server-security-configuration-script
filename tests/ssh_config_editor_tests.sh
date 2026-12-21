@@ -1145,7 +1145,7 @@ MAXAUTH_SYSTEMCTL
     PATH="$maxauth_bin:$PATH"
     export PATH
     assert_true "MaxAuthTries=4 transaction applies successfully" \
-        ssh_config_editor_apply_transaction "$maxauth_config" MaxAuthTries 4 ssh_config_editor_pending_validator "$maxauth_before" ssh_config_editor_stage_in_place MaxAuthTries 4 "$maxauth_config" "$SSH_EDITOR_TREE_FINGERPRINT"
+        ssh_config_editor_apply_transaction "$maxauth_config" MaxAuthTries 4 ssh_config_editor_pending_validator "$maxauth_before" ssh_config_editor_stage_in_place MaxAuthTries 4 "$maxauth_config" "$maxauth_config" "$SSH_EDITOR_TREE_FINGERPRINT"
     assert_contains "MaxAuthTries=4 replaces the commented default in place" "MaxAuthTries 4" "$maxauth_config"
     assert_not_contains "old commented MaxAuthTries default is removed" "#MaxAuthTries 6" "$maxauth_config"
     assert_not_contains "MaxAuthTries edit does not create a managed block" "Managed by VPS security configuration script: SSH editor" "$maxauth_config"
