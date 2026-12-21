@@ -2222,6 +2222,15 @@ ssh_config_editor_transaction() {
             exec {lock_fd}>&-
             return 1
         fi
+        # Populate SSH_CONFIG_TREE_RECORDS in this shell. Calling only the
+        # fingerprint helper through $(...) runs it in a subshell, so its
+        # parsed source map would not be available for the target-membership check.
+        if ! ssh_config_tree_analyze "$editor_tree_config" "$(dirname -- "$editor_tree_config")" >/dev/null 2>&1; then
+            rm -f -- "$candidate" "$backup"
+            flock -u "$lock_fd"
+            exec {lock_fd}>&-
+            return 1
+        fi
         current_tree=$(_ssh_config_tree_fingerprint "$editor_tree_config") || current_tree=""
         if [[ -z "$current_tree" || "$current_tree" != "$expected_tree_fingerprint" ]]; then
             rm -f -- "$candidate" "$backup"
