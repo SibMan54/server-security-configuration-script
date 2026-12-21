@@ -77,9 +77,8 @@ ui() {
         ru:editor_candidate_failed) printf 'Не удалось подготовить или проверить кандидат. Исходная конфигурация не изменена.' ;;
         ru:editor_value_root) printf 'Значение (no / prohibit-password)' ;;
         ru:editor_value_yesno) printf 'Значение (yes / no)' ;;
-        ru:editor_value_tries) printf 'Значение (3 / 4 / 5)' ;;
-        ru:editor_value_grace) printf 'Время в секундах (1–600)' ;;
         ru:editor_value_tries) printf 'Количество попыток (1–10)' ;;
+        ru:editor_value_grace) printf 'Время в секундах (1–600)' ;;
         ru:editor_value_integer) printf 'Введите целое число' ;;
         ru:editor_value_tcp_forward) printf 'Значение (yes / no / all / local / remote)' ;;
         ru:editor_value_port) printf 'Новый порт SSH (1–65535)' ;;
@@ -159,9 +158,8 @@ ui() {
         en:editor_candidate_failed) printf 'Could not stage or validate the candidate. The original configuration was not changed.' ;;
         en:editor_value_root) printf 'Value (no / prohibit-password)' ;;
         en:editor_value_yesno) printf 'Value (yes / no)' ;;
-        en:editor_value_tries) printf 'Value (3 / 4 / 5)' ;;
-        en:editor_value_grace) printf 'Time in seconds (1–600)' ;;
         en:editor_value_tries) printf 'Authentication attempts (1–10)' ;;
+        en:editor_value_grace) printf 'Time in seconds (1–600)' ;;
         en:editor_value_integer) printf 'Enter an integer' ;;
         en:editor_value_tcp_forward) printf 'Value (yes / no / all / local / remote)' ;;
         en:editor_value_port) printf 'New SSH port (1–65535)' ;;
@@ -953,7 +951,7 @@ ssh_show_effective_config() {
     ssh_editor_print_setting "$(ui effective_tries)" "${max_tries:-$(ui effective_unknown)}"
     ssh_editor_print_setting "$(ui effective_grace)" "${grace:-$(ui effective_unknown)} $(ui effective_seconds)"
     ssh_editor_print_setting "$(ui effective_empty_password)" "$(ssh_effective_value "$effective" permitemptypasswords)"
-    ssh_editor_print_setting "$(ui effective_tcp)" "$(effective_display_value "$(ssh_effective_value "$effective" allowtcpforwarding)" tcp)"
+    ssh_editor_print_setting "$(ui effective_tcp)" "$(effective_display_value "$tcp" tcp)"
     ssh_editor_print_setting "$(ui effective_x11)" "$(effective_display_value "$x11" x11)"
     ssh_editor_print_setting "$(ui effective_alive_interval)" "$(ssh_effective_value "$effective" clientaliveinterval) $(ui effective_seconds)"
     ssh_editor_print_setting "$(ui effective_alive_count)" "$(ssh_effective_value "$effective" clientalivecountmax)"
