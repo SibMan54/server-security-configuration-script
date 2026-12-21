@@ -2148,7 +2148,7 @@ ssh_config_editor_transaction() {
 
 
 ssh_config_editor_directive_supported() {
-    case "\${1,,}" in
+    case "${1,,}" in
         permitrootlogin|passwordauthentication|permitemptypasswords|pubkeyauthentication| \
         maxauthtries|logingracetime|allowtcpforwarding|x11forwarding| \
         clientaliveinterval|clientalivecountmax|port) return 0 ;;
