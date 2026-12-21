@@ -1501,11 +1501,29 @@ assert_true "timestamped backup path creates a private placeholder" test -f "$ti
 
 
 
-# SSH Editor rows use a stable, aligned label/value separator and never show raw diff markers.
+# SSH Editor rows use display-column alignment for both ASCII and UTF-8 labels.
 ssh_editor_print_setting "MaxAuthTries" "4" > "$TEST_ROOT/ssh-editor-setting.txt"
-assert_contains "SSH editor value renderer aligns with colon separator" "MaxAuthTries" "$TEST_ROOT/ssh-editor-setting.txt"
 assert_contains "SSH editor renderer prints clean value" ": 4" "$TEST_ROOT/ssh-editor-setting.txt"
 assert_not_contains "SSH editor renderer does not print diff markers" "@@" "$TEST_ROOT/ssh-editor-setting.txt"
+
+ssh_editor_print_setting "Вход root" "Разрешён" > "$TEST_ROOT/ssh-editor-setting-ru-short.txt"
+ssh_editor_print_setting "Максимум попыток входа" "6" > "$TEST_ROOT/ssh-editor-setting-ru-long.txt"
+ru_short_col=$(LC_ALL=C.UTF-8 awk '{ print index($0, ":") }' "$TEST_ROOT/ssh-editor-setting-ru-short.txt")
+ru_long_col=$(LC_ALL=C.UTF-8 awk '{ print index($0, ":") }' "$TEST_ROOT/ssh-editor-setting-ru-long.txt")
+assert_true "Russian SSH setting labels align by display columns" test "$ru_short_col" = "$ru_long_col"
+
+ssh_editor_print_setting "Root login" "Allowed" > "$TEST_ROOT/ssh-editor-setting-en-short.txt"
+ssh_editor_print_setting "Maximum authentication attempts" "6" > "$TEST_ROOT/ssh-editor-setting-en-long.txt"
+en_short_col=$(LC_ALL=C.UTF-8 awk '{ print index($0, ":") }' "$TEST_ROOT/ssh-editor-setting-en-short.txt")
+en_long_col=$(LC_ALL=C.UTF-8 awk '{ print index($0, ":") }' "$TEST_ROOT/ssh-editor-setting-en-long.txt")
+assert_true "English SSH setting labels remain aligned" test "$en_short_col" = "$en_long_col"
+
+ssh_editor_prompt_prefix "Выберите параметр" > "$TEST_ROOT/ssh-editor-prompt-short.txt"
+ssh_editor_prompt_prefix "Значение (3 / 4 / 5)" > "$TEST_ROOT/ssh-editor-prompt-long.txt"
+prompt_short_col=$(LC_ALL=C.UTF-8 awk '{ print index($0, ":") }' "$TEST_ROOT/ssh-editor-prompt-short.txt")
+prompt_long_col=$(LC_ALL=C.UTF-8 awk '{ print index($0, ":") }' "$TEST_ROOT/ssh-editor-prompt-long.txt")
+assert_true "SSH editor typed values align across different prompts" test "$prompt_short_col" = "$prompt_long_col"
+assert_true "SSH editor prompt and setting columns are consistent" test "$prompt_short_col" = "$ru_short_col"
 
 # Root access policy: prohibit-password also requires a confirmed alternate admin.
 root_prohibit_candidate="$openssh_root/root-prohibit.conf"
