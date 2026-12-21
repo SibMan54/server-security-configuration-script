@@ -2652,7 +2652,7 @@ ssh_config_editor_apply_transaction() {
     local config="$1" key="$2" value="$3" validator="$4"
     local expected_before="${5:-}" stage_function="${6:-ssh_config_editor_stage}"
     local verify_directive="${7:-}" verify_value="${8:-}" validation_config="${9:-$config}"
-    local tree_root="${9:-}" expected_tree_fingerprint="${10:-}"
+    local tree_root="${10:-}" expected_tree_fingerprint="${11:-}"
     local backup="" rc=0
 
     SSH_EDITOR_DEFERRED_SIGNAL=""
@@ -3062,7 +3062,7 @@ ssh_editor_interactive() {
         error "$(ui editor_config_changed)"; pause_menu; return
     fi
     if ! ssh_config_editor_apply_transaction "$target_config" "$directive" "$value" \
-        ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_in_place "$directive" "$value" "$config" "$SSH_EDITOR_TREE_FINGERPRINT"; then
+        ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_in_place "$directive" "$value" "$config" "$config" "$SSH_EDITOR_TREE_FINGERPRINT"; then
         error "$(ui editor_transaction_failed)"
         pause_menu; return
     fi
