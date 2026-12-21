@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.8
+# Version: 2.0.0-dev.9
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.8"
+SCRIPT_VERSION="2.0.0-dev.9"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 
@@ -2687,27 +2687,27 @@ ssh_editor_interactive() {
     menu_item 6 editor_option_port
     printf '\n'
     menu_item 0 editor_option_cancel
-    read -r -p "$(ssh_editor_prompt_prefix "$(ui editor_prompt_choice)")" choice || { pause_menu; return; }
+    read -r -p "$(ui editor_prompt_choice): " choice || { pause_menu; return; }
     case "$choice" in
         1)
             directive=PermitRootLogin
-            read -r -p "$(ssh_editor_prompt_prefix "$(ui editor_value_root)")" value || return
+            read -r -p "$(ui editor_value_root): " value || return
             [[ "$value" == no || "$value" == prohibit-password ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
             ;;
         2)
             directive=PasswordAuthentication
-            read -r -p "$(ssh_editor_prompt_prefix "$(ui editor_value_yesno)")" value || return
+            read -r -p "$(ui editor_value_yesno): " value || return
             [[ "$value" == yes || "$value" == no ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
             ;;
         3) directive=PubkeyAuthentication; value=yes ;;
         4)
             directive=MaxAuthTries
-            read -r -p "$(ssh_editor_prompt_prefix "$(ui editor_value_tries)")" value || return
+            read -r -p "$(ui editor_value_tries): " value || return
             [[ "$value" == 3 || "$value" == 4 || "$value" == 5 ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
             ;;
         5)
             directive=LoginGraceTime
-            read -r -p "$(ssh_editor_prompt_prefix "$(ui editor_value_grace)")" value || return
+            read -r -p "$(ui editor_value_grace): " value || return
             [[ "$value" == 30 || "$value" == 60 ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
             ;;
         6) warning "$(ui editor_port_disabled)"; info "$(ui editor_no_changes)"; pause_menu; return ;;
