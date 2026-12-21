@@ -2036,7 +2036,11 @@ ssh_config_editor_safety_guard() {
             ;;
         port:*)
             ssh_config_editor_validate_value Port "$expected" || return 1
-            current_ports=$("$sshd_bin" -T -f "$validation_config" 2>/dev/null | awk '$1 == "port" { print $2 }') || return 1
+            if [[ "$validation_config" == "$candidate" ]]; then
+                current_ports=$("$sshd_bin" -T 2>/dev/null | awk '$1 == "port" { print $2 }') || return 1
+            else
+                current_ports=$("$sshd_bin" -T -f "$validation_config" 2>/dev/null | awk '$1 == "port" { print $2 }') || return 1
+            fi
             if ! grep -Fxq -- "$expected" <<< "$current_ports"; then
                 command -v systemctl >/dev/null 2>&1 || return 1
                 socket_state=$(systemctl show -p ActiveState --value ssh.socket 2>/dev/null) || return 1
@@ -2111,6 +2115,7 @@ _ssh_config_editor_prepare_lockfile() {
 
 ssh_config_editor_transaction() {
     local config="$1" key="$2" value="$3" validator="$4" expected_before="${5:-}" stage_function="${6:-ssh_config_editor_stage}" hold_lock="${7:-no}"
+    local tree_root="${8:-}" expected_tree_fingerprint="${9:-}"
     local candidate="" backup="" backup_name="" lock_file="" before="" after="" dir editor_tree_config="" current_tree=""
     local lock_fd
 
@@ -2207,9 +2212,10 @@ ssh_config_editor_transaction() {
         return 1
     fi
     # Recheck the entire Include tree as late as possible before committing.
-    # This catches changes to drop-ins made after the candidate validator ran.
-    if [[ -n "${SSH_EDITOR_CONFIG_PATH:-}" && -n "${SSH_EDITOR_TREE_FINGERPRINT:-}" ]]; then
-        editor_tree_config=$(realpath -e -- "$SSH_EDITOR_CONFIG_PATH") || editor_tree_config=""
+    # The root and expected fingerprint are explicit arguments so unrelated
+    # transactions cannot inherit stale editor state from another operation.
+    if [[ -n "$tree_root" && -n "$expected_tree_fingerprint" ]]; then
+        editor_tree_config=$(realpath -e -- "$tree_root") || editor_tree_config=""
         if [[ -z "$editor_tree_config" ]]; then
             rm -f -- "$candidate" "$backup"
             flock -u "$lock_fd"
@@ -2217,7 +2223,7 @@ ssh_config_editor_transaction() {
             return 1
         fi
         current_tree=$(_ssh_config_tree_fingerprint "$editor_tree_config") || current_tree=""
-        if [[ -z "$current_tree" || "$current_tree" != "$SSH_EDITOR_TREE_FINGERPRINT" ]]; then
+        if [[ -z "$current_tree" || "$current_tree" != "$expected_tree_fingerprint" ]]; then
             rm -f -- "$candidate" "$backup"
             flock -u "$lock_fd"
             exec {lock_fd}>&-
@@ -2646,6 +2652,7 @@ ssh_config_editor_apply_transaction() {
     local config="$1" key="$2" value="$3" validator="$4"
     local expected_before="${5:-}" stage_function="${6:-ssh_config_editor_stage}"
     local verify_directive="${7:-}" verify_value="${8:-}" validation_config="${9:-$config}"
+    local tree_root="${9:-}" expected_tree_fingerprint="${10:-}"
     local backup="" rc=0
 
     SSH_EDITOR_DEFERRED_SIGNAL=""
@@ -2657,7 +2664,7 @@ ssh_config_editor_apply_transaction() {
     trap 'SSH_EDITOR_DEFERRED_SIGNAL=TERM' TERM
 
     if ssh_config_editor_transaction "$config" "$key" "$value" "$validator" \
-        "$expected_before" "$stage_function" yes; then
+        "$expected_before" "$stage_function" yes "$tree_root" "$expected_tree_fingerprint"; then
         backup="$SSH_CONFIG_LAST_BACKUP"
         if ssh_config_editor_finalize_apply "$config" "$backup" "${SSH_EDITOR_SSHD_BIN:-sshd}" \
             "$SSH_CONFIG_LAST_APPLIED_FINGERPRINT" "$verify_directive" "$verify_value" "$validation_config"; then
@@ -3055,7 +3062,7 @@ ssh_editor_interactive() {
         error "$(ui editor_config_changed)"; pause_menu; return
     fi
     if ! ssh_config_editor_apply_transaction "$target_config" "$directive" "$value" \
-        ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_in_place "$directive" "$value" "$config"; then
+        ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_in_place "$directive" "$value" "$config" "$SSH_EDITOR_TREE_FINGERPRINT"; then
         error "$(ui editor_transaction_failed)"
         pause_menu; return
     fi
