@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.9
+# Version: 2.0.0-dev.10
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.9"
+SCRIPT_VERSION="2.0.0-dev.10"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 
@@ -41,6 +41,9 @@ ui() {
 
         ru:effective_title) printf 'ОСНОВНЫЕ ЭФФЕКТИВНЫЕ НАСТРОЙКИ SSH' ;;
         ru:effective_port) printf 'Порт SSH' ;;
+        ru:effective_empty_password) printf 'Пустые пароли' ;;
+        ru:effective_alive_interval) printf 'Интервал проверки клиента' ;;
+        ru:effective_alive_count) printf 'Количество проверок клиента' ;;
         ru:effective_root) printf 'Вход root' ;;
         ru:effective_password) printf 'Вход по паролю' ;;
         ru:effective_pubkey) printf 'Вход по ключу' ;;
@@ -70,12 +73,20 @@ ui() {
         ru:editor_current) printf 'Текущие эффективные параметры' ;;
         ru:editor_choice) printf 'Выберите параметр' ;;
         ru:editor_invalid_choice) printf 'Некорректный выбор. Изменения не внесены.' ;;
-        ru:editor_port_disabled) printf 'Изменение порта пока отключено: требуется отдельная безопасная миграция настроек и правил firewall.' ;;
+        ru:editor_port_disabled) printf 'Изменение порта SSH заблокировано проверками безопасности.' ;;
         ru:editor_candidate_failed) printf 'Не удалось подготовить или проверить кандидат. Исходная конфигурация не изменена.' ;;
         ru:editor_value_root) printf 'Значение (no / prohibit-password)' ;;
         ru:editor_value_yesno) printf 'Значение (yes / no)' ;;
         ru:editor_value_tries) printf 'Значение (3 / 4 / 5)' ;;
-        ru:editor_value_grace) printf 'Время в секундах (30 / 60)' ;;
+        ru:editor_value_grace) printf 'Время в секундах (1–600)' ;;
+        ru:editor_value_tries) printf 'Количество попыток (1–10)' ;;
+        ru:editor_value_integer) printf 'Введите целое число' ;;
+        ru:editor_value_tcp_forward) printf 'Значение (yes / no / all / local / remote)' ;;
+        ru:editor_value_port) printf 'Новый порт SSH (1–65535)' ;;
+        ru:editor_port_firewall_hint) printf 'Сначала разрешите новый TCP-порт в UFW и firewall провайдера. Например:' ;;
+        ru:editor_port_firewall_confirm) printf 'Новый порт разрешён в firewall провайдера и проверен? Введите YES:' ;;
+        ru:editor_port_success_hint) printf 'Проверьте новое SSH-подключение во втором терминале. Старое правило firewall не удалялось; текущую сессию пока не закрывайте.' ;;
+        ru:editor_alternate_auth_confirm) printf 'Проверили альтернативный вход по паролю в отдельном SSH-сеансе? Введите YES:' ;;
         ru:editor_key_confirm) printf 'Проверили вход по ключу в отдельном SSH-сеансе? Введите YES:' ;;
         ru:editor_admin_name) printf 'Имя альтернативного sudo/wheel администратора:' ;;
         ru:editor_admin_confirm) printf 'Проверили вход этого администратора в отдельном SSH-сеансе? Введите YES:' ;;
@@ -112,6 +123,9 @@ ui() {
 
         en:effective_title) printf 'EFFECTIVE SSH SECURITY SETTINGS' ;;
         en:effective_port) printf 'SSH port(s)' ;;
+        en:effective_empty_password) printf 'Empty passwords' ;;
+        en:effective_alive_interval) printf 'Client keepalive interval' ;;
+        en:effective_alive_count) printf 'Client keepalive count' ;;
         en:effective_root) printf 'Root login' ;;
         en:effective_password) printf 'Password authentication' ;;
         en:effective_pubkey) printf 'Public-key authentication' ;;
@@ -141,12 +155,20 @@ ui() {
         en:editor_current) printf 'Current effective settings' ;;
         en:editor_choice) printf 'Select a setting' ;;
         en:editor_invalid_choice) printf 'Invalid choice. No changes were made.' ;;
-        en:editor_port_disabled) printf 'Port changes are temporarily disabled: a separate safe migration of configuration and firewall rules is required.' ;;
+        en:editor_port_disabled) printf 'SSH port change was blocked by the safety checks.' ;;
         en:editor_candidate_failed) printf 'Could not stage or validate the candidate. The original configuration was not changed.' ;;
         en:editor_value_root) printf 'Value (no / prohibit-password)' ;;
         en:editor_value_yesno) printf 'Value (yes / no)' ;;
         en:editor_value_tries) printf 'Value (3 / 4 / 5)' ;;
-        en:editor_value_grace) printf 'Time in seconds (30 / 60)' ;;
+        en:editor_value_grace) printf 'Time in seconds (1–600)' ;;
+        en:editor_value_tries) printf 'Authentication attempts (1–10)' ;;
+        en:editor_value_integer) printf 'Enter an integer' ;;
+        en:editor_value_tcp_forward) printf 'Value (yes / no / all / local / remote)' ;;
+        en:editor_value_port) printf 'New SSH port (1–65535)' ;;
+        en:editor_port_firewall_hint) printf 'First allow the new TCP port in UFW and your provider firewall. Example:' ;;
+        en:editor_port_firewall_confirm) printf 'Is the new port allowed in the provider firewall and verified? Type YES:' ;;
+        en:editor_port_success_hint) printf 'Test a new SSH connection in a second terminal. The old firewall rule was not removed; keep this session open for now.' ;;
+        en:editor_alternate_auth_confirm) printf 'Verified alternative password login in a separate SSH session? Type YES:' ;;
         en:editor_key_confirm) printf 'Verified key login in a separate SSH session? Type YES:' ;;
         en:editor_admin_name) printf 'Alternative sudo/wheel administrator username:' ;;
         en:editor_admin_confirm) printf 'Verified this administrator in a separate SSH session? Type YES:' ;;
@@ -173,9 +195,14 @@ ui() {
         ru:editor_option_root) printf 'Вход root' ;;
         ru:editor_option_password) printf 'Авторизация по паролю' ;;
         ru:editor_option_pubkey) printf 'Авторизация по ключу' ;;
+        ru:editor_option_empty_password) printf 'Запрет пустых паролей' ;;
+        ru:editor_option_tcp_forward) printf 'TCP-перенаправление' ;;
+        ru:editor_option_x11) printf 'Перенаправление X11' ;;
+        ru:editor_option_alive_interval) printf 'Интервал проверки активности' ;;
+        ru:editor_option_alive_count) printf 'Количество проверок активности' ;;
         ru:editor_option_tries) printf 'Максимум попыток входа' ;;
         ru:editor_option_grace) printf 'Время на авторизацию' ;;
-        ru:editor_option_port) printf 'Изменение порта SSH (отключено)' ;;
+        ru:editor_option_port) printf 'Изменение порта SSH' ;;
         ru:editor_option_cancel) printf 'Отмена' ;;
         ru:editor_prompt_value) printf 'Новое значение' ;;
         ru:editor_prompt_choice) printf 'Выберите параметр' ;;
@@ -207,9 +234,14 @@ ui() {
         en:editor_option_root) printf 'Root login' ;;
         en:editor_option_password) printf 'Password authentication' ;;
         en:editor_option_pubkey) printf 'Public-key authentication' ;;
+        en:editor_option_empty_password) printf 'Disallow empty passwords' ;;
+        en:editor_option_tcp_forward) printf 'TCP forwarding' ;;
+        en:editor_option_x11) printf 'X11 forwarding' ;;
+        en:editor_option_alive_interval) printf 'ClientAliveInterval' ;;
+        en:editor_option_alive_count) printf 'ClientAliveCountMax' ;;
         en:editor_option_tries) printf 'Maximum authentication attempts' ;;
         en:editor_option_grace) printf 'Login grace time' ;;
-        en:editor_option_port) printf 'Change SSH port (disabled)' ;;
+        en:editor_option_port) printf 'Change SSH port' ;;
         en:editor_option_cancel) printf 'Cancel' ;;
         en:editor_prompt_value) printf 'New value' ;;
         en:editor_prompt_choice) printf 'Select a setting' ;;
@@ -920,8 +952,11 @@ ssh_show_effective_config() {
     ssh_editor_print_setting "$(ui effective_pubkey)" "$(effective_display_value "$pubkey_auth" pubkey)"
     ssh_editor_print_setting "$(ui effective_tries)" "${max_tries:-$(ui effective_unknown)}"
     ssh_editor_print_setting "$(ui effective_grace)" "${grace:-$(ui effective_unknown)} $(ui effective_seconds)"
+    ssh_editor_print_setting "$(ui effective_empty_password)" "$(ssh_effective_value "$effective" permitemptypasswords)"
+    ssh_editor_print_setting "$(ui effective_tcp)" "$(effective_display_value "$(ssh_effective_value "$effective" allowtcpforwarding)" tcp)"
     ssh_editor_print_setting "$(ui effective_x11)" "$(effective_display_value "$x11" x11)"
-    ssh_editor_print_setting "$(ui effective_tcp)" "$(effective_display_value "$tcp" tcp)"
+    ssh_editor_print_setting "$(ui effective_alive_interval)" "$(ssh_effective_value "$effective" clientaliveinterval) $(ui effective_seconds)"
+    ssh_editor_print_setting "$(ui effective_alive_count)" "$(ssh_effective_value "$effective" clientalivecountmax)"
     ssh_editor_print_setting "$(ui effective_keepalive)" "${keepalive:-$(ui effective_unknown)} $(ui effective_seconds)"
     printf '\n%s\n' "$(ui effective_full_hint)"
     pause_menu
@@ -1860,7 +1895,12 @@ ssh_config_validate_openssh_setting() {
         effective=$("$sshd_bin" -T -f "$candidate") || return 1
     fi
 
-    actual=$(awk -v key="$directive" 'tolower($1) == tolower(key) { $1=""; sub(/^[[:space:]]+/, ""); print; found=1; exit } END { if (!found) exit 1 }' <<< "$effective") || return 1
+    if [[ "${directive,,}" == port ]]; then
+        actual=$(awk '$1 == "port" { print $2 }' <<< "$effective") || return 1
+        [[ "$(wc -l <<< "$actual")" -eq 1 ]] || return 1
+    else
+        actual=$(awk -v key="$directive" 'tolower($1) == tolower(key) { $1=""; sub(/^[[:space:]]+/, ""); print; found=1; exit } END { if (!found) exit 1 }' <<< "$effective") || return 1
+    fi
     expected_lc=$(printf "%s" "$expected" | tr "[:upper:]" "[:lower:]")
     [[ "$(printf "%s" "$actual" | tr "[:upper:]" "[:lower:]")" == "$expected_lc" ]]
 }
@@ -1868,7 +1908,7 @@ ssh_config_validate_openssh_setting() {
 # Refuse risky SSH changes unless the required access and network safeguards are confirmed.
 ssh_config_editor_safety_guard() {
     local candidate="$1" directive="$2" expected="$3" key_confirmed="${4:-no}" admin_confirmed="${5:-no}" firewall_confirmed="${6:-no}" sshd_bin="${7:-sshd}" admin_user="${8:-}"
-    local effective pubkey current_port new_port ufw_status socket_state admin_uid admin_groups
+    local effective pubkey current_ports ufw_status socket_state admin_uid admin_groups
 
     ssh_config_validate_openssh_candidate "$candidate" "$sshd_bin" || return 1
     effective=$("$sshd_bin" -T -f "$candidate") || return 1
@@ -1879,6 +1919,13 @@ ssh_config_editor_safety_guard() {
             pubkey=$(awk '$1 == "pubkeyauthentication" { print $2; exit }' <<< "$effective")
             [[ "${pubkey,,}" == yes ]] || return 1
             ;;
+        pubkeyauthentication:no)
+            [[ "$key_confirmed" == yes ]] || return 1
+            local password_auth
+            password_auth=$(awk '$1 == "passwordauthentication" { print $2; exit }' <<< "$effective")
+            [[ "${password_auth,,}" == yes ]] || return 1
+            ;;
+        permitemptypasswords:yes) return 1 ;;
         permitrootlogin:no|permitrootlogin:prohibit-password)
             [[ "$admin_confirmed" == yes && -n "$admin_user" ]] || return 1
             admin_uid=$(id -u -- "$admin_user" 2>/dev/null) || return 1
@@ -1887,18 +1934,13 @@ ssh_config_editor_safety_guard() {
             grep -Eq "(^|[[:space:]])(sudo|wheel)([[:space:]]|$)" <<< "$admin_groups" || return 1
             ;;
         port:*)
-            [[ "$expected" =~ ^[0-9]{1,5}$ ]] || return 1
-            new_port=$((10#$expected))
-            (( new_port >= 1 && new_port <= 65535 )) || return 1
-            current_port=$("$sshd_bin" -T 2>/dev/null | awk '$1 == "port" { print $2; exit }') || current_port=""
-            if [[ "$current_port" != "$expected" ]]; then
+            ssh_config_editor_validate_value Port "$expected" || return 1
+            current_ports=$("$sshd_bin" -T 2>/dev/null | awk '$1 == "port" { print $2 }') || return 1
+            if ! grep -Fxq -- "$expected" <<< "$current_ports"; then
                 command -v systemctl >/dev/null 2>&1 || return 1
                 socket_state=$(systemctl show -p ActiveState --value ssh.socket 2>/dev/null) || return 1
-                case "$socket_state" in
-                    inactive) ;;
-                    active) return 1 ;;
-                    *) return 1 ;;
-                esac
+                [[ "$socket_state" == inactive ]] || return 1
+                ssh_config_port_available "$expected" || return 1
                 if command -v ufw >/dev/null 2>&1; then
                     ufw_status=$(ufw status 2>/dev/null | head -n1) || return 1
                     if [[ "$ufw_status" =~ ^Status:[[:space:]]*active$ ]]; then
@@ -2106,10 +2148,64 @@ ssh_config_editor_transaction() {
 
 
 ssh_config_editor_directive_supported() {
-    case "${1,,}" in
-        permitrootlogin|passwordauthentication|pubkeyauthentication|maxauthtries|logingracetime) return 0 ;;
+    case "\${1,,}" in
+        permitrootlogin|passwordauthentication|permitemptypasswords|pubkeyauthentication| \
+        maxauthtries|logingracetime|allowtcpforwarding|x11forwarding| \
+        clientaliveinterval|clientalivecountmax|port) return 0 ;;
         *) return 1 ;;
     esac
+}
+
+ssh_config_editor_validate_value() {
+    local directive="\${1,,}" value="\${2,,}" number
+    case "$directive:$value" in
+        permitrootlogin:no|permitrootlogin:prohibit-password) return 0 ;;
+        passwordauthentication:yes|passwordauthentication:no| \
+        pubkeyauthentication:yes|pubkeyauthentication:no| \
+        permitemptypasswords:no|x11forwarding:yes|x11forwarding:no) return 0 ;;
+        allowtcpforwarding:yes|allowtcpforwarding:no|allowtcpforwarding:all| \
+        allowtcpforwarding:local|allowtcpforwarding:remote) return 0 ;;
+        maxauthtries:*|logingracetime:*|clientaliveinterval:*|clientalivecountmax:*|port:*)
+            [[ "$value" =~ ^[0-9]{1,5}$ ]] || return 1
+            number=$((10#$value))
+            case "$directive" in
+                maxauthtries) (( number >= 1 && number <= 10 )) ;;
+                logingracetime) (( number >= 1 && number <= 600 )) ;;
+                clientaliveinterval) (( number >= 0 && number <= 86400 )) ;;
+                clientalivecountmax) (( number >= 0 && number <= 100 )) ;;
+                port) (( number >= 1 && number <= 65535 )) ;;
+                *) return 1 ;;
+            esac
+            return $?
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+ssh_config_port_listener_present() {
+    local port="$1" listeners
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 2
+    command -v ss >/dev/null 2>&1 || return 2
+    listeners=$(ss -H -ltn 2>/dev/null) || return 2
+    awk -v port="$port" '
+        {
+            address=$4
+            sub(/^.*:/, "", address)
+            if (address == port) found=1
+        }
+        END { exit(found ? 0 : 1) }
+    ' <<< "$listeners"
+}
+
+ssh_config_port_available() {
+    local rc
+    if ssh_config_port_listener_present "$1"; then
+        return 1
+    else
+        rc=$?
+        (( rc == 1 )) || return 1
+        return 0
+    fi
 }
 
 ssh_config_match_user_stage_for_transaction() {
@@ -2334,8 +2430,12 @@ ssh_config_editor_finalize_apply() {
                        ! ssh_config_validate_openssh_setting "$config" "$verify_directive" "$verify_value" "$sshd_bin"; then
                         printf 'ERROR: after SSH reload, sshd -T reports a different value than requested (%s=%s). Rolling back. Backup: %s\n' "$verify_directive" "$verify_value" "$backup" >&2
                     else
-                        flock -u "$lock_fd"; exec {lock_fd}>&-
-                        return 0
+                        if [[ "${verify_directive,,}" == port ]] && ! ssh_config_port_listener_present "$verify_value"; then
+                            printf 'ERROR: SSH service reloaded but no TCP listener appeared on port %s. Rolling back. Backup: %s\n' "$verify_value" "$backup" >&2
+                        else
+                            flock -u "$lock_fd"; exec {lock_fd}>&-
+                            return 0
+                        fi
                     fi
                 else
                     printf 'WARNING: SSH configuration changed while reload was running. No rollback was attempted; inspect the active service and newer file contents. Backup: %s\n' "$backup" >&2
@@ -2671,6 +2771,11 @@ ssh_editor_interactive() {
     ssh_editor_print_setting "$(ui effective_pubkey)" "$(effective_display_value "$(ssh_effective_value "$effective" pubkeyauthentication)" pubkey)"
     ssh_editor_print_setting "$(ui effective_tries)" "$(ssh_effective_value "$effective" maxauthtries)"
     ssh_editor_print_setting "$(ui effective_grace)" "$(ssh_effective_value "$effective" logingracetime) $(ui effective_seconds)"
+    ssh_editor_print_setting "$(ui effective_empty_password)" "$(ssh_effective_value "$effective" permitemptypasswords)"
+    ssh_editor_print_setting "$(ui effective_tcp)" "$(ssh_effective_value "$effective" allowtcpforwarding)"
+    ssh_editor_print_setting "$(ui effective_x11)" "$(ssh_effective_value "$effective" x11forwarding)"
+    ssh_editor_print_setting "$(ui effective_alive_interval)" "$(ssh_effective_value "$effective" clientaliveinterval) $(ui effective_seconds)"
+    ssh_editor_print_setting "$(ui effective_alive_count)" "$(ssh_effective_value "$effective" clientalivecountmax)"
     ssh_editor_print_setting "$(ui effective_port)" "$(ssh_effective_value "$effective" port)"
 
     printf '\n%s\n' "$(ui editor_group_auth)"
@@ -2678,13 +2783,18 @@ ssh_editor_interactive() {
     menu_item 1 editor_option_root
     menu_item 2 editor_option_password
     menu_item 3 editor_option_pubkey
+    menu_item 4 editor_option_empty_password
     printf '\n%s\n' "$(ui editor_group_session)"
     separator
-    menu_item 4 editor_option_tries
-    menu_item 5 editor_option_grace
+    menu_item 5 editor_option_tries
+    menu_item 6 editor_option_grace
+    menu_item 7 editor_option_alive_interval
+    menu_item 8 editor_option_alive_count
     printf '\n%s\n' "$(ui editor_group_network)"
     separator
-    menu_item 6 editor_option_port
+    menu_item 9 editor_option_tcp_forward
+    menu_item 10 editor_option_x11
+    menu_item 11 editor_option_port
     printf '\n'
     menu_item 0 editor_option_cancel
     read -r -p "$(ui editor_prompt_choice): " choice || { pause_menu; return; }
@@ -2692,28 +2802,60 @@ ssh_editor_interactive() {
         1)
             directive=PermitRootLogin
             read -r -p "$(ui editor_value_root): " value || return
-            [[ "$value" == no || "$value" == prohibit-password ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
             ;;
         2)
             directive=PasswordAuthentication
             read -r -p "$(ui editor_value_yesno): " value || return
-            [[ "$value" == yes || "$value" == no ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
             ;;
-        3) directive=PubkeyAuthentication; value=yes ;;
-        4)
+        3)
+            directive=PubkeyAuthentication
+            read -r -p "$(ui editor_value_yesno): " value || return
+            ;;
+        4) directive=PermitEmptyPasswords; value=no ;;
+        5)
             directive=MaxAuthTries
             read -r -p "$(ui editor_value_tries): " value || return
-            [[ "$value" == 3 || "$value" == 4 || "$value" == 5 ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
             ;;
-        5)
+        6)
             directive=LoginGraceTime
             read -r -p "$(ui editor_value_grace): " value || return
-            [[ "$value" == 30 || "$value" == 60 ]] || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
             ;;
-        6) warning "$(ui editor_port_disabled)"; info "$(ui editor_no_changes)"; pause_menu; return ;;
+        7)
+            directive=ClientAliveInterval
+            read -r -p "$(ui editor_value_integer): " value || return
+            ;;
+        8)
+            directive=ClientAliveCountMax
+            read -r -p "$(ui editor_value_integer): " value || return
+            ;;
+        9)
+            directive=AllowTcpForwarding
+            read -r -p "$(ui editor_value_tcp_forward): " value || return
+            ;;
+        10)
+            directive=X11Forwarding
+            read -r -p "$(ui editor_value_yesno): " value || return
+            ;;
+        11)
+            directive=Port
+            read -r -p "$(ui editor_value_port): " value || return
+            ssh_config_editor_validate_value "$directive" "$value" || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
+            if [[ "$value" == "$(ssh_effective_value "$effective" port)" ]]; then
+                info "$(ui editor_no_changes)"
+                pause_menu
+                return
+            fi
+            warning "$(ui editor_port_firewall_hint)"
+            printf '  ufw allow %s/tcp\n' "$value"
+            read -r -p "$(ui editor_port_firewall_confirm) " answer || return
+            [[ "$answer" == YES ]] || { warning "$(ui editor_not_confirmed)"; pause_menu; return; }
+            firewall_ok=yes
+            ;;
         0) return ;;
         *) warning "$(ui editor_invalid_choice)"; pause_menu; return ;;
     esac
+    value=$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')
+    ssh_config_editor_validate_value "$directive" "$value" || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
 
     case "${directive,,}:${value,,}" in
         passwordauthentication:no)
@@ -2727,6 +2869,11 @@ ssh_editor_interactive() {
             read -r -p "$(ui editor_admin_confirm_short) " answer || return
             [[ "$answer" == YES ]] || { warning "$(ui editor_not_confirmed)"; pause_menu; return; }
             admin_ok=yes
+            ;;
+        pubkeyauthentication:no)
+            read -r -p "$(ui editor_alternate_auth_confirm) " answer || return
+            [[ "$answer" == YES ]] || { warning "$(ui editor_not_confirmed)"; pause_menu; return; }
+            key_ok=yes
             ;;
     esac
 
@@ -2768,6 +2915,9 @@ ssh_editor_interactive() {
     backup="$SSH_CONFIG_LAST_BACKUP"
     success "$(ui editor_apply_success)"
     info "$(ui editor_backup_label): $backup"
+    if [[ "$directive" == Port ]]; then
+        warning "$(ui editor_port_success_hint)"
+    fi
     log_action "SSH directive changed: $directive=$value; backup=$backup"
     pause_menu
 }
