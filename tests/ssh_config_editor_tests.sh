@@ -1865,17 +1865,27 @@ Include $include_order_first
 Include $include_order_second
 PasswordAuthentication yes
 INCLUDE_ORDER_ROOT
-printf 'PasswordAuthentication no\n' > "$include_order_first"
+printf 'PasswordAuthentication yes\n' > "$include_order_first"
 printf 'PasswordAuthentication yes\n' > "$include_order_second"
 assert_true "ordered Include config passes real sshd syntax validation" \
     ssh_config_validate_openssh_candidate "$include_order_config"
 include_order_effective=$(sshd -T -f "$include_order_config" 2>"$TEST_ROOT/include-order-errors")
 assert_contains "first Include statement controls duplicate directive" \
-    "passwordauthentication no" <(printf '%s\n' "$include_order_effective")
+    "passwordauthentication yes" <(printf '%s\n' "$include_order_effective")
 assert_true "resolver follows Include statement order rather than filename sort" \
     ssh_config_editor_resolve_directive_source "$include_order_config" PasswordAuthentication
 assert_true "first Include statement is selected as source" \
     test "$SSH_EDITOR_RESOLVED_SOURCE" = "$include_order_first"
+include_order_second_before=$(sha256sum "$include_order_second")
+assert_true "ordered Include transaction edits the first controlling file" \
+    run_dropin_matrix_setting "$include_order_config" PasswordAuthentication no yes
+assert_contains "first Include source receives the requested value" \
+    "PasswordAuthentication no" "$include_order_first"
+assert_true "later duplicate Include file remains byte-for-byte unchanged" \
+    test "$(sha256sum "$include_order_second")" = "$include_order_second_before"
+include_order_after=$(sshd -T -f "$include_order_config" 2>"$TEST_ROOT/include-order-after-errors")
+assert_contains "edited first Include remains the effective source after commit" \
+    "passwordauthentication no" <(printf '%s\n' "$include_order_after")
 
 # A wildcard Include is expanded in lexical order. Later occurrences in other
 # files do not override the first-value-wins SSH directive.
