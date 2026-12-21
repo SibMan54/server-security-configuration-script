@@ -188,7 +188,12 @@ assert_contains "second existing commented setting is updated" "PermitRootLogin 
 assert_contains "first setting remains updated" "PasswordAuthentication no" "$include_candidate_second"
 assert_not_contains "second edit does not add managed block" "Managed by VPS security configuration script: SSH editor" "$include_candidate_second"
 
-assert_false "Port is excluded from global editor" ssh_config_editor_directive_supported Port
+assert_true "Port is supported by the guarded global editor" ssh_config_editor_directive_supported Port
+assert_true "PermitEmptyPasswords is supported by the global editor" ssh_config_editor_directive_supported PermitEmptyPasswords
+assert_true "AllowTcpForwarding is supported by the global editor" ssh_config_editor_directive_supported AllowTcpForwarding
+assert_true "X11Forwarding is supported by the global editor" ssh_config_editor_directive_supported X11Forwarding
+assert_true "ClientAliveInterval is supported by the global editor" ssh_config_editor_directive_supported ClientAliveInterval
+assert_true "ClientAliveCountMax is supported by the global editor" ssh_config_editor_directive_supported ClientAliveCountMax
 
 # Effective configuration queries are delegated to OpenSSH, including optional Match context.
 fake_sshd="$TEST_ROOT/fake-sshd"
