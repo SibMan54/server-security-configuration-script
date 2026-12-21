@@ -1530,6 +1530,15 @@ prompt_long_col=$(LC_ALL=C.UTF-8 awk '{ print index($0, ":") }' "$TEST_ROOT/ssh-
 assert_true "SSH editor typed values align across different prompts" test "$prompt_short_col" = "$prompt_long_col"
 assert_true "SSH editor prompt and setting columns are consistent" test "$prompt_short_col" = "$ru_short_col"
 
+
+# The two interactive input rows in the main SSH editor intentionally stay compact.
+assert_contains "main SSH editor parameter-choice prompt stays left-aligned" \
+    'read -r -p "$(ui editor_prompt_choice): "' "$SCRIPT"
+assert_contains "main SSH editor value prompt stays left-aligned" \
+    'read -r -p "$(ui editor_value_tries): " value' "$SCRIPT"
+assert_contains "main SSH editor password prompt stays left-aligned" \
+    'read -r -p "$(ui editor_value_yesno): " value' "$SCRIPT"
+
 # Root access policy: prohibit-password also requires a confirmed alternate admin.
 root_prohibit_candidate="$openssh_root/root-prohibit.conf"
 cp -a -- "$openssh_root/valid.conf" "$root_prohibit_candidate"
