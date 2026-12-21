@@ -1107,7 +1107,7 @@ count=0
 [[ -f "$SSH_TEST_SS_COUNT_FILE" ]] && read -r count < "$SSH_TEST_SS_COUNT_FILE"
 count=$((count + 1))
 printf '%s\n' "$count" > "$SSH_TEST_SS_COUNT_FILE"
-if (( count >= 2 )); then
+if (( count >= 4 )); then
     printf 'LISTEN 0 128 0.0.0.0:2223 0.0.0.0:*\n'
 fi
 DROPIN_PORT_SS
