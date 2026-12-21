@@ -884,7 +884,7 @@ PubkeyAuthentication yes
 SOURCE_TREE_DROPIN
     assert_true "real Include tree passes sshd syntax validation" ssh_config_validate_openssh_candidate "$source_tree_config"
     source_tree_effective=$(sshd -T -f "$source_tree_config" 2>"$TEST_ROOT/source-tree-errors")
-    assert_contains "drop-in contributes effective password setting" "passwordauthentication yes" <(printf '%s\\n' "$source_tree_effective")
+    assert_contains "drop-in contributes effective password setting" "passwordauthentication yes" <(printf '%s\n' "$source_tree_effective")
     assert_true "source resolver finds active directive in included drop-in" ssh_config_editor_resolve_directive_source "$source_tree_config" PasswordAuthentication
     assert_true "resolved source points to the effective drop-in" test "$SSH_EDITOR_RESOLVED_SOURCE" = "$source_tree_dropin"
     assert_true "resolver labels active source" test "$SSH_EDITOR_SOURCE_KIND" = active
@@ -906,8 +906,8 @@ SOURCE_TREE_DROPIN
     cat > "$source_tree_systemctl/systemctl" <<'SOURCE_TREE_SYSTEMCTL'
 #!/usr/bin/env bash
 case "$*" in
-    "show -p LoadState --value ssh.service") printf 'loaded\\n' ;;
-    "show -p NeedDaemonReload --value ssh.service") printf 'no\\n' ;;
+    "show -p LoadState --value ssh.service") printf 'loaded\n' ;;
+    "show -p NeedDaemonReload --value ssh.service") printf 'no\n' ;;
     "reload ssh") exit 0 ;;
     *) exit 1 ;;
 esac
@@ -916,13 +916,13 @@ SOURCE_TREE_SYSTEMCTL
     source_tree_saved_path="$PATH"
     PATH="$source_tree_systemctl:$PATH"
     export PATH
-    assert_true "drop-in transaction commits and reloads through the main config" \\
-        ssh_config_editor_apply_transaction "$source_tree_dropin" PasswordAuthentication no \\
-        ssh_config_editor_pending_validator "$source_tree_before" ssh_config_editor_stage_in_place \\
+    assert_true "drop-in transaction commits and reloads through the main config" \
+        ssh_config_editor_apply_transaction "$source_tree_dropin" PasswordAuthentication no \
+        ssh_config_editor_pending_validator "$source_tree_before" ssh_config_editor_stage_in_place \
         PasswordAuthentication no "$source_tree_config"
     PATH="$source_tree_saved_path"
     source_tree_after=$(sshd -T -f "$source_tree_config" 2>"$TEST_ROOT/source-tree-after-errors")
-    assert_contains "committed drop-in changes effective root password setting" "passwordauthentication no" <(printf '%s\\n' "$source_tree_after")
+    assert_contains "committed drop-in changes effective root password setting" "passwordauthentication no" <(printf '%s\n' "$source_tree_after")
     assert_contains "drop-in transaction leaves requested directive in its original source" "PasswordAuthentication no" "$source_tree_dropin"
     assert_true "drop-in transaction creates backup in central backup directory" test -n "$SSH_CONFIG_LAST_BACKUP" -a -f "$SSH_CONFIG_LAST_BACKUP"
 
@@ -931,14 +931,14 @@ SOURCE_TREE_SYSTEMCTL
     mkdir -p "$comment_tree_root/sshd_config.d"
     comment_tree_config="$comment_tree_root/sshd_config"
     comment_tree_dropin="$comment_tree_root/sshd_config.d/20-defaults.conf"
-    printf 'HostKey %s\\nInclude %s/sshd_config.d/*.conf\\n' "$openssh_root/host_ed25519" "$comment_tree_root" > "$comment_tree_config"
-    printf '#MaxAuthTries 6\\n' > "$comment_tree_dropin"
+    printf 'HostKey %s\nInclude %s/sshd_config.d/*.conf\n' "$openssh_root/host_ed25519" "$comment_tree_root" > "$comment_tree_config"
+    printf '#MaxAuthTries 6\n' > "$comment_tree_dropin"
     assert_true "unique commented directive resolves inside drop-in" ssh_config_editor_resolve_directive_source "$comment_tree_config" MaxAuthTries
     assert_true "commented source is the drop-in" test "$SSH_EDITOR_RESOLVED_SOURCE" = "$comment_tree_dropin"
     assert_true "commented source kind is reported" test "$SSH_EDITOR_SOURCE_KIND" = commented
 
     # Two commented candidates in separate files are ambiguous and must not be edited.
-    printf '# MaxAuthTries 5\\n' >> "$comment_tree_config"
+    printf '# MaxAuthTries 5\n' >> "$comment_tree_config"
     assert_false "multiple commented defaults across Include tree are refused" ssh_config_editor_resolve_directive_source "$comment_tree_config" MaxAuthTries
 
     # Risk guard tests use command stubs; no host SSH service or firewall is touched.
