@@ -2157,7 +2157,7 @@ ssh_config_editor_directive_supported() {
 }
 
 ssh_config_editor_validate_value() {
-    local directive="\${1,,}" value="\${2,,}" number
+    local directive="${1,,}" value="${2,,}" number
     case "$directive:$value" in
         permitrootlogin:no|permitrootlogin:prohibit-password) return 0 ;;
         passwordauthentication:yes|passwordauthentication:no| \
@@ -2166,7 +2166,7 @@ ssh_config_editor_validate_value() {
         allowtcpforwarding:yes|allowtcpforwarding:no|allowtcpforwarding:all| \
         allowtcpforwarding:local|allowtcpforwarding:remote) return 0 ;;
         maxauthtries:*|logingracetime:*|clientaliveinterval:*|clientalivecountmax:*|port:*)
-            [[ "$value" =~ ^[0-9]{1,5}$ ]] || return 1
+            [[ "$value" =~ ^(0|[1-9][0-9]{0,4})$ ]] || return 1
             number=$((10#$value))
             case "$directive" in
                 maxauthtries) (( number >= 1 && number <= 10 )) ;;
