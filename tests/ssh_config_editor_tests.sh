@@ -1849,6 +1849,178 @@ assert_true "Include-tree race leaves main config unchanged" test "$(sha256sum "
 assert_contains "Include-tree race preserves external drop-in edit" "MaxAuthTries 4" "$include_race_dropin"
 assert_false "Include-tree race does not commit a backup" compgen -G "$SSH_BACKUP_DIR/sshd_config.backup.*"
 
+# Include-source edge cases: OpenSSH parse order, duplicate active directives,
+# nested commented defaults, nested Match refusal and deep Include-tree races.
+
+# Multiple Include statements are processed in statement order, not by a global
+# filename sort. The first active PasswordAuthentication value must win.
+include_order_root="$openssh_root/include-order"
+mkdir -p "$include_order_root"
+include_order_config="$include_order_root/sshd_config"
+include_order_first="$include_order_root/20-first.conf"
+include_order_second="$include_order_root/10-second.conf"
+cat > "$include_order_config" <<INCLUDE_ORDER_ROOT
+HostKey $openssh_root/host_ed25519
+Include $include_order_first
+Include $include_order_second
+PasswordAuthentication yes
+INCLUDE_ORDER_ROOT
+printf 'PasswordAuthentication no\n' > "$include_order_first"
+printf 'PasswordAuthentication yes\n' > "$include_order_second"
+assert_true "ordered Include config passes real sshd syntax validation" \
+    ssh_config_validate_openssh_candidate "$include_order_config"
+include_order_effective=$(sshd -T -f "$include_order_config" 2>"$TEST_ROOT/include-order-errors")
+assert_contains "first Include statement controls duplicate directive" \
+    "passwordauthentication no" <(printf '%s\n' "$include_order_effective")
+assert_true "resolver follows Include statement order rather than filename sort" \
+    ssh_config_editor_resolve_directive_source "$include_order_config" PasswordAuthentication
+assert_true "first Include statement is selected as source" \
+    test "$SSH_EDITOR_RESOLVED_SOURCE" = "$include_order_first"
+
+# A wildcard Include is expanded in lexical order. Later occurrences in other
+# files do not override the first-value-wins SSH directive.
+include_glob_root="$openssh_root/include-glob-order"
+mkdir -p "$include_glob_root"
+include_glob_config="$include_glob_root/sshd_config"
+include_glob_first="$include_glob_root/10-first.conf"
+include_glob_second="$include_glob_root/20-second.conf"
+cat > "$include_glob_config" <<INCLUDE_GLOB_ROOT
+HostKey $openssh_root/host_ed25519
+Include $include_glob_root/*.conf
+INCLUDE_GLOB_ROOT
+printf 'PasswordAuthentication yes\n' > "$include_glob_first"
+printf 'PasswordAuthentication no\n' > "$include_glob_second"
+assert_true "wildcard duplicate Include config passes sshd syntax validation" \
+    ssh_config_validate_openssh_candidate "$include_glob_config"
+include_glob_effective=$(sshd -T -f "$include_glob_config" 2>"$TEST_ROOT/include-glob-errors")
+assert_contains "lexically first wildcard file controls effective directive" \
+    "passwordauthentication yes" <(printf '%s\n' "$include_glob_effective")
+assert_true "resolver selects lexically first active directive across files" \
+    ssh_config_editor_resolve_directive_source "$include_glob_config" PasswordAuthentication
+assert_true "wildcard source is the first file" \
+    test "$SSH_EDITOR_RESOLVED_SOURCE" = "$include_glob_first"
+
+# Repeated active directives inside the winning file are ambiguous to the
+# editor even though OpenSSH itself accepts the first value.
+duplicate_active_root="$openssh_root/duplicate-active"
+mkdir -p "$duplicate_active_root"
+duplicate_active_config="$duplicate_active_root/sshd_config"
+duplicate_active_file="$duplicate_active_root/10-duplicate.conf"
+cat > "$duplicate_active_config" <<DUPLICATE_ACTIVE_ROOT
+HostKey $openssh_root/host_ed25519
+Include $duplicate_active_file
+DUPLICATE_ACTIVE_ROOT
+printf 'PasswordAuthentication yes\nPasswordAuthentication no\n' > "$duplicate_active_file"
+assert_true "same-file duplicate config remains valid for OpenSSH" \
+    ssh_config_validate_openssh_candidate "$duplicate_active_config"
+assert_false "resolver refuses duplicate active directives in the same source file" \
+    ssh_config_editor_resolve_directive_source "$duplicate_active_config" PasswordAuthentication
+
+# Port is additive rather than first-value-wins. Multiple Port declarations
+# across Include files are therefore refused rather than editing only one.
+duplicate_port_root="$openssh_root/duplicate-port"
+mkdir -p "$duplicate_port_root"
+duplicate_port_config="$duplicate_port_root/sshd_config"
+duplicate_port_first="$duplicate_port_root/10-first.conf"
+duplicate_port_second="$duplicate_port_root/20-second.conf"
+cat > "$duplicate_port_config" <<DUPLICATE_PORT_ROOT
+HostKey $openssh_root/host_ed25519
+Include $duplicate_port_root/*.conf
+DUPLICATE_PORT_ROOT
+printf 'Port 2222\n' > "$duplicate_port_first"
+printf 'Port 2223\n' > "$duplicate_port_second"
+assert_true "multiple Port directives are syntactically valid for OpenSSH" \
+    ssh_config_validate_openssh_candidate "$duplicate_port_config"
+assert_false "resolver refuses additive Port directives across Include files" \
+    ssh_config_editor_resolve_directive_source "$duplicate_port_config" Port
+
+# A single commented default inside a nested Include is discoverable. More than
+# one commented candidate in one file or across nested sources must be refused.
+comment_nested_root="$openssh_root/comment-nested"
+mkdir -p "$comment_nested_root/top" "$comment_nested_root/nested"
+comment_nested_config="$comment_nested_root/sshd_config"
+comment_nested_parent="$comment_nested_root/top/00-parent.conf"
+comment_nested_file="$comment_nested_root/nested/10-defaults.conf"
+cat > "$comment_nested_config" <<COMMENT_NESTED_ROOT
+HostKey $openssh_root/host_ed25519
+Include $comment_nested_root/top/*.conf
+COMMENT_NESTED_ROOT
+printf 'Include %s/nested/*.conf\n' "$comment_nested_root" > "$comment_nested_parent"
+printf '# MaxAuthTries 6\n' > "$comment_nested_file"
+assert_true "unique commented directive in nested Include is resolved" \
+    ssh_config_editor_resolve_directive_source "$comment_nested_config" MaxAuthTries
+assert_true "nested commented source path is selected" \
+    test "$SSH_EDITOR_RESOLVED_SOURCE" = "$comment_nested_file"
+assert_true "nested commented source kind is reported" \
+    test "$SSH_EDITOR_SOURCE_KIND" = commented
+printf '# MaxAuthTries 5\n' >> "$comment_nested_file"
+assert_false "multiple commented defaults in one nested file are refused" \
+    ssh_config_editor_resolve_directive_source "$comment_nested_config" MaxAuthTries
+sed -i '$d' "$comment_nested_file"
+printf '# MaxAuthTries 5\n' >> "$comment_nested_parent"
+assert_false "multiple commented defaults across nested Include files are refused" \
+    ssh_config_editor_resolve_directive_source "$comment_nested_config" MaxAuthTries
+
+# Match blocks nested in Include files remain strictly read-only. The main file
+# must not be editable merely because its own text contains no Match keyword.
+nested_match_root="$openssh_root/nested-match"
+mkdir -p "$nested_match_root/sshd_config.d"
+nested_match_config="$nested_match_root/sshd_config"
+nested_match_file="$nested_match_root/sshd_config.d/10-match.conf"
+cat > "$nested_match_config" <<NESTED_MATCH_ROOT
+HostKey $openssh_root/host_ed25519
+Include $nested_match_root/sshd_config.d/*.conf
+PasswordAuthentication yes
+NESTED_MATCH_ROOT
+cat > "$nested_match_file" <<'NESTED_MATCH_FILE'
+Match User alice
+    PasswordAuthentication no
+NESTED_MATCH_FILE
+assert_true "nested Match config passes real sshd syntax validation" \
+    ssh_config_validate_openssh_candidate "$nested_match_config"
+nested_match_before=$(sha256sum "$nested_match_file")
+assert_false "editor support check rejects Match found in nested Include" \
+    ssh_config_editor_supported "$nested_match_config" "$nested_match_root/sshd_config.d"
+assert_false "source resolver refuses a directive in a tree containing nested Match" \
+    ssh_config_editor_resolve_directive_source "$nested_match_config" PasswordAuthentication
+assert_true "nested Match refusal leaves included file unchanged" \
+    test "$(sha256sum "$nested_match_file")" = "$nested_match_before"
+
+# Mutate a leaf file two Include levels below the root during candidate
+# validation. The transaction must catch the changed full-tree fingerprint
+# before it creates a backup or replaces the leaf.
+nested_race_root="$openssh_root/nested-include-race"
+mkdir -p "$nested_race_root/top" "$nested_race_root/nested"
+nested_race_config="$nested_race_root/sshd_config"
+nested_race_parent="$nested_race_root/top/00-parent.conf"
+nested_race_leaf="$nested_race_root/nested/10-hardening.conf"
+cat > "$nested_race_config" <<NESTED_RACE_ROOT
+HostKey $openssh_root/host_ed25519
+Include $nested_race_root/top/*.conf
+NESTED_RACE_ROOT
+printf 'Include %s/nested/*.conf\n' "$nested_race_root" > "$nested_race_parent"
+printf 'PasswordAuthentication yes\n' > "$nested_race_leaf"
+nested_race_before=$(_ssh_config_file_fingerprint "$nested_race_leaf")
+nested_race_tree_before=$(_ssh_config_tree_fingerprint "$nested_race_config")
+nested_race_main_before=$(sha256sum "$nested_race_config")
+validator_mutates_nested_include() {
+    printf 'MaxAuthTries 4\n' >> "$nested_race_leaf"
+    ssh_config_validate_openssh_candidate "$1" "$(command -v sshd)"
+}
+nested_race_saved_backup_dir="$SSH_BACKUP_DIR"
+SSH_BACKUP_DIR="$nested_race_root/backups"
+mkdir -p "$SSH_BACKUP_DIR"
+assert_false "transaction aborts when a deeply nested Include changes after candidate validation" \
+    ssh_config_editor_transaction "$nested_race_leaf" PasswordAuthentication no \
+    validator_mutates_nested_include "$nested_race_before" ssh_config_editor_stage no \
+    "$nested_race_config" "$nested_race_tree_before"
+assert_true "nested Include race leaves main config unchanged" \
+    test "$(sha256sum "$nested_race_config")" = "$nested_race_main_before"
+assert_contains "nested Include race preserves external leaf edit" "MaxAuthTries 4" "$nested_race_leaf"
+assert_false "nested Include race does not create a backup" \
+    compgen -G "$SSH_BACKUP_DIR/10-hardening.conf.backup.*"
+SSH_BACKUP_DIR="$nested_race_saved_backup_dir"
+
 # TERM while reloading is deferred until the apply transaction finishes.
 signal_root="$openssh_root/signal-defer"
 mkdir -p "$signal_root/bin"
