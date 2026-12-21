@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.7
+# Version: 2.0.0-dev.8
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.7"
+SCRIPT_VERSION="2.0.0-dev.8"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 
@@ -914,15 +914,15 @@ ssh_show_effective_config() {
     tcp=$(ssh_effective_value "$effective" allowtcpforwarding)
     keepalive=$(ssh_effective_value "$effective" clientaliveinterval)
 
-    printf '%-34s %s\n' "$(ui effective_port)" "${ports:-$(ui effective_unknown)}"
-    printf '%-34s %s\n' "$(ui effective_root)" "$(effective_display_value "$root_login" root)"
-    printf '%-34s %s\n' "$(ui effective_password)" "$(effective_display_value "$password_auth" password)"
-    printf '%-34s %s\n' "$(ui effective_pubkey)" "$(effective_display_value "$pubkey_auth" pubkey)"
-    printf '%-34s %s\n' "$(ui effective_tries)" "${max_tries:-$(ui effective_unknown)}"
-    printf '%-34s %s %s\n' "$(ui effective_grace)" "${grace:-$(ui effective_unknown)}" "$(ui effective_seconds)"
-    printf '%-34s %s\n' "$(ui effective_x11)" "$(effective_display_value "$x11" x11)"
-    printf '%-34s %s\n' "$(ui effective_tcp)" "$(effective_display_value "$tcp" tcp)"
-    printf '%-34s %s %s\n' "$(ui effective_keepalive)" "${keepalive:-$(ui effective_unknown)}" "$(ui effective_seconds)"
+    ssh_editor_print_setting "$(ui effective_port)" "${ports:-$(ui effective_unknown)}"
+    ssh_editor_print_setting "$(ui effective_root)" "$(effective_display_value "$root_login" root)"
+    ssh_editor_print_setting "$(ui effective_password)" "$(effective_display_value "$password_auth" password)"
+    ssh_editor_print_setting "$(ui effective_pubkey)" "$(effective_display_value "$pubkey_auth" pubkey)"
+    ssh_editor_print_setting "$(ui effective_tries)" "${max_tries:-$(ui effective_unknown)}"
+    ssh_editor_print_setting "$(ui effective_grace)" "${grace:-$(ui effective_unknown)} $(ui effective_seconds)"
+    ssh_editor_print_setting "$(ui effective_x11)" "$(effective_display_value "$x11" x11)"
+    ssh_editor_print_setting "$(ui effective_tcp)" "$(effective_display_value "$tcp" tcp)"
+    ssh_editor_print_setting "$(ui effective_keepalive)" "${keepalive:-$(ui effective_unknown)} $(ui effective_seconds)"
     printf '\n%s\n' "$(ui effective_full_hint)"
     pause_menu
 }
@@ -2844,7 +2844,7 @@ ssh_configuration_menu() {
         printf '\n'
         separator
         menu_item 0 back
-        read -r -p "$(ssh_editor_prompt_prefix "$(ui select_option)")" choice || return
+        read -r -p "$(ui select_option): " choice || return
         case "$choice" in
             1) ssh_audit_screen ;;
             2) ssh_keys_audit_screen ;;
@@ -2960,7 +2960,7 @@ main_menu() {
         printf '\n'
         separator
         menu_item 0 main_0
-        read -r -p "$(ssh_editor_prompt_prefix "$(ui select_option)")" choice || exit 0
+        read -r -p "$(ui select_option): " choice || exit 0
         case "$choice" in
             1) audit_basic ;;
             2) ssh_configuration_menu ;;
