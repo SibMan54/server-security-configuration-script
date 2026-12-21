@@ -1508,9 +1508,14 @@ assert_not_contains "SSH editor renderer does not print diff markers" "@@" "$TES
 
 ssh_editor_print_setting "Вход root" "Разрешён" > "$TEST_ROOT/ssh-editor-setting-ru-short.txt"
 ssh_editor_print_setting "Максимум попыток входа" "6" > "$TEST_ROOT/ssh-editor-setting-ru-long.txt"
+ssh_editor_print_setting "Время на авторизацию" "120 сек." > "$TEST_ROOT/ssh-editor-setting-ru-time.txt"
+ssh_editor_print_setting "Порт SSH" "22" > "$TEST_ROOT/ssh-editor-setting-ru-port.txt"
 ru_short_col=$(LC_ALL=C.UTF-8 awk '{ print index($0, ":") }' "$TEST_ROOT/ssh-editor-setting-ru-short.txt")
 ru_long_col=$(LC_ALL=C.UTF-8 awk '{ print index($0, ":") }' "$TEST_ROOT/ssh-editor-setting-ru-long.txt")
-assert_true "Russian SSH setting labels align by display columns" test "$ru_short_col" = "$ru_long_col"
+ru_time_col=$(LC_ALL=C.UTF-8 awk '{ print index($0, ":") }' "$TEST_ROOT/ssh-editor-setting-ru-time.txt")
+ru_port_col=$(LC_ALL=C.UTF-8 awk '{ print index($0, ":") }' "$TEST_ROOT/ssh-editor-setting-ru-port.txt")
+assert_true "Russian SSH setting labels align by display columns" test "$ru_short_col" = "$ru_long_col" -a "$ru_short_col" = "$ru_time_col" -a "$ru_short_col" = "$ru_port_col"
+assert_not_contains "legacy byte-based effective settings formatter is removed" "printf '%-34s" "$SCRIPT"
 
 ssh_editor_print_setting "Root login" "Allowed" > "$TEST_ROOT/ssh-editor-setting-en-short.txt"
 ssh_editor_print_setting "Maximum authentication attempts" "6" > "$TEST_ROOT/ssh-editor-setting-en-long.txt"
