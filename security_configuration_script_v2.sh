@@ -75,6 +75,7 @@ ui() {
         ru:editor_invalid_choice) printf 'Некорректный выбор. Изменения не внесены.' ;;
         ru:editor_port_disabled) printf 'Изменение порта SSH заблокировано проверками безопасности.' ;;
         ru:editor_candidate_failed) printf 'Не удалось подготовить или проверить кандидат. Исходная конфигурация не изменена.' ;;
+        ru:editor_source_ambiguous) printf 'Не удалось однозначно определить источник параметра. Изменения не внесены.' ;;
         ru:editor_value_root) printf 'Значение (no / prohibit-password)' ;;
         ru:editor_value_yesno) printf 'Значение (yes / no)' ;;
         ru:editor_value_tries) printf 'Количество попыток (1–10)' ;;
@@ -156,6 +157,7 @@ ui() {
         en:editor_invalid_choice) printf 'Invalid choice. No changes were made.' ;;
         en:editor_port_disabled) printf 'SSH port change was blocked by the safety checks.' ;;
         en:editor_candidate_failed) printf 'Could not stage or validate the candidate. The original configuration was not changed.' ;;
+        en:editor_source_ambiguous) printf 'Could not uniquely determine the directive source. No changes were made.' ;;
         en:editor_value_root) printf 'Value (no / prohibit-password)' ;;
         en:editor_value_yesno) printf 'Value (yes / no)' ;;
         en:editor_value_tries) printf 'Authentication attempts (1–10)' ;;
@@ -1743,6 +1745,118 @@ ssh_config_editor_supported() {
     return 0
 }
 
+# Resolve the exact source file that controls a global SSH directive.
+# OpenSSH processes Include files in place. For first-value-wins directives, the
+# first active global occurrence in parse order is authoritative. If there is no
+# active occurrence, a single commented default across the entire tree may be used.
+# Ambiguous or Match-scoped sources are deliberately refused.
+ssh_config_editor_resolve_directive_source() {
+    local config="$1" key="$2" base_dir record record_type order source line scope directive rest
+    local active_source="" active_count=0 comment_source="" comment_count=0
+    local active_in_file comments_in_file port_tokens
+    local -A seen_files=()
+
+    SSH_EDITOR_RESOLVED_SOURCE=""
+    SSH_EDITOR_SOURCE_KIND=""
+    SSH_EDITOR_SOURCE_ERROR=""
+
+    [[ -f "$config" && ! -L "$config" ]] || return 1
+    [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*$ ]] || return 1
+    base_dir=$(dirname -- "$config") || return 1
+    ssh_config_editor_supported "$config" "$base_dir" || {
+        SSH_EDITOR_SOURCE_ERROR="unsupported"
+        return 1
+    }
+
+    # ssh_config_editor_supported() populated the ordered source-map records.
+    for record in "${SSH_CONFIG_TREE_RECORDS[@]}"; do
+        IFS=$'\t' read -r record_type order source line scope directive rest <<< "$record"
+        [[ "$record_type" == DIRECTIVE && "$scope" == GLOBAL ]] || continue
+        [[ "${directive,,}" == "${key,,}" ]] || continue
+        ((active_count+=1))
+        if [[ -z "$active_source" ]]; then
+            active_source="$source"
+        fi
+    done
+
+    if [[ -n "$active_source" ]]; then
+        active_in_file=$(awk -v key="$key" '
+            {
+                line=$0
+                sub(/^[[:space:]]+/, "", line)
+                if (line == "" || substr(line,1,1) == "#") next
+                sub(/[[:space:]]+#.*/, "", line)
+                n=split(line, fields, /[[:space:]]+/)
+                if (n >= 2 && tolower(fields[1]) == tolower(key)) count++
+            }
+            END { print count+0 }
+        ' "$active_source") || return 1
+        [[ "$active_in_file" == 1 ]] || {
+            SSH_EDITOR_SOURCE_ERROR="ambiguous"
+            return 1
+        }
+        # Port is additive in OpenSSH. The guarded editor supports one effective
+        # listener only, so reject multiple active Port directives or value lists.
+        if [[ "${key,,}" == port ]]; then
+            ((active_count == 1)) || {
+                SSH_EDITOR_SOURCE_ERROR="ambiguous"
+                return 1
+            }
+            port_tokens=$(awk '
+                {
+                    line=$0
+                    sub(/^[[:space:]]+/, "", line)
+                    if (line == "" || substr(line,1,1) == "#") next
+                    sub(/[[:space:]]+#.*/, "", line)
+                    n=split(line, fields, /[[:space:]]+/)
+                    if (n >= 2 && tolower(fields[1]) == "port") {
+                        count++
+                        if (n != 2) invalid=1
+                    }
+                }
+                END { if (count != 1 || invalid) exit 1 }
+            ' "$active_source") || {
+                SSH_EDITOR_SOURCE_ERROR="ambiguous"
+                return 1
+            }
+        fi
+        SSH_EDITOR_RESOLVED_SOURCE="$active_source"
+        SSH_EDITOR_SOURCE_KIND="active"
+        return 0
+    fi
+
+    # No active source: look for exactly one commented default in the whole tree.
+    for record in "${SSH_CONFIG_TREE_RECORDS[@]}"; do
+        IFS=$'\t' read -r record_type source <<< "$record"
+        [[ "$record_type" == FILE && -n "$source" ]] || continue
+        [[ -z "${seen_files[$source]:-}" ]] || continue
+        seen_files["$source"]=1
+        comments_in_file=$(awk -v key="$key" '
+            {
+                line=$0
+                if (match(line, /^[[:space:]]*#[[:space:]]*/)) {
+                    content=substr(line, RLENGTH+1)
+                    n=split(content, fields, /[[:space:]]+/)
+                    if (n >= 2 && tolower(fields[1]) == tolower(key)) count++
+                }
+            }
+            END { print count+0 }
+        ' "$source") || return 1
+        if (( comments_in_file > 0 )); then
+            ((comment_count+=comments_in_file))
+            comment_source="$source"
+        fi
+    done
+
+    if (( comment_count != 1 )); then
+        SSH_EDITOR_SOURCE_ERROR="ambiguous"
+        return 1
+    fi
+    SSH_EDITOR_RESOLVED_SOURCE="$comment_source"
+    SSH_EDITOR_SOURCE_KIND="commented"
+    return 0
+}
+
 # Rewrite an existing SSH directive in place. An active directive takes priority;
 # otherwise exactly one matching commented default must exist. Missing or ambiguous
 # directives are refused: the editor never appends a new setting.
@@ -1907,9 +2021,15 @@ ssh_config_validate_openssh_setting() {
 ssh_config_editor_safety_guard() {
     local candidate="$1" directive="$2" expected="$3" key_confirmed="${4:-no}" admin_confirmed="${5:-no}" firewall_confirmed="${6:-no}" sshd_bin="${7:-sshd}" admin_user="${8:-}"
     local effective pubkey current_ports ufw_status socket_state admin_uid admin_groups
+    local validation_config="${9:-$candidate}"
 
-    ssh_config_validate_openssh_candidate "$candidate" "$sshd_bin" || return 1
-    effective=$("$sshd_bin" -T -f "$candidate") || return 1
+    if [[ "$validation_config" == "$candidate" ]]; then
+        ssh_config_validate_openssh_candidate "$candidate" "$sshd_bin" || return 1
+    else
+        ssh_config_editor_validate_value "$directive" "$expected" || return 1
+        ssh_config_validate_openssh_candidate "$validation_config" "$sshd_bin" || return 1
+    fi
+    effective=$("$sshd_bin" -T -f "$validation_config") || return 1
 
     case "${directive,,}:${expected,,}" in
         passwordauthentication:no)
@@ -1933,7 +2053,7 @@ ssh_config_editor_safety_guard() {
             ;;
         port:*)
             ssh_config_editor_validate_value Port "$expected" || return 1
-            current_ports=$("$sshd_bin" -T 2>/dev/null | awk '$1 == "port" { print $2 }') || return 1
+            current_ports=$("$sshd_bin" -T -f "$validation_config" 2>/dev/null | awk '$1 == "port" { print $2 }') || return 1
             if ! grep -Fxq -- "$expected" <<< "$current_ports"; then
                 command -v systemctl >/dev/null 2>&1 || return 1
                 socket_state=$(systemctl show -p ActiveState --value ssh.socket 2>/dev/null) || return 1
@@ -1955,7 +2075,13 @@ ssh_config_editor_safety_guard() {
             ;;
     esac
 
-    ssh_config_validate_openssh_setting "$candidate" "$directive" "$expected" "$sshd_bin"
+    if [[ "$validation_config" == "$candidate" ]]; then
+        ssh_config_validate_openssh_setting "$candidate" "$directive" "$expected" "$sshd_bin"
+    else
+        # Exact effective-value validation is performed against the full root tree
+        # after the target drop-in has been atomically replaced.
+        ssh_config_editor_validate_value "$directive" "$expected"
+    fi
 }
 
 # Remove abandoned candidates left by an uncatchable process termination.
@@ -2101,14 +2227,32 @@ ssh_config_editor_transaction() {
     # This catches changes to drop-ins made after the candidate validator ran.
     if [[ -n "${SSH_EDITOR_CONFIG_PATH:-}" && -n "${SSH_EDITOR_TREE_FINGERPRINT:-}" ]]; then
         editor_tree_config=$(realpath -e -- "$SSH_EDITOR_CONFIG_PATH") || editor_tree_config=""
-        if [[ "$editor_tree_config" == "$config" ]]; then
-            current_tree=$(_ssh_config_tree_fingerprint "$editor_tree_config") || current_tree=""
-            if [[ -z "$current_tree" || "$current_tree" != "$SSH_EDITOR_TREE_FINGERPRINT" ]]; then
-                rm -f -- "$candidate" "$backup"
-                flock -u "$lock_fd"
-                exec {lock_fd}>&-
-                return 1
+        if [[ -z "$editor_tree_config" ]]; then
+            rm -f -- "$candidate" "$backup"
+            flock -u "$lock_fd"
+            exec {lock_fd}>&-
+            return 1
+        fi
+        current_tree=$(_ssh_config_tree_fingerprint "$editor_tree_config") || current_tree=""
+        if [[ -z "$current_tree" || "$current_tree" != "$SSH_EDITOR_TREE_FINGERPRINT" ]]; then
+            rm -f -- "$candidate" "$backup"
+            flock -u "$lock_fd"
+            exec {lock_fd}>&-
+            return 1
+        fi
+        local tree_record tree_type tree_file tree_has_target=no
+        for tree_record in "${SSH_CONFIG_TREE_RECORDS[@]}"; do
+            IFS=$'\t' read -r tree_type tree_file <<< "$tree_record"
+            if [[ "$tree_type" == FILE && "$tree_file" == "$config" ]]; then
+                tree_has_target=yes
+                break
             fi
+        done
+        if [[ "$tree_has_target" != yes ]]; then
+            rm -f -- "$candidate" "$backup"
+            flock -u "$lock_fd"
+            exec {lock_fd}>&-
+            return 1
         fi
     fi
 
@@ -2258,13 +2402,14 @@ ssh_config_editor_pending_validator() {
     [[ "$current_tree" == "$SSH_EDITOR_TREE_FINGERPRINT" ]] || return 1
     ssh_config_editor_safety_guard "$1" "$SSH_EDITOR_PENDING_DIRECTIVE" "$SSH_EDITOR_PENDING_VALUE" \
         "$SSH_EDITOR_KEY_CONFIRMED" "$SSH_EDITOR_ADMIN_CONFIRMED" \
-        "$SSH_EDITOR_FIREWALL_CONFIRMED" "$SSH_EDITOR_SSHD_BIN" "$SSH_EDITOR_ADMIN_USER"
+        "$SSH_EDITOR_FIREWALL_CONFIRMED" "$SSH_EDITOR_SSHD_BIN" "$SSH_EDITOR_ADMIN_USER" "$SSH_EDITOR_CONFIG_PATH"
 }
 
 ssh_config_editor_restore_backup() {
     local config="$1" backup="$2" sshd_bin="${3:-sshd}"
     config=$(realpath -e -- "$config") || return 1
-    local expected_current="${4:-}" lock_held="${5:-no}" tmp current lock_fd own_lock=no
+    local expected_current="${4:-}" lock_held="${5:-no}" validation_config="${6:-}"
+    local tmp current lock_fd own_lock=no
 
     [[ -f "$backup" && ! -L "$backup" && -f "$config" && ! -L "$config" ]] || return 1
     command -v "$sshd_bin" >/dev/null 2>&1 || [[ -x "$sshd_bin" ]] || return 1
@@ -2289,13 +2434,18 @@ ssh_config_editor_restore_backup() {
         return 3
     fi
 
-    if ! ssh_config_validate_openssh_candidate "$backup" "$sshd_bin"; then
+    if [[ -n "$validation_config" ]]; then
+        [[ -f "$validation_config" && ! -L "$validation_config" ]] || {
+            if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
+            return 1
+        }
+    elif ! ssh_config_validate_openssh_candidate "$backup" "$sshd_bin"; then
         printf 'CRITICAL: recovery backup failed sshd validation; current file was not replaced. Backup: %s\n' "$backup" >&2
         if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
         return 1
     fi
 
-    tmp=$(mktemp "${config}.rollback.XXXXXX") || {
+        tmp=$(mktemp "${config}.rollback.XXXXXX") || {
         if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
         return 1
     }
@@ -2320,12 +2470,18 @@ ssh_config_editor_restore_backup() {
         if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
         return 1
     fi
-    if ! ssh_config_validate_openssh_candidate "$config" "$sshd_bin"; then
+    if [[ -n "$validation_config" ]]; then
+        if ! ssh_config_validate_openssh_candidate "$validation_config" "$sshd_bin"; then
+            printf 'CRITICAL: restored Include tree failed sshd validation: %s\n' "$validation_config" >&2
+            if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
+            return 2
+        fi
+    elif ! ssh_config_validate_openssh_candidate "$config" "$sshd_bin"; then
         printf 'CRITICAL: backup was copied into place but restored path failed validation: %s\n' "$config" >&2
         if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
         return 2
     fi
-    if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
+        if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
     return 0
 }
 
@@ -2334,8 +2490,9 @@ ssh_config_editor_restore_backup() {
 # 3=a newer external edit was detected and deliberately left untouched.
 ssh_config_editor_finalize_apply() {
     local config="$1" backup="$2" sshd_bin="${3:-sshd}" expected_applied="${4:-}"
-    local verify_directive="${5:-}" verify_value="${6:-}"
+    local verify_directive="${5:-}" verify_value="${6:-}" validation_config="${7:-$config}"
     config=$(realpath -e -- "$config") || return 2
+    validation_config=$(realpath -e -- "$validation_config") || return 2
     local service_name="" current="" restored_fingerprint="" lock_fd rollback_rc existing_lock_fd="${SSH_CONFIG_TRANSACTION_LOCK_FD:-}"
     local socket_mode="${SSH_EDITOR_APPLY_SOCKET_MODE:-inactive}"
 
@@ -2410,10 +2567,13 @@ ssh_config_editor_finalize_apply() {
     # Verify both syntax and the exact effective directive after atomic replacement.
     # A successful rename/reload is not enough: never report success unless sshd -T
     # on the committed file returns the requested value.
-    if ssh_config_validate_openssh_candidate "$config" "$sshd_bin" && [[ -n "$service_name" ]]; then
+    if ssh_config_validate_openssh_candidate "$validation_config" "$sshd_bin" && [[ -n "$service_name" ]]; then
         if [[ -n "$verify_directive" ]] &&
-           ! ssh_config_validate_openssh_setting "$config" "$verify_directive" "$verify_value" "$sshd_bin"; then
-            printf 'ERROR: committed SSH file does not produce the requested effective value (%s=%s). Rolling back. Backup: %s\n' "$verify_directive" "$verify_value" "$backup" >&2
+           { ! ssh_config_validate_openssh_setting "$validation_config" "$verify_directive" "$verify_value" "$sshd_bin" ||
+             ! ssh_config_editor_safety_guard "$validation_config" "$verify_directive" "$verify_value" \
+                 "${SSH_EDITOR_KEY_CONFIRMED:-no}" "${SSH_EDITOR_ADMIN_CONFIRMED:-no}" \
+                 "${SSH_EDITOR_FIREWALL_CONFIRMED:-no}" "$sshd_bin" "${SSH_EDITOR_ADMIN_USER:-}" "$validation_config"; }; then
+            printf 'ERROR: committed SSH configuration does not satisfy the requested effective setting or safety checks (%s=%s). Rolling back. Backup: %s\n' "$verify_directive" "$verify_value" "$backup" >&2
         else
             current=$(_ssh_config_file_fingerprint "$config") || current=""
             if [[ -z "$current" || "$current" != "$expected_applied" ]]; then
@@ -2425,7 +2585,7 @@ ssh_config_editor_finalize_apply() {
                 current=$(_ssh_config_file_fingerprint "$config") || current=""
                 if [[ "$current" == "$expected_applied" ]]; then
                     if [[ -n "$verify_directive" ]] &&
-                       ! ssh_config_validate_openssh_setting "$config" "$verify_directive" "$verify_value" "$sshd_bin"; then
+                       ! ssh_config_validate_openssh_setting "$validation_config" "$verify_directive" "$verify_value" "$sshd_bin"; then
                         printf 'ERROR: after SSH reload, sshd -T reports a different value than requested (%s=%s). Rolling back. Backup: %s\n' "$verify_directive" "$verify_value" "$backup" >&2
                     else
                         if [[ "${verify_directive,,}" == port ]] && ! ssh_config_port_listener_present "$verify_value"; then
@@ -2450,7 +2610,7 @@ ssh_config_editor_finalize_apply() {
 
     # Roll back only if the file is still exactly the version committed by this
     # transaction. The restore helper checks the fingerprint twice.
-    if ssh_config_editor_restore_backup "$config" "$backup" "$sshd_bin" "$expected_applied" yes; then
+    if ssh_config_editor_restore_backup "$config" "$backup" "$sshd_bin" "$expected_applied" yes "$validation_config"; then
         :
     else
         rollback_rc=$?
@@ -2502,7 +2662,7 @@ ssh_config_editor_finalize_apply() {
 ssh_config_editor_apply_transaction() {
     local config="$1" key="$2" value="$3" validator="$4"
     local expected_before="${5:-}" stage_function="${6:-ssh_config_editor_stage}"
-    local verify_directive="${7:-}" verify_value="${8:-}"
+    local verify_directive="${7:-}" verify_value="${8:-}" validation_config="${9:-$config}"
     local backup="" rc=0
 
     SSH_EDITOR_DEFERRED_SIGNAL=""
@@ -2517,7 +2677,7 @@ ssh_config_editor_apply_transaction() {
         "$expected_before" "$stage_function" yes; then
         backup="$SSH_CONFIG_LAST_BACKUP"
         if ssh_config_editor_finalize_apply "$config" "$backup" "${SSH_EDITOR_SSHD_BIN:-sshd}" \
-            "$SSH_CONFIG_LAST_APPLIED_FINGERPRINT" "$verify_directive" "$verify_value"; then
+            "$SSH_CONFIG_LAST_APPLIED_FINGERPRINT" "$verify_directive" "$verify_value" "$validation_config"; then
             rc=0
         else
             rc=$?
@@ -2711,7 +2871,7 @@ ssh_editor_interactive() {
     show_header
     screen_title ssh_editor_title
     local config="/etc/ssh/sshd_config" dropins="/etc/ssh/sshd_config.d"
-    local sshd_bin="" effective directive value current choice candidate before answer
+    local sshd_bin="" effective directive value current choice candidate before answer target_config
     local key_ok=no admin_ok=no firewall_ok=no admin_user=""
     local backup label
 
@@ -2876,10 +3036,16 @@ ssh_editor_interactive() {
     esac
 
     ssh_config_editor_directive_supported "$directive" || { warning "$(ui editor_unsupported)"; pause_menu; return; }
-    before=$(_ssh_config_file_fingerprint "$config") || { error "$(ui editor_fingerprint_failed)"; pause_menu; return; }
     SSH_EDITOR_CONFIG_PATH="$config"
+    if ! ssh_config_editor_resolve_directive_source "$config" "$directive"; then
+        error "$(ui editor_source_ambiguous)"
+        pause_menu
+        return
+    fi
+    target_config="$SSH_EDITOR_RESOLVED_SOURCE"
+    before=$(_ssh_config_file_fingerprint "$target_config") || { error "$(ui editor_fingerprint_failed)"; pause_menu; return; }
     SSH_EDITOR_TREE_FINGERPRINT=$(_ssh_config_tree_fingerprint "$config") || { error "$(ui editor_tree_fingerprint_failed)"; pause_menu; return; }
-    candidate=$(ssh_config_editor_stage_in_place "$config" "$directive" "$value") || { error "$(ui editor_candidate_stage_failed)"; pause_menu; return; }
+    candidate=$(ssh_config_editor_stage_in_place "$target_config" "$directive" "$value") || { error "$(ui editor_candidate_stage_failed)"; pause_menu; return; }
     SSH_EDITOR_PENDING_DIRECTIVE="$directive"
     SSH_EDITOR_PENDING_VALUE="$value"
     SSH_EDITOR_KEY_CONFIRMED="$key_ok"
@@ -2893,7 +3059,7 @@ ssh_editor_interactive() {
     fi
     current=$(ssh_effective_value "$effective" "${directive,,}")
     printf '\n%s\n' "$(ui proposed_change)"
-    ssh_editor_print_setting "$(ui editor_preview_file)" "$config"
+    ssh_editor_print_setting "$(ui editor_preview_file)" "$target_config"
     ssh_editor_print_setting "$(ui editor_preview_parameter)" "$directive"
     ssh_editor_print_setting "$(ui editor_preview_current)" "$current"
     ssh_editor_print_setting "$(ui editor_preview_new)" "$value"
@@ -2905,8 +3071,8 @@ ssh_editor_interactive() {
     if [[ "$(_ssh_config_file_fingerprint "$config")" != "$before" ]]; then
         error "$(ui editor_config_changed)"; pause_menu; return
     fi
-    if ! ssh_config_editor_apply_transaction "$config" "$directive" "$value" \
-        ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_in_place "$directive" "$value"; then
+    if ! ssh_config_editor_apply_transaction "$target_config" "$directive" "$value" \
+        ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_in_place "$directive" "$value" "$config"; then
         error "$(ui editor_transaction_failed)"
         pause_menu; return
     fi
@@ -2916,7 +3082,7 @@ ssh_editor_interactive() {
     if [[ "$directive" == Port ]]; then
         warning "$(ui editor_port_success_hint)"
     fi
-    log_action "SSH directive changed: $directive=$value; backup=$backup"
+    log_action "SSH directive changed: $directive=$value; source=$target_config; root=$config; backup=$backup"
     pause_menu
 }
 ssh_editor_safe_mode() {
