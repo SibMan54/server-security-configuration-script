@@ -2432,12 +2432,16 @@ ssh_config_editor_restore_backup() {
         return 3
     fi
 
-    if [[ -n "$validation_config" ]]; then
+    if [[ -n "$validation_config" && "$validation_config" != "$config" ]]; then
+        # A drop-in backup cannot be validated as a standalone sshd_config;
+        # validate the complete root tree after restoring it.
         [[ -f "$validation_config" && ! -L "$validation_config" ]] || {
             if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
             return 1
         }
     elif ! ssh_config_validate_openssh_candidate "$backup" "$sshd_bin"; then
+        # When restoring the root config itself, reject an invalid backup
+        # before it can replace the last known-good applied file.
         printf 'CRITICAL: recovery backup failed sshd validation; current file was not replaced. Backup: %s\n' "$backup" >&2
         if [[ "$own_lock" == yes ]]; then flock -u "$lock_fd"; exec {lock_fd}>&-; fi
         return 1
