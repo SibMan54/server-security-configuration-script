@@ -1763,7 +1763,7 @@ ssh_config_editor_resolve_directive_source() {
     [[ -f "$config" && ! -L "$config" ]] || return 1
     [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*$ ]] || return 1
     base_dir=$(dirname -- "$config") || return 1
-    ssh_config_editor_supported "$config" "$base_dir" || {
+    ssh_config_editor_supported "$config" "${config}.d" || {
         SSH_EDITOR_SOURCE_ERROR="unsupported"
         return 1
     }
