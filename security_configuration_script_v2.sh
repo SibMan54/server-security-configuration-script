@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.10
+# Version: 2.0.0-dev.11
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.10"
+SCRIPT_VERSION="2.0.0-dev.11"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 
@@ -83,8 +83,11 @@ ui() {
         ru:editor_value_integer) printf 'Введите целое число' ;;
         ru:editor_value_tcp_forward) printf 'Значение (yes / no / all / local / remote)' ;;
         ru:editor_value_port) printf 'Новый порт SSH (1–65535)' ;;
-        ru:editor_port_firewall_hint) printf 'Сначала разрешите новый TCP-порт в UFW и firewall провайдера. Например:' ;;
-        ru:editor_port_firewall_confirm) printf 'Новый порт разрешён в firewall провайдера и проверен? Введите YES:' ;;
+        ru:editor_port_firewall_hint) printf 'Скрипт автоматически добавит правило UFW. Сначала откройте TCP-порт в firewall провайдера.' ;;
+        ru:editor_port_firewall_confirm) printf 'Порт разрешён в firewall провайдера? Введите YES:' ;;
+        ru:editor_ufw_rule_added) printf 'Правило UFW для нового TCP-порта добавлено.' ;;
+        ru:editor_ufw_missing) printf 'UFW не установлен. Скрипт не добавлял локальное правило; проверьте другой firewall.' ;;
+        ru:editor_ufw_add_failed) printf 'Не удалось добавить правило UFW. Конфигурация SSH не изменена.' ;;
         ru:editor_port_success_hint) printf 'Проверьте новое SSH-подключение во втором терминале. Старое правило firewall не удалялось; текущую сессию пока не закрывайте.' ;;
         ru:editor_alternate_auth_confirm) printf 'Проверили альтернативный вход по паролю в отдельном SSH-сеансе? Введите YES:' ;;
         ru:editor_key_confirm) printf 'Проверили вход по ключу в отдельном SSH-сеансе? Введите YES:' ;;
@@ -165,8 +168,11 @@ ui() {
         en:editor_value_integer) printf 'Enter an integer' ;;
         en:editor_value_tcp_forward) printf 'Value (yes / no / all / local / remote)' ;;
         en:editor_value_port) printf 'New SSH port (1–65535)' ;;
-        en:editor_port_firewall_hint) printf 'First allow the new TCP port in UFW and your provider firewall. Example:' ;;
-        en:editor_port_firewall_confirm) printf 'Is the new port allowed in the provider firewall and verified? Type YES:' ;;
+        en:editor_port_firewall_hint) printf 'The script will add the UFW rule automatically. Open the TCP port in your provider firewall first.' ;;
+        en:editor_port_firewall_confirm) printf 'Is the port allowed in your provider firewall? Type YES:' ;;
+        en:editor_ufw_rule_added) printf 'The UFW rule for the new TCP port was added.' ;;
+        en:editor_ufw_missing) printf 'UFW is not installed. No local UFW rule was added; check any other firewall.' ;;
+        en:editor_ufw_add_failed) printf 'Could not add the UFW rule. SSH configuration was not changed.' ;;
         en:editor_port_success_hint) printf 'Test a new SSH connection in a second terminal. The old firewall rule was not removed; keep this session open for now.' ;;
         en:editor_alternate_auth_confirm) printf 'Verified alternative password login in a separate SSH session? Type YES:' ;;
         en:editor_key_confirm) printf 'Verified key login in a separate SSH session? Type YES:' ;;
@@ -376,12 +382,16 @@ ui() {
         en:match_apply_success) printf 'Match setting applied and SSH service reloaded.' ;;
         ru:match_condition_invalid) printf 'Условие Match или структура конфигурации не поддерживается.' ;;
         en:match_condition_invalid) printf 'This Match condition or configuration layout is not supported.' ;;
-        ru:preflight_socket_mode) printf 'Обнаружен штатный режим ssh.socket. Порт не меняется; остальные поддерживаемые параметры доступны для редактирования.' ;;
-        en:preflight_socket_mode) printf 'Socket-activated SSH detected. The listening port will remain unchanged; supported security settings can be edited.' ;;
+        ru:preflight_socket_mode) printf 'Обнаружен режим ssh.socket. Смена порта будет применяться через генератор Ubuntu и systemd.' ;;
+        en:preflight_socket_mode) printf 'Socket activation detected. Port changes will be applied through the Ubuntu generator and systemd.' ;;
+        ru:preflight_socket_port_supported) printf 'Генератор sshd-socket-generator и KillMode=process подтверждены. Смена порта доступна.' ;;
+        en:preflight_socket_port_supported) printf 'sshd-socket-generator and KillMode=process confirmed. Port changes are available.' ;;
+        ru:preflight_socket_port_unsupported) printf 'Смена порта недоступна: генератор Ubuntu или KillMode=process не подтверждён.' ;;
+        en:preflight_socket_port_unsupported) printf 'Port changes are unavailable: the Ubuntu generator or KillMode=process was not confirmed.' ;;
         ru:preflight_socket_unavailable) printf 'Сокет SSH активен, но состояние ssh.service или прослушивания не удалось подтвердить.' ;;
         en:preflight_socket_unavailable) printf 'SSH socket is active, but the ssh.service or listening state could not be verified.' ;;
-        ru:preflight_socket_service_active) printf 'Служба SSH уже запущена: после сохранения она будет перечитана.' ;;
-        en:preflight_socket_service_active) printf 'SSH service is already running; it will be reloaded after the change.' ;;
+        ru:preflight_socket_service_active) printf 'Служба SSH активна. Переключение слушающего сокета выполняется отдельно, текущие сеансы проверяются после операции.' ;;
+        en:preflight_socket_service_active) printf 'SSH service is active. The listening socket is switched separately and sessions are checked after the operation.' ;;
         ru:preflight_socket_service_inactive) printf 'Служба SSH сейчас не запущена: она не будет запущена принудительно, новые настройки применятся при следующем подключении.' ;;
         en:preflight_socket_service_inactive) printf 'SSH service is not running; it will not be started manually. New settings will be read on the next connection.' ;;
         ru:preflight_socket_reload) printf 'При активном сокете служба будет перезагружена только если уже запущена. Если она неактивна, новые настройки вступят в силу при следующем подключении.' ;;
@@ -1535,6 +1545,7 @@ ssh_config_editor_socket_mode() {
 
     SSH_EDITOR_SOCKET_MODE="unknown"
     SSH_EDITOR_SOCKET_SERVICE_STATE=""
+    SSH_EDITOR_SOCKET_SERVICE_NAME=""
     SSH_EDITOR_SOCKET_DIAGNOSTIC=""
 
     socket_load=$("$systemctl_bin" show -p LoadState --value ssh.socket 2>/dev/null) || {
@@ -1611,6 +1622,7 @@ ssh_config_editor_socket_mode() {
         active|inactive|activating)
             SSH_EDITOR_SOCKET_MODE="active"
             SSH_EDITOR_SOCKET_SERVICE_STATE="$service_active"
+            SSH_EDITOR_SOCKET_SERVICE_NAME="$service_name"
             SSH_EDITOR_SOCKET_DIAGNOSTIC="ssh.socket=active; SubState=${socket_sub:-<empty>}; Listen=${socket_listen:-<empty>}; Triggers=${socket_triggers:-${service_name}.service}; ${service_name}.service=${service_active}"
             return 0
             ;;
@@ -1621,6 +1633,40 @@ ssh_config_editor_socket_mode() {
     esac
 }
 
+ssh_config_editor_socket_port_supported() {
+    local systemctl_bin="${1:-systemctl}" service_name="${2:-ssh}" generator="${3:-}" candidate="" kill_mode=""
+    if [[ -z "$generator" ]]; then
+        for candidate in /usr/lib/systemd/system-generators/sshd-socket-generator /lib/systemd/system-generators/sshd-socket-generator; do
+            if [[ -x "$candidate" ]]; then generator="$candidate"; break; fi
+        done
+    fi
+    [[ -n "$generator" && -x "$generator" ]] || return 1
+    kill_mode=$("$systemctl_bin" show -p KillMode --value "${service_name}.service" 2>/dev/null) || return 1
+    [[ "$kill_mode" == process ]] || return 1
+    SSH_EDITOR_SOCKET_PORT_GENERATOR="$generator"
+    SSH_EDITOR_SOCKET_PORT_KILL_MODE="$kill_mode"
+}
+
+ssh_config_editor_socket_apply_port() {
+    local port="$1" service_name="${2:-ssh}" systemctl_bin="${3:-systemctl}" generator="${4:-}"
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1
+    ssh_config_editor_socket_port_supported "$systemctl_bin" "$service_name" "$generator" || return 1
+    "$systemctl_bin" daemon-reload || return 1
+    "$systemctl_bin" restart ssh.socket || return 1
+    "$systemctl_bin" is-active --quiet ssh.socket || return 1
+    ssh_config_port_listener_present "$port"
+}
+
+ssh_config_editor_ufw_ensure_port() {
+    local port="$1"
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1
+    if ! command -v ufw >/dev/null 2>&1; then
+        SSH_EDITOR_UFW_AVAILABLE=no
+        return 2
+    fi
+    SSH_EDITOR_UFW_AVAILABLE=yes
+    ufw allow "${port}/tcp"
+}
 ssh_config_editor_reload_service() {
     local service_name="$1" socket_mode="${2:-inactive}" systemctl_bin="${3:-systemctl}"
     local service_daemon_reload="" socket_daemon_reload=""
@@ -1686,6 +1732,10 @@ ssh_config_editor_preflight() {
     SSH_EDITOR_PREFLIGHT_REASON="preflight_generic"
     SSH_EDITOR_SOCKET_MODE="unknown"
     SSH_EDITOR_SOCKET_SERVICE_STATE=""
+    SSH_EDITOR_SOCKET_SERVICE_NAME=""
+    SSH_EDITOR_SOCKET_PORT_SUPPORTED=no
+    SSH_EDITOR_SOCKET_PORT_GENERATOR=""
+    SSH_EDITOR_SOCKET_PORT_KILL_MODE=""
     SSH_EDITOR_RUNTIME_DIR_CREATED=no
 
     if [[ ! -f "$config" || -L "$config" ]]; then
@@ -1725,6 +1775,10 @@ ssh_config_editor_preflight() {
         SSH_EDITOR_PREFLIGHT_REASON="preflight_socket_unavailable"
         SSH_EDITOR_SOCKET_MODE="unknown"
         return 1
+    fi
+    if [[ "$SSH_EDITOR_SOCKET_MODE" == active ]] &&
+       ssh_config_editor_socket_port_supported "$systemctl_bin" "$SSH_EDITOR_SOCKET_SERVICE_NAME"; then
+        SSH_EDITOR_SOCKET_PORT_SUPPORTED=yes
     fi
 
     SSH_EDITOR_PREFLIGHT_REASON=""
@@ -2037,9 +2091,16 @@ ssh_config_editor_safety_guard() {
             if ! grep -Fxq -- "$expected" <<< "$current_ports"; then
                 command -v systemctl >/dev/null 2>&1 || return 1
                 socket_state=$(systemctl show -p ActiveState --value ssh.socket 2>/dev/null) || return 1
-                [[ "$socket_state" == inactive ]] || return 1
+                case "$socket_state" in
+                    inactive) ;;
+                    active)
+                        [[ "${SSH_EDITOR_APPLY_SOCKET_MODE:-inactive}" == active ]] || return 1
+                        [[ "${SSH_EDITOR_SOCKET_PORT_SUPPORTED:-no}" == yes ]] || return 1
+                        ;;
+                    *) return 1 ;;
+                esac
                 ssh_config_port_available "$expected" || return 1
-                if command -v ufw >/dev/null 2>&1; then
+                if [[ "${SSH_EDITOR_SKIP_UFW_CHECK:-no}" != yes ]] && command -v ufw >/dev/null 2>&1; then
                     ufw_status=$(ufw status 2>/dev/null | head -n1) || return 1
                     if [[ "$ufw_status" =~ ^Status:[[:space:]]*active$ ]]; then
                         ufw status 2>/dev/null | awk -v port="$expected" 'tolower($1) == port "/tcp" || tolower($1) == port { found=1 } END { exit !found }' || return 1
@@ -2576,7 +2637,15 @@ ssh_config_editor_finalize_apply() {
                 flock -u "$lock_fd"; exec {lock_fd}>&-
                 return 3
             fi
-            if ssh_config_editor_reload_service "$service_name" "$socket_mode"; then
+            local reload_ok=no
+            if [[ "${verify_directive,,}" == port && "$socket_mode" == active ]]; then
+                if ssh_config_editor_socket_apply_port "$verify_value" "$service_name" systemctl "${SSH_EDITOR_SOCKET_PORT_GENERATOR:-}"; then
+                    reload_ok=yes
+                fi
+            elif ssh_config_editor_reload_service "$service_name" "$socket_mode"; then
+                reload_ok=yes
+            fi
+            if [[ "$reload_ok" == yes ]]; then
                 current=$(_ssh_config_file_fingerprint "$config") || current=""
                 if [[ "$current" == "$expected_applied" ]]; then
                     if [[ -n "$verify_directive" ]] &&
@@ -2633,7 +2702,16 @@ ssh_config_editor_finalize_apply() {
             flock -u "$lock_fd"; exec {lock_fd}>&-
             return 3
         fi
-        if ! ssh_config_editor_reload_service "$service_name" "$socket_mode"; then
+        if [[ "${verify_directive,,}" == port && "$socket_mode" == active ]]; then
+            local restored_port=""
+            restored_port=$("$sshd_bin" -T -f "$validation_config" 2>/dev/null | awk '$1 == "port" { print $2; exit }') || restored_port=""
+            if [[ ! "$restored_port" =~ ^[0-9]{1,5}$ ]] ||
+               ! ssh_config_editor_socket_apply_port "$restored_port" "$service_name" systemctl "${SSH_EDITOR_SOCKET_PORT_GENERATOR:-}"; then
+                printf 'CRITICAL: original SSH config was restored, but the previous ssh.socket listener could not be re-established. Inspect ssh.socket; backup: %s\n' "$backup" >&2
+                flock -u "$lock_fd"; exec {lock_fd}>&-
+                return 2
+            fi
+        elif ! ssh_config_editor_reload_service "$service_name" "$socket_mode"; then
             printf 'CRITICAL: original configuration was restored, but SSH service reload also failed. Inspect service %s; backup: %s\n' "$service_name" "$backup" >&2
             flock -u "$lock_fd"; exec {lock_fd}>&-
             return 2
@@ -2896,6 +2974,11 @@ ssh_editor_interactive() {
     SSH_EDITOR_APPLY_SOCKET_MODE="$SSH_EDITOR_SOCKET_MODE"
     if [[ "$SSH_EDITOR_SOCKET_MODE" == active ]]; then
         info "$(ui preflight_socket_mode)"
+        if [[ "$SSH_EDITOR_SOCKET_PORT_SUPPORTED" == yes ]]; then
+            info "$(ui preflight_socket_port_supported)"
+        else
+            warning "$(ui preflight_socket_port_unsupported)"
+        fi
         if [[ "$SSH_EDITOR_SOCKET_SERVICE_STATE" == active ]]; then
             info "$(ui preflight_socket_service_active)"
         else
@@ -2948,7 +3031,11 @@ ssh_editor_interactive() {
     separator
     menu_item 9 editor_option_tcp_forward
     menu_item 10 editor_option_x11
-    menu_item 11 editor_option_port
+    if [[ "$SSH_EDITOR_SOCKET_MODE" != active || "$SSH_EDITOR_SOCKET_PORT_SUPPORTED" == yes ]]; then
+        menu_item 11 editor_option_port
+    else
+        warning "$(ui preflight_socket_port_unsupported)"
+    fi
     printf '\n'
     menu_item 0 editor_option_cancel
     read -r -p "$(ui editor_prompt_choice): " choice || { pause_menu; return; }
@@ -2991,6 +3078,11 @@ ssh_editor_interactive() {
             read -r -p "$(ui editor_value_yesno): " value || return
             ;;
         11)
+            if [[ "$SSH_EDITOR_SOCKET_MODE" == active && "$SSH_EDITOR_SOCKET_PORT_SUPPORTED" != yes ]]; then
+                warning "$(ui preflight_socket_port_unsupported)"
+                pause_menu
+                return
+            fi
             directive=Port
             read -r -p "$(ui editor_value_port): " value || return
             ssh_config_editor_validate_value "$directive" "$value" || { warning "$(ui editor_value_invalid)"; pause_menu; return; }
@@ -3000,7 +3092,6 @@ ssh_editor_interactive() {
                 return
             fi
             warning "$(ui editor_port_firewall_hint)"
-            printf '  ufw allow %s/tcp\n' "$value"
             read -r -p "$(ui editor_port_firewall_confirm) " answer || return
             [[ "$answer" == YES ]] || { warning "$(ui editor_not_confirmed)"; pause_menu; return; }
             firewall_ok=yes
@@ -3049,10 +3140,14 @@ ssh_editor_interactive() {
     SSH_EDITOR_FIREWALL_CONFIRMED="$firewall_ok"
     SSH_EDITOR_SSHD_BIN="$sshd_bin"
     SSH_EDITOR_ADMIN_USER="$admin_user"
+    SSH_EDITOR_SKIP_UFW_CHECK=no
+    if [[ "$directive" == Port ]]; then SSH_EDITOR_SKIP_UFW_CHECK=yes; fi
     if ! ssh_config_editor_pending_validator "$candidate"; then
+        SSH_EDITOR_SKIP_UFW_CHECK=no
         rm -f -- "$candidate"
         error "$(ui editor_validation_failed)"; pause_menu; return
     fi
+    SSH_EDITOR_SKIP_UFW_CHECK=no
     current=$(ssh_effective_value "$effective" "${directive,,}")
     printf '\n%s\n' "$(ui proposed_change)"
     ssh_editor_print_setting "$(ui editor_preview_file)" "$target_config"
@@ -3066,6 +3161,19 @@ ssh_editor_interactive() {
     if [[ "$answer" != APPLY ]]; then info "$(ui editor_cancelled)"; pause_menu; return; fi
     if [[ "$(_ssh_config_file_fingerprint "$target_config")" != "$before" ]]; then
         error "$(ui editor_config_changed)"; pause_menu; return
+    fi
+    if [[ "$directive" == Port ]]; then
+        SSH_EDITOR_UFW_AVAILABLE=no
+        if command -v ufw >/dev/null 2>&1; then
+            if ! ssh_config_editor_ufw_ensure_port "$value"; then
+                error "$(ui editor_ufw_add_failed)"
+                pause_menu
+                return
+            fi
+            info "$(ui editor_ufw_rule_added)"
+        else
+            warning "$(ui editor_ufw_missing)"
+        fi
     fi
     if ! ssh_config_editor_apply_transaction "$target_config" "$directive" "$value" \
         ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_in_place "$directive" "$value" "$config" "$config" "$SSH_EDITOR_TREE_FINGERPRINT"; then

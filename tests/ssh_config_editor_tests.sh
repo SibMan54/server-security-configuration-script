@@ -1250,7 +1250,8 @@ Port 2222
 HostKey $openssh_root/host_ed25519
 OPENSSH_PORT
     assert_true "port change allowed with inactive socket and firewall confirmation" run_ssh_guard "$guard_bin:$PATH" "$port_candidate" Port 2222 no no yes sshd
-    assert_false "port change blocked when ssh.socket is active" env SSH_TEST_SOCKET_ACTIVE=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
+    assert_true "port change allowed with supported socket activation" env SSH_EDITOR_APPLY_SOCKET_MODE=active SSH_EDITOR_SOCKET_PORT_SUPPORTED=yes SSH_TEST_SOCKET_ACTIVE=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
+    assert_false "port change blocked when socket generator support is not confirmed" env SSH_EDITOR_APPLY_SOCKET_MODE=active SSH_EDITOR_SOCKET_PORT_SUPPORTED=no SSH_TEST_SOCKET_ACTIVE=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
     assert_false "port change blocked when active UFW lacks allow rule" env SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=22/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
     assert_true "port change allowed when active UFW allows target TCP port" env SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=2222/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no no sshd
     assert_false "port change rejects socket-state probe errors" env SSH_TEST_SYSTEMCTL_ERROR=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
@@ -1641,6 +1642,44 @@ assert_false "transaction rejects symlink lock path" ssh_config_editor_transacti
 assert_true "transaction does not truncate symlink lock target" grep -qx 'do-not-overwrite' "$lock_sentinel"
 rm -f -- "$lock_audit_config.lock"
 
+# Socket activation port switch and automatic UFW rule tests.
+socket_port_test_root="$TEST_ROOT/socket-port"
+mkdir -p "$socket_port_test_root/bin"
+socket_generator_test="$socket_port_test_root/sshd-socket-generator"
+: > "$socket_generator_test"
+chmod 700 "$socket_generator_test"
+cat > "$socket_port_test_root/bin/systemctl" <<'SOCKET_PORT_SYSTEMCTL'
+#!/usr/bin/env bash
+case "$1" in
+    show) [[ "${3:-}" == KillMode ]] || exit 1; printf '%s\\n' "${SSH_TEST_SOCKET_KILLMODE:-process}" ;;
+    daemon-reload|restart) printf '%s %s\\n' "$1" "${2:-}" >> "$SSH_TEST_SOCKET_LOG" ;;
+    is-active) [[ "${3:-}" == ssh.socket ]] ;;
+    *) exit 1 ;;
+esac
+SOCKET_PORT_SYSTEMCTL
+cat > "$socket_port_test_root/bin/ss" <<'SOCKET_PORT_SS'
+#!/usr/bin/env bash
+printf 'LISTEN 0 128 0.0.0.0:%s 0.0.0.0:*\\n' "$SSH_TEST_SOCKET_LISTEN_PORT"
+SOCKET_PORT_SS
+chmod 700 "$socket_port_test_root/bin/systemctl" "$socket_port_test_root/bin/ss"
+socket_port_log="$socket_port_test_root/systemctl.log"
+SSH_TEST_SOCKET_KILLMODE=process assert_true "socket port support requires generator and KillMode=process" ssh_config_editor_socket_port_supported "$socket_port_test_root/bin/systemctl" ssh "$socket_generator_test"
+SSH_TEST_SOCKET_KILLMODE=control-group assert_false "socket port support rejects unsafe KillMode" ssh_config_editor_socket_port_supported "$socket_port_test_root/bin/systemctl" ssh "$socket_generator_test"
+SSH_TEST_SOCKET_KILLMODE=process SSH_TEST_SOCKET_LOG="$socket_port_log" SSH_TEST_SOCKET_LISTEN_PORT=2224 PATH="$socket_port_test_root/bin:$PATH" assert_true "socket port apply reloads generator and confirms listener" ssh_config_editor_socket_apply_port 2224 ssh "$socket_port_test_root/bin/systemctl" "$socket_generator_test"
+assert_contains "socket port apply performs daemon-reload" "daemon-reload" "$socket_port_log"
+assert_contains "socket port apply restarts only ssh.socket" "restart ssh.socket" "$socket_port_log"
+
+ufw_test_root="$TEST_ROOT/ufw-auto"
+mkdir -p "$ufw_test_root/bin"
+cat > "$ufw_test_root/bin/ufw" <<'UFW_AUTO'
+#!/usr/bin/env bash
+[[ "$1" == allow && "$2" == "${SSH_TEST_EXPECTED_UFW_PORT}/tcp" ]] || exit 1
+printf '%s %s\\n' "$1" "$2" >> "$SSH_TEST_UFW_LOG"
+UFW_AUTO
+chmod 700 "$ufw_test_root/bin/ufw"
+ufw_test_log="$ufw_test_root/ufw.log"
+SSH_TEST_EXPECTED_UFW_PORT=2225 SSH_TEST_UFW_LOG="$ufw_test_log" PATH="$ufw_test_root/bin:$PATH" assert_true "automatic UFW helper allows requested TCP port" ssh_config_editor_ufw_ensure_port 2225
+assert_contains "automatic UFW helper targets requested port" "allow 2225/tcp" "$ufw_test_log"
 assert_true "shared preflight accepts valid config with inactive socket" \
     ssh_config_editor_preflight "$openssh_root/valid.conf" "$openssh_root/not-present-dropins" "$guard_bin/sshd" "$guard_bin/systemctl"
 assert_true "shared preflight accepts absent ssh.socket unit" \
