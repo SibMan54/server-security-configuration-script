@@ -85,7 +85,7 @@ ui() {
         ru:editor_value_port) printf 'Новый порт SSH (1–65535)' ;;
         ru:editor_port_firewall_hint) printf 'Скрипт автоматически добавит правило UFW. Сначала откройте TCP-порт в firewall провайдера.' ;;
         ru:editor_port_firewall_confirm) printf 'Порт разрешён в firewall провайдера? Введите YES:' ;;
-        ru:editor_ufw_rule_added) printf 'Правило UFW для нового TCP-порта добавлено.' ;;
+        ru:editor_ufw_rule_added) printf 'Правило UFW для нового TCP-порта разрешено или уже существовало.' ;;
         ru:editor_ufw_rule_exists) printf 'Разрешающее правило UFW для этого порта уже существует.' ;;
         ru:editor_ufw_rule_retained) printf 'Правило UFW оставлено для восстановления доступа; проверьте SSH и firewall.' ;;
         ru:editor_ufw_missing) printf 'UFW не установлен. Смена порта отменена: автоматическое изменение firewall невозможно.' ;;
@@ -172,7 +172,7 @@ ui() {
         en:editor_value_port) printf 'New SSH port (1–65535)' ;;
         en:editor_port_firewall_hint) printf 'The script will add the UFW rule automatically. Open the TCP port in your provider firewall first.' ;;
         en:editor_port_firewall_confirm) printf 'Is the port allowed in your provider firewall? Type YES:' ;;
-        en:editor_ufw_rule_added) printf 'The UFW rule for the new TCP port was added.' ;;
+        en:editor_ufw_rule_added) printf 'The UFW rule for the new TCP port is present.' ;;
         en:editor_ufw_rule_exists) printf 'An allow rule for this TCP port already exists in UFW.' ;;
         en:editor_ufw_rule_retained) printf 'The UFW rule was retained for recovery; inspect SSH and firewall state.' ;;
         en:editor_ufw_missing) printf 'UFW is not installed. Port change cancelled because firewall automation is unavailable.' ;;
@@ -1661,11 +1661,18 @@ ssh_config_editor_socket_apply_port() {
     ssh_config_port_listener_present "$port"
 }
 
-ssh_config_editor_ufw_rule_present() {
-    local port="$1" status="" added=""
+ssh_config_editor_ufw_ensure_port() {
+    local port="$1"
     [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1
-    status=$(ufw status 2>/dev/null) || return 1
-    if grep -Eq '^Status:[[:space:]]*active
+    if ! command -v ufw >/dev/null 2>&1; then
+        SSH_EDITOR_UFW_AVAILABLE=no
+        return 2
+    fi
+    SSH_EDITOR_UFW_AVAILABLE=yes
+    ufw allow "${port}/tcp" || return 1
+    SSH_EDITOR_UFW_RULE_ADDED=yes
+}
+
 ssh_config_editor_reload_service() {
     local service_name="$1" socket_mode="${2:-inactive}" systemctl_bin="${3:-systemctl}"
     local service_daemon_reload="" socket_daemon_reload=""
@@ -3172,11 +3179,7 @@ ssh_editor_interactive() {
             pause_menu
             return
         fi
-        if [[ "$SSH_EDITOR_UFW_RULE_ADDED" == yes ]]; then
-            info "$(ui editor_ufw_rule_added)"
-        else
-            info "$(ui editor_ufw_rule_exists)"
-        fi
+        info "$(ui editor_ufw_rule_added)"
     fi
     if ! ssh_config_editor_apply_transaction "$target_config" "$directive" "$value" \
         ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_in_place "$directive" "$value" "$config" "$config" "$SSH_EDITOR_TREE_FINGERPRINT"; then

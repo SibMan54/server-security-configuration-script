@@ -1651,15 +1651,15 @@ chmod 700 "$socket_generator_test"
 cat > "$socket_port_test_root/bin/systemctl" <<'SOCKET_PORT_SYSTEMCTL'
 #!/usr/bin/env bash
 case "$1" in
-    show) [[ "${3:-}" == KillMode ]] || exit 1; printf '%s\\n' "${SSH_TEST_SOCKET_KILLMODE:-process}" ;;
-    daemon-reload|restart) printf '%s %s\\n' "$1" "${2:-}" >> "$SSH_TEST_SOCKET_LOG" ;;
+    show) [[ "${3:-}" == KillMode ]] || exit 1; printf '%s\n' "${SSH_TEST_SOCKET_KILLMODE:-process}" ;;
+    daemon-reload|restart) printf '%s %s\n' "$1" "${2:-}" >> "$SSH_TEST_SOCKET_LOG" ;;
     is-active) [[ "${3:-}" == ssh.socket ]] ;;
     *) exit 1 ;;
 esac
 SOCKET_PORT_SYSTEMCTL
 cat > "$socket_port_test_root/bin/ss" <<'SOCKET_PORT_SS'
 #!/usr/bin/env bash
-printf 'LISTEN 0 128 0.0.0.0:%s 0.0.0.0:*\\n' "$SSH_TEST_SOCKET_LISTEN_PORT"
+printf 'LISTEN 0 128 0.0.0.0:%s 0.0.0.0:*\n' "$SSH_TEST_SOCKET_LISTEN_PORT"
 SOCKET_PORT_SS
 chmod 700 "$socket_port_test_root/bin/systemctl" "$socket_port_test_root/bin/ss"
 socket_port_log="$socket_port_test_root/systemctl.log"
@@ -1674,7 +1674,7 @@ mkdir -p "$ufw_test_root/bin"
 cat > "$ufw_test_root/bin/ufw" <<'UFW_AUTO'
 #!/usr/bin/env bash
 [[ "$1" == allow && "$2" == "${SSH_TEST_EXPECTED_UFW_PORT}/tcp" ]] || exit 1
-printf '%s %s\\n' "$1" "$2" >> "$SSH_TEST_UFW_LOG"
+printf '%s %s\n' "$1" "$2" >> "$SSH_TEST_UFW_LOG"
 UFW_AUTO
 chmod 700 "$ufw_test_root/bin/ufw"
 ufw_test_log="$ufw_test_root/ufw.log"
