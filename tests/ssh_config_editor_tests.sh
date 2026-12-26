@@ -1250,10 +1250,9 @@ Port 2222
 HostKey $openssh_root/host_ed25519
 OPENSSH_PORT
     assert_true "port change allowed with inactive socket and firewall confirmation" run_ssh_guard "$guard_bin:$PATH" "$port_candidate" Port 2222 no no yes sshd
-    assert_true "port change allowed with supported socket activation" env SSH_EDITOR_APPLY_SOCKET_MODE=active SSH_EDITOR_SOCKET_PORT_SUPPORTED=yes SSH_TEST_SOCKET_ACTIVE=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
-    assert_false "port change blocked when socket generator support is not confirmed" env SSH_EDITOR_APPLY_SOCKET_MODE=active SSH_EDITOR_SOCKET_PORT_SUPPORTED=no SSH_TEST_SOCKET_ACTIVE=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
+    assert_false "port change blocked when ssh.socket is active" env SSH_TEST_SOCKET_ACTIVE=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
     assert_false "port change blocked when active UFW lacks allow rule" env SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=22/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
-    assert_true "port change allowed when active UFW allows target TCP port and provider firewall is confirmed" env SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=2222/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
+    assert_true "port change allowed when active UFW allows target TCP port" env SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=2222/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no no sshd
     assert_false "port change rejects socket-state probe errors" env SSH_TEST_SYSTEMCTL_ERROR=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
 
     cp -a -- "$openssh_root/valid.conf" "$openssh_root/transaction.conf"
@@ -1543,73 +1542,6 @@ if command -v getenforce >/dev/null 2>&1 && command -v ls >/dev/null 2>&1 &&
 else
     printf 'SKIP: SELinux is unavailable or disabled\n'
 fi
-
-# Socket activation: Ubuntu generator + KillMode=process are required.
-# daemon-reload runs the generator; restart the listener socket, not ssh.service.
-socket_port_root="$TEST_ROOT/socket-port"
-mkdir -p "$socket_port_root/bin"
-socket_generator="$socket_port_root/sshd-socket-generator"
-: > "$socket_generator"; chmod 700 "$socket_generator"
-cat > "$socket_port_root/bin/systemctl" <<'SOCKET_PORT_SYSTEMCTL'
-#!/usr/bin/env bash
-case "$1" in
-    show) [[ "${3:-}" == KillMode ]] && printf '%s\n' "${SSH_TEST_SOCKET_KILLMODE:-process}" || exit 1 ;;
-    daemon-reload|restart) printf '%s %s\n' "$1" "${2:-}" >> "$SSH_TEST_SOCKET_PORT_LOG" ;;
-    is-active) [[ "${3:-}" == ssh.socket ]] ;;
-    *) exit 1 ;;
-esac
-SOCKET_PORT_SYSTEMCTL
-cat > "$socket_port_root/bin/ss" <<'SOCKET_PORT_SS'
-#!/usr/bin/env bash
-printf 'LISTEN 0 128 0.0.0.0:%s 0.0.0.0:*\\n' "$SSH_TEST_SOCKET_LISTEN_PORT"
-SOCKET_PORT_SS
-chmod 700 "$socket_port_root/bin/systemctl" "$socket_port_root/bin/ss"
-socket_port_log="$socket_port_root/systemctl.log"
-SSH_TEST_SOCKET_PORT_LOG="$socket_port_log" SSH_TEST_SOCKET_LISTEN_PORT=2224 PATH="$socket_port_root/bin:$PATH" \
-    assert_true "socket port helper reloads systemd and restarts ssh.socket" \
-    ssh_config_editor_socket_apply_port 2224 ssh "$socket_port_root/bin/systemctl" "$socket_generator"
-assert_contains "socket port helper runs daemon-reload" "daemon-reload" "$socket_port_log"
-assert_contains "socket port helper restarts only the listener socket" "restart ssh.socket" "$socket_port_log"
-SSH_TEST_SOCKET_KILLMODE=control SSH_TEST_SOCKET_PORT_LOG="$socket_port_root/unsafe.log" SSH_TEST_SOCKET_LISTEN_PORT=2224 PATH="$socket_port_root/bin:$PATH" \
-    assert_false "socket port helper refuses unsafe KillMode" \
-    ssh_config_editor_socket_apply_port 2224 ssh "$socket_port_root/bin/systemctl" "$socket_generator"
-
-# Automatic UFW creation, verification, idempotence and cleanup.
-ufw_test_root="$TEST_ROOT/ufw-auto"
-mkdir -p "$ufw_test_root/bin"
-ufw_rule_file="$ufw_test_root/rules"; ufw_log="$ufw_test_root/ufw.log"
-cat > "$ufw_test_root/bin/ufw" <<'UFW_AUTO'
-#!/usr/bin/env bash
-case "$1" in
-    status)
-        printf 'Status: active\n'
-        [[ ! -f "$SSH_TEST_UFW_RULE_FILE" ]] || printf '%s ALLOW IN Anywhere\n' "$(cat "$SSH_TEST_UFW_RULE_FILE")"
-        ;;
-    allow)
-        printf '%s\n' "$2" > "$SSH_TEST_UFW_RULE_FILE"
-        printf 'allow %s\n' "$2" >> "$SSH_TEST_UFW_LOG"
-        ;;
-    --force)
-        [[ "${2:-}" == delete && "${3:-}" == allow && -f "$SSH_TEST_UFW_RULE_FILE" ]] || exit 1
-        rm -f "$SSH_TEST_UFW_RULE_FILE"
-        printf 'delete %s\n' "${4:-}" >> "$SSH_TEST_UFW_LOG"
-        ;;
-    *) exit 1 ;;
-esac
-UFW_AUTO
-chmod 700 "$ufw_test_root/bin/ufw"
-ufw_test_saved_path="$PATH"; PATH="$ufw_test_root/bin:$PATH"
-export PATH SSH_TEST_UFW_RULE_FILE="$ufw_rule_file" SSH_TEST_UFW_LOG="$ufw_log"
-assert_true "automatic UFW helper adds the requested TCP rule" ssh_config_editor_ufw_ensure_port 2225
-assert_true "automatic UFW helper verifies the new rule" ssh_config_editor_ufw_port_allowed 2225
-assert_true "automatic UFW helper records rule ownership" test "$SSH_EDITOR_UFW_RULE_ADDED" = yes
-assert_true "automatic UFW cleanup removes the rule it created" ssh_config_editor_ufw_remove_new_rule 2225
-assert_true "automatic UFW cleanup leaves no new rule" test ! -e "$ufw_rule_file"
-printf '2226/tcp\n' > "$ufw_rule_file"
-assert_true "automatic UFW helper keeps an existing rule" ssh_config_editor_ufw_ensure_port 2226
-assert_true "existing UFW rule is not marked as script-created" test "$SSH_EDITOR_UFW_RULE_ADDED" = no
-PATH="$ufw_test_saved_path"; export PATH
-unset SSH_TEST_UFW_RULE_FILE SSH_TEST_UFW_LOG
 
 # Candidate and backup preserve extended metadata where the runner supports it.
 if command -v setfattr >/dev/null 2>&1 && command -v getfattr >/dev/null 2>&1; then
