@@ -6,7 +6,7 @@
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.11"
+SCRIPT_VERSION="2.0.0-dev.12"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 
@@ -2378,6 +2378,48 @@ ssh_config_editor_socket_port_supported() {
 # socket therefore also restarts the sshd main process. Ubuntu ships
 # KillMode=process, which kills only that main process and leaves session
 # children alive; refuse this path if the unit uses any other KillMode.
+ssh_config_editor_ufw_rule_present() {
+    local port="$1" status="" added=""
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1
+    command -v ufw >/dev/null 2>&1 || return 2
+    status=$(ufw status 2>/dev/null) || return 2
+    if grep -Eq '^Status:[[:space:]]*active$' <<< "$status"; then
+        awk -v port="$port" '
+            {
+                if (tolower($1) != port "/tcp") next
+                if (toupper($2) == "ALLOW" && toupper($3) == "IN" && tolower($4) == "anywhere") found=1
+            }
+            END { exit(found ? 0 : 1) }
+        ' <<< "$status"
+    elif grep -Eq '^Status:[[:space:]]*inactive$' <<< "$status"; then
+        added=$(ufw show added 2>/dev/null) || return 2
+        awk -v rule="${port}/tcp" '$1 == "ufw" && $2 == "allow" && tolower($3) == tolower(rule) { found=1 } END { exit(found ? 0 : 1) }' <<< "$added"
+    else
+        return 2
+    fi
+}
+
+ssh_config_editor_ufw_ensure_port() {
+    local port="$1" present_rc=0
+    SSH_EDITOR_UFW_AVAILABLE=no
+    SSH_EDITOR_UFW_RULE_ADDED=no
+    SSH_EDITOR_UFW_RULE_EXISTS=no
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1
+    command -v ufw >/dev/null 2>&1 || return 2
+    SSH_EDITOR_UFW_AVAILABLE=yes
+    if ssh_config_editor_ufw_rule_present "$port"; then
+        SSH_EDITOR_UFW_RULE_EXISTS=yes
+        return 0
+    else
+        present_rc=$?
+        (( present_rc == 1 )) || return 1
+    fi
+    # Mark before the write so a partial v4/v6 update is reported and retained.
+    SSH_EDITOR_UFW_RULE_ADDED=yes
+    ufw allow "${port}/tcp" || return 1
+    ssh_config_editor_ufw_rule_present "$port"
+}
+
 ssh_config_editor_socket_apply_port() {
     local port="$1" service_name="${2:-ssh}" systemctl_bin="${3:-systemctl}" generator="${4:-}"
     [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1

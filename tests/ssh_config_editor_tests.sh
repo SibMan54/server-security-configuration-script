@@ -1777,6 +1777,52 @@ SSH_TEST_SOCKET_KILL_MODE=process SSH_TEST_SOCKET_LOG="$socket_port_log" SSH_TES
 assert_contains "socket port apply performs systemd daemon-reload" "daemon-reload" "$socket_port_log"
 assert_contains "socket port apply restarts only ssh.socket" "restart ssh.socket" "$socket_port_log"
 assert_not_contains "socket port apply does not explicitly restart ssh.service" "restart ssh.service" "$socket_port_log"
+# UFW helper tests: active rules, inactive persistent rules, scope, idempotence and failures.
+ufw_test_root="$TEST_ROOT/ufw-helper"
+mkdir -p "$ufw_test_root/bin"
+cat > "$ufw_test_root/bin/ufw" <<'UFW_HELPER_STUB'
+#!/usr/bin/env bash
+case "$1" in
+    status)
+        printf 'Status: %s\n' "${SSH_TEST_UFW_STATE:-active}"
+        if [[ "${SSH_TEST_UFW_STATE:-active}" == active && -n "${SSH_TEST_UFW_RULE:-}" ]]; then
+            printf '%s ALLOW IN %s\n' "$SSH_TEST_UFW_RULE" "${SSH_TEST_UFW_SCOPE:-Anywhere}"
+        fi
+        ;;
+    show)
+        [[ "${2:-}" == added ]] || exit 1
+        printf 'Added user rules:\n'
+        if [[ -n "${SSH_TEST_UFW_RULE:-}" ]]; then printf 'ufw allow %s\n' "$SSH_TEST_UFW_RULE"; fi
+        ;;
+    allow)
+        [[ "$2" == "${SSH_TEST_UFW_EXPECTED_PORT}/tcp" ]] || exit 1
+        [[ "${SSH_TEST_UFW_ALLOW_FAIL:-no}" != yes ]] || exit 1
+        printf '%s %s\n' "$1" "$2" >> "$SSH_TEST_UFW_LOG"
+        ;;
+    *) exit 1 ;;
+esac
+UFW_HELPER_STUB
+chmod 700 "$ufw_test_root/bin/ufw"
+ufw_test_log="$ufw_test_root/ufw.log"
+
+SSH_TEST_UFW_STATE=active SSH_TEST_UFW_RULE=2225/tcp SSH_TEST_UFW_SCOPE=Anywhere SSH_TEST_UFW_EXPECTED_PORT=2225 SSH_TEST_UFW_LOG="$ufw_test_log" PATH="$ufw_test_root/bin:$PATH" assert_true "active UFW recognises a global TCP allow rule" ssh_config_editor_ufw_rule_present 2225
+SSH_TEST_UFW_STATE=active SSH_TEST_UFW_RULE=2225/tcp SSH_TEST_UFW_SCOPE=192.0.2.0/24 PATH="$ufw_test_root/bin:$PATH" assert_false "active UFW does not accept a source-restricted rule as global" ssh_config_editor_ufw_rule_present 2225
+SSH_TEST_UFW_STATE=active SSH_TEST_UFW_RULE=22/tcp SSH_TEST_UFW_SCOPE=Anywhere PATH="$ufw_test_root/bin:$PATH" assert_false "active UFW does not mistake a different port for the requested rule" ssh_config_editor_ufw_rule_present 2225
+SSH_TEST_UFW_STATE=inactive SSH_TEST_UFW_RULE=2226/tcp PATH="$ufw_test_root/bin:$PATH" assert_true "inactive UFW verifies a persistent TCP allow rule with show added" ssh_config_editor_ufw_rule_present 2226
+SSH_TEST_UFW_STATE=inactive SSH_TEST_UFW_RULE=2226/tcp PATH="$ufw_test_root/bin:$PATH" assert_false "inactive UFW does not mistake another port for the requested rule" ssh_config_editor_ufw_rule_present 2227
+SSH_TEST_UFW_STATE=unknown PATH="$ufw_test_root/bin:$PATH" assert_status 2 "UFW rule probe rejects an unknown firewall state" ssh_config_editor_ufw_rule_present 2225
+
+SSH_TEST_UFW_STATE=active SSH_TEST_UFW_RULE= SSH_TEST_UFW_EXPECTED_PORT=2228 SSH_TEST_UFW_LOG="$ufw_test_log" PATH="$ufw_test_root/bin:$PATH" assert_true "UFW helper creates a new allow rule" ssh_config_editor_ufw_ensure_port 2228
+assert_true "new UFW allow rule is marked as script-added" test "$SSH_EDITOR_UFW_RULE_ADDED" = yes
+SSH_TEST_UFW_STATE=active SSH_TEST_UFW_RULE=2225/tcp SSH_TEST_UFW_SCOPE=Anywhere SSH_TEST_UFW_EXPECTED_PORT=2225 SSH_TEST_UFW_LOG="$ufw_test_log" PATH="$ufw_test_root/bin:$PATH" assert_true "UFW helper reuses an existing global allow rule" ssh_config_editor_ufw_ensure_port 2225
+assert_true "existing UFW rule is marked as pre-existing" test "$SSH_EDITOR_UFW_RULE_EXISTS" = yes
+assert_true "UFW helper does not add a duplicate allow command" test "$(grep -c '^allow 2228/tcp$' "$ufw_test_log")" -eq 1
+SSH_TEST_UFW_STATE=active SSH_TEST_UFW_RULE= SSH_TEST_UFW_EXPECTED_PORT=2229 SSH_TEST_UFW_LOG="$ufw_test_log" SSH_TEST_UFW_ALLOW_FAIL=yes PATH="$ufw_test_root/bin:$PATH" assert_false "UFW helper reports allow-command failures" ssh_config_editor_ufw_ensure_port 2229
+assert_true "failed UFW add remains marked for recovery reporting" test "$SSH_EDITOR_UFW_RULE_ADDED" = yes
+
+ufw_empty_path="$TEST_ROOT/no-ufw-command"
+mkdir -p "$ufw_empty_path"
+assert_status 2 "UFW helper reports missing ufw binary distinctly" /bin/bash -c 'source "$1"; PATH="$2"; ssh_config_editor_ufw_ensure_port 2230' _ "$SCRIPT" "$ufw_empty_path"
 # UTF-8 table regression: Russian labels stay complete and long result text wraps, not truncates.
 LANGUAGE=ru
 AUDIT_ROWS=("INFO|TCP listening endpoints|198.51.100.1:8080, 198.51.100.2:9090, all monitored TCP endpoints are displayed")
