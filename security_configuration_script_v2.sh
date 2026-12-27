@@ -2404,6 +2404,8 @@ ssh_config_editor_ufw_ensure_port() {
     SSH_EDITOR_UFW_AVAILABLE=no
     SSH_EDITOR_UFW_RULE_ADDED=no
     SSH_EDITOR_UFW_RULE_EXISTS=no
+    # These globals are the helper's explicit result contract for its caller.
+    : "$SSH_EDITOR_UFW_AVAILABLE" "$SSH_EDITOR_UFW_RULE_ADDED" "$SSH_EDITOR_UFW_RULE_EXISTS"
     [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1
     command -v ufw >/dev/null 2>&1 || return 2
     SSH_EDITOR_UFW_AVAILABLE=yes
