@@ -1197,12 +1197,22 @@ esac
 GUARD_SYSTEMCTL
     cat > "$guard_bin/ufw" <<'GUARD_UFW'
 #!/usr/bin/env bash
-if [[ "${SSH_TEST_UFW_ACTIVE:-no}" == yes ]]; then
-    printf 'Status: active\n'
-    printf '%s ALLOW IN Anywhere\n' "${SSH_TEST_UFW_RULE:-22/tcp}"
-else
-    printf 'Status: inactive\n'
-fi
+case "$1" in
+    status)
+        if [[ "${SSH_TEST_UFW_ACTIVE:-no}" == yes ]]; then
+            printf 'Status: active\n'
+            printf '%s ALLOW IN Anywhere\n' "${SSH_TEST_UFW_RULE:-22/tcp}"
+        else
+            printf 'Status: inactive\n'
+        fi
+        ;;
+    show)
+        [[ "${2:-}" == added ]] || exit 1
+        printf 'Added user rules:\n'
+        printf 'ufw allow %s\n' "${SSH_TEST_UFW_RULE:-}"
+        ;;
+    *) exit 1 ;;
+esac
 GUARD_UFW
     chmod 700 "$guard_bin/systemctl" "$guard_bin/ufw"
     cat > "$guard_bin/sshd" <<'GUARD_SSHD'
@@ -1249,11 +1259,13 @@ GUARD_ID
 Port 2222
 HostKey $openssh_root/host_ed25519
 OPENSSH_PORT
-    assert_true "port change allowed with inactive socket and firewall confirmation" run_ssh_guard "$guard_bin:$PATH" "$port_candidate" Port 2222 no no yes sshd
+    assert_true "port change allowed with inactive socket, persistent UFW rule and provider confirmation" env SSH_TEST_UFW_RULE=2222/tcp run_ssh_guard "$guard_bin:$PATH" "$port_candidate" Port 2222 no no yes sshd
     assert_true "port change allowed with supported socket activation" env SSH_EDITOR_APPLY_SOCKET_MODE=active SSH_EDITOR_SOCKET_PORT_SUPPORTED=yes SSH_TEST_SOCKET_ACTIVE=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
     assert_false "port change blocked when socket generator/KillMode support is not confirmed" env SSH_EDITOR_APPLY_SOCKET_MODE=active SSH_EDITOR_SOCKET_PORT_SUPPORTED=no SSH_TEST_SOCKET_ACTIVE=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
     assert_false "port change blocked when active UFW lacks allow rule" env SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=22/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
-    assert_true "port change allowed when active UFW allows target TCP port" env SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=2222/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no no sshd
+    assert_true "interactive preview can defer only the not-yet-created UFW rule" env SSH_EDITOR_SKIP_UFW_CHECK=yes SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=22/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
+    assert_false "port change requires explicit provider-firewall confirmation even with UFW rule" env SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=2222/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no no sshd
+    assert_true "port change allowed when active UFW allows target TCP port and provider firewall is confirmed" env SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=2222/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
     assert_false "port change rejects socket-state probe errors" env SSH_TEST_SYSTEMCTL_ERROR=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
 
     cp -a -- "$openssh_root/valid.conf" "$openssh_root/transaction.conf"

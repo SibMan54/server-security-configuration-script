@@ -83,8 +83,13 @@ ui() {
         ru:editor_value_integer) printf 'Введите целое число' ;;
         ru:editor_value_tcp_forward) printf 'Значение (yes / no / all / local / remote)' ;;
         ru:editor_value_port) printf 'Новый порт SSH (1–65535)' ;;
-        ru:editor_port_firewall_hint) printf 'Сначала разрешите новый TCP-порт в UFW и firewall провайдера. Например:' ;;
-        ru:editor_port_firewall_confirm) printf 'Новый порт разрешён в firewall провайдера и проверен? Введите YES:' ;;
+        ru:editor_port_firewall_hint) printf 'Скрипт автоматически добавит правило UFW. Сначала откройте TCP-порт в firewall провайдера.' ;;
+        ru:editor_port_firewall_confirm) printf 'Порт разрешён в firewall провайдера? Введите YES:' ;;
+        ru:editor_ufw_rule_added) printf 'Новое разрешающее правило UFW добавлено и проверено.' ;;
+        ru:editor_ufw_rule_exists) printf 'Разрешающее правило UFW для этого порта уже существует.' ;;
+        ru:editor_ufw_rule_retained) printf 'Правило UFW оставлено для восстановления доступа. Проверьте конфигурацию SSH и firewall.' ;;
+        ru:editor_ufw_missing) printf 'UFW не установлен. Смена порта отменена: автоматическое изменение firewall невозможно.' ;;
+        ru:editor_ufw_add_failed) printf 'Не удалось добавить или проверить разрешающее правило UFW. Конфигурация SSH не изменена.' ;;
         ru:editor_port_success_hint) printf 'Проверьте новое SSH-подключение во втором терминале. Старое правило firewall не удалялось; текущую сессию пока не закрывайте.' ;;
         ru:editor_alternate_auth_confirm) printf 'Проверили альтернативный вход по паролю в отдельном SSH-сеансе? Введите YES:' ;;
         ru:editor_key_confirm) printf 'Проверили вход по ключу в отдельном SSH-сеансе? Введите YES:' ;;
@@ -165,8 +170,13 @@ ui() {
         en:editor_value_integer) printf 'Enter an integer' ;;
         en:editor_value_tcp_forward) printf 'Value (yes / no / all / local / remote)' ;;
         en:editor_value_port) printf 'New SSH port (1–65535)' ;;
-        en:editor_port_firewall_hint) printf 'First allow the new TCP port in UFW and your provider firewall. Example:' ;;
-        en:editor_port_firewall_confirm) printf 'Is the new port allowed in the provider firewall and verified? Type YES:' ;;
+        en:editor_port_firewall_hint) printf 'The script will add the UFW rule automatically. Open the TCP port in your provider firewall first.' ;;
+        en:editor_port_firewall_confirm) printf 'Is the port allowed in your provider firewall? Type YES:' ;;
+        en:editor_ufw_rule_added) printf 'A new UFW allow rule was added and verified.' ;;
+        en:editor_ufw_rule_exists) printf 'A UFW allow rule for this port already exists.' ;;
+        en:editor_ufw_rule_retained) printf 'The UFW rule was retained for recovery. Check SSH configuration and firewall state.' ;;
+        en:editor_ufw_missing) printf 'UFW is not installed. Port change cancelled because firewall automation is unavailable.' ;;
+        en:editor_ufw_add_failed) printf 'Could not add or verify the UFW allow rule. SSH configuration was not changed.' ;;
         en:editor_port_success_hint) printf 'Test a new SSH connection in a second terminal. The old firewall rule was not removed; keep this session open for now.' ;;
         en:editor_alternate_auth_confirm) printf 'Verified alternative password login in a separate SSH session? Type YES:' ;;
         en:editor_key_confirm) printf 'Verified key login in a separate SSH session? Type YES:' ;;
@@ -2047,6 +2057,7 @@ ssh_config_editor_safety_guard() {
             else
                 current_ports=$("$sshd_bin" -T 2>/dev/null | awk '$1 == "port" { print $2 }') || return 1
             fi
+            [[ "$firewall_confirmed" == yes ]] || return 1
             if ! grep -Fxq -- "$expected" <<< "$current_ports"; then
                 command -v systemctl >/dev/null 2>&1 || return 1
                 socket_state=$(systemctl show -p ActiveState --value ssh.socket 2>/dev/null) || return 1
@@ -2061,15 +2072,14 @@ ssh_config_editor_safety_guard() {
                 ssh_config_port_available "$expected" || return 1
                 if command -v ufw >/dev/null 2>&1; then
                     ufw_status=$(ufw status 2>/dev/null | head -n1) || return 1
-                    if [[ "$ufw_status" =~ ^Status:[[:space:]]*active$ ]]; then
-                        ufw status 2>/dev/null | awk -v port="$expected" 'tolower($1) == port "/tcp" || tolower($1) == port { found=1 } END { exit !found }' || return 1
-                    elif [[ "$ufw_status" =~ ^Status:[[:space:]]*inactive$ ]]; then
-                        [[ "$firewall_confirmed" == yes ]] || return 1
-                    else
-                        return 1
-                    fi
-                else
-                    [[ "$firewall_confirmed" == yes ]] || return 1
+                    case "$ufw_status" in
+                        "Status: active"|"Status: inactive")
+                            if [[ "${SSH_EDITOR_SKIP_UFW_CHECK:-no}" != yes ]]; then
+                                ssh_config_editor_ufw_rule_present "$expected" || return 1
+                            fi
+                            ;;
+                        *) return 1 ;;
+                    esac
                 fi
             fi
             ;;
@@ -3122,7 +3132,6 @@ ssh_editor_interactive() {
                 return
             fi
             warning "$(ui editor_port_firewall_hint)"
-            printf '  ufw allow %s/tcp\n' "$value"
             read -r -p "$(ui editor_port_firewall_confirm) " answer || return
             [[ "$answer" == YES ]] || { warning "$(ui editor_not_confirmed)"; pause_menu; return; }
             firewall_ok=yes
@@ -3171,10 +3180,14 @@ ssh_editor_interactive() {
     SSH_EDITOR_FIREWALL_CONFIRMED="$firewall_ok"
     SSH_EDITOR_SSHD_BIN="$sshd_bin"
     SSH_EDITOR_ADMIN_USER="$admin_user"
+    SSH_EDITOR_SKIP_UFW_CHECK=no
+    if [[ "$directive" == Port ]]; then SSH_EDITOR_SKIP_UFW_CHECK=yes; fi
     if ! ssh_config_editor_pending_validator "$candidate"; then
+        SSH_EDITOR_SKIP_UFW_CHECK=no
         rm -f -- "$candidate"
         error "$(ui editor_validation_failed)"; pause_menu; return
     fi
+    SSH_EDITOR_SKIP_UFW_CHECK=no
     current=$(ssh_effective_value "$effective" "${directive,,}")
     printf '\n%s\n' "$(ui proposed_change)"
     ssh_editor_print_setting "$(ui editor_preview_file)" "$target_config"
@@ -3189,8 +3202,31 @@ ssh_editor_interactive() {
     if [[ "$(_ssh_config_file_fingerprint "$target_config")" != "$before" ]]; then
         error "$(ui editor_config_changed)"; pause_menu; return
     fi
+    if [[ "$directive" == Port ]]; then
+        if ! command -v ufw >/dev/null 2>&1; then
+            error "$(ui editor_ufw_missing)"
+            pause_menu
+            return
+        fi
+        if ! ssh_config_editor_ufw_ensure_port "$value"; then
+            if [[ "$SSH_EDITOR_UFW_RULE_ADDED" == yes ]]; then
+                warning "$(ui editor_ufw_rule_retained)"
+            fi
+            error "$(ui editor_ufw_add_failed)"
+            pause_menu
+            return
+        fi
+        if [[ "$SSH_EDITOR_UFW_RULE_ADDED" == yes ]]; then
+            info "$(ui editor_ufw_rule_added)"
+        else
+            info "$(ui editor_ufw_rule_exists)"
+        fi
+    fi
     if ! ssh_config_editor_apply_transaction "$target_config" "$directive" "$value" \
         ssh_config_editor_pending_validator "$before" ssh_config_editor_stage_in_place "$directive" "$value" "$config" "$config" "$SSH_EDITOR_TREE_FINGERPRINT"; then
+        if [[ "$directive" == Port && "$SSH_EDITOR_UFW_RULE_ADDED" == yes ]]; then
+            warning "$(ui editor_ufw_rule_retained)"
+        fi
         error "$(ui editor_transaction_failed)"
         pause_menu; return
     fi
