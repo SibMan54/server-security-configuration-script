@@ -1250,7 +1250,8 @@ Port 2222
 HostKey $openssh_root/host_ed25519
 OPENSSH_PORT
     assert_true "port change allowed with inactive socket and firewall confirmation" run_ssh_guard "$guard_bin:$PATH" "$port_candidate" Port 2222 no no yes sshd
-    assert_false "port change blocked when ssh.socket is active" env SSH_TEST_SOCKET_ACTIVE=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
+    assert_true "port change allowed with supported socket activation" env SSH_EDITOR_APPLY_SOCKET_MODE=active SSH_EDITOR_SOCKET_PORT_SUPPORTED=yes SSH_TEST_SOCKET_ACTIVE=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
+    assert_false "port change blocked when socket generator/KillMode support is not confirmed" env SSH_EDITOR_APPLY_SOCKET_MODE=active SSH_EDITOR_SOCKET_PORT_SUPPORTED=no SSH_TEST_SOCKET_ACTIVE=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
     assert_false "port change blocked when active UFW lacks allow rule" env SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=22/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
     assert_true "port change allowed when active UFW allows target TCP port" env SSH_TEST_SOCKET_ACTIVE=no SSH_TEST_UFW_ACTIVE=yes SSH_TEST_UFW_RULE=2222/tcp PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no no sshd
     assert_false "port change rejects socket-state probe errors" env SSH_TEST_SYSTEMCTL_ERROR=yes SSH_TEST_UFW_ACTIVE=no PATH="$guard_bin:$PATH" bash -c 'source "$1"; shift; ssh_config_editor_safety_guard "$@"' _ "$SCRIPT" "$port_candidate" Port 2222 no no yes sshd
@@ -1742,6 +1743,40 @@ SSH_TEST_SOCKET_NEED_DAEMON_RELOAD=yes SSH_RELOAD_MODE_LOG="$reload_mode_log" ss
 assert_contains "socket daemon-reload runs when its generated unit is stale" "daemon-reload " "$reload_mode_log"
 assert_contains "socket action runs after socket daemon-reload" "try-reload-or-restart ssh" "$reload_mode_log"
 
+# Socket-mode Port changes: require the packaged generator and KillMode=process.
+socket_port_test_root="$TEST_ROOT/socket-port"
+mkdir -p "$socket_port_test_root/bin"
+socket_generator_test="$socket_port_test_root/sshd-socket-generator"
+: > "$socket_generator_test"
+chmod 700 "$socket_generator_test"
+cat > "$socket_port_test_root/bin/systemctl" <<'SOCKET_PORT_SYSTEMCTL'
+#!/usr/bin/env bash
+case "$1" in
+    show)
+        [[ "${3:-}" == KillMode ]] || exit 1
+        printf '%s\n' "${SSH_TEST_SOCKET_KILL_MODE:-process}"
+        ;;
+    daemon-reload|restart)
+        printf '%s %s\n' "$1" "${2:-}" >> "$SSH_TEST_SOCKET_LOG"
+        ;;
+    is-active)
+        [[ "${2:-}" == --quiet && "${3:-}" == ssh.socket ]]
+        ;;
+    *) exit 1 ;;
+esac
+SOCKET_PORT_SYSTEMCTL
+cat > "$socket_port_test_root/bin/ss" <<'SOCKET_PORT_SS'
+#!/usr/bin/env bash
+printf 'LISTEN 0 128 0.0.0.0:%s 0.0.0.0:*\n' "$SSH_TEST_SOCKET_LISTEN_PORT"
+SOCKET_PORT_SS
+chmod 700 "$socket_port_test_root/bin/systemctl" "$socket_port_test_root/bin/ss"
+socket_port_log="$socket_port_test_root/systemctl.log"
+SSH_TEST_SOCKET_KILL_MODE=process assert_true "socket port support accepts Ubuntu generator and KillMode=process" ssh_config_editor_socket_port_supported "$socket_port_test_root/bin/systemctl" ssh "$socket_generator_test"
+SSH_TEST_SOCKET_KILL_MODE=control-group assert_false "socket port support rejects KillMode=control-group" ssh_config_editor_socket_port_supported "$socket_port_test_root/bin/systemctl" ssh "$socket_generator_test"
+SSH_TEST_SOCKET_KILL_MODE=process SSH_TEST_SOCKET_LOG="$socket_port_log" SSH_TEST_SOCKET_LISTEN_PORT=2224 PATH="$socket_port_test_root/bin:$PATH" assert_true "socket port apply reloads generator, restarts socket and confirms listener" ssh_config_editor_socket_apply_port 2224 ssh "$socket_port_test_root/bin/systemctl" "$socket_generator_test"
+assert_contains "socket port apply performs systemd daemon-reload" "daemon-reload" "$socket_port_log"
+assert_contains "socket port apply restarts only ssh.socket" "restart ssh.socket" "$socket_port_log"
+assert_not_contains "socket port apply does not explicitly restart ssh.service" "restart ssh.service" "$socket_port_log"
 # UTF-8 table regression: Russian labels stay complete and long result text wraps, not truncates.
 LANGUAGE=ru
 AUDIT_ROWS=("INFO|TCP listening endpoints|198.51.100.1:8080, 198.51.100.2:9090, all monitored TCP endpoints are displayed")
