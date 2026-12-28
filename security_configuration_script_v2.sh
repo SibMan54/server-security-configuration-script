@@ -560,7 +560,7 @@ separator(){ printf '%b\n' "$GRAY───────────────�
 section_frame() {
     local title="$1" inner_width=56 border="" framed_title=""
     printf -v border '%*s' "$inner_width" ''
-    border="\${border// /─}"
+    border="${border// /─}"
     framed_title="  $title"
 
     printf '%b  ┌%s┐%b\n' "$GRAY" "$border" "$NC"

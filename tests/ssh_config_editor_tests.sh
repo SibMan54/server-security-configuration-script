@@ -2438,6 +2438,7 @@ export UFW_PORT_STATUS=active
 network_heading="$TEST_ROOT/network-heading.txt"
 section_frame "$(ui firewall_network_info)" > "$network_heading"
 assert_contains "section heading has a framed top border" "┌" "$network_heading"
+assert_contains "section heading top border is drawn with horizontal lines" "┌─────" "$network_heading"
 assert_contains "section heading is indented inside the frame" "  СЕТЕВЫЕ ПАРАМЕТРЫ" "$network_heading"
 assert_contains "section heading has a framed bottom border" "└" "$network_heading"
 
