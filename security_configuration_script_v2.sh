@@ -3459,6 +3459,7 @@ ufw_icmp_stage_candidate() {
                     next
                 }
                 if (desired == "enabled" && code == 2) {
+                    sub(/^#[[:space:]]*/, "", normalized)
                     print normalized
                     changed++
                     next
@@ -3489,9 +3490,9 @@ ufw_icmp_prepare_backup_dir() {
     [[ "$(stat -c '%a' -- "$backup_dir" 2>/dev/null)" == "700" ]]
 }
 
-ufw_icmp_apply_state() {
+ufw_icmp_apply_state_locked() {
     local desired="$1" file="$2" backup_dir="$3"
-    local current="" status="" config_dir="" lock_file="" lock_fd=""
+    local current="" status="" config_dir=""
     local timestamp="" backup="" sequence=0 tmp="" content="" before_fingerprint="" after_fingerprint=""
     local restore_tmp=""
     UFW_ICMP_CHANGED=no
@@ -3503,13 +3504,7 @@ ufw_icmp_apply_state() {
     [[ -f "$file" && ! -L "$file" && -r "$file" && -w "$file" ]] || return 1
     config_dir=$(dirname -- "$file") || return 1
     [[ -d "$config_dir" && ! -L "$config_dir" ]] || return 1
-    command -v flock >/dev/null 2>&1 || return 1
     command -v "$UFW_BIN" >/dev/null 2>&1 || return 1
-
-    lock_file="$file.lock"
-    [[ ! -L "$lock_file" ]] || return 1
-    exec {lock_fd}>>"$lock_file" || return 1
-    flock -n "$lock_fd" || return 1
 
     current=$(ufw_icmp_rule_state "$file") || return 2
     [[ "$current" != "$desired" ]] || return 0
@@ -3591,6 +3586,28 @@ ufw_icmp_apply_state() {
 
     UFW_ICMP_CHANGED=yes
     return 0
+}
+
+ufw_icmp_apply_state() {
+    local file="$2" lock_file="" lock_fd="" rc=0
+    [[ -n "$file" && -f "$file" && ! -L "$file" ]] || return 1
+    lock_file="$file.lock"
+    [[ ! -L "$lock_file" ]] || return 1
+    command -v flock >/dev/null 2>&1 || return 1
+    exec {lock_fd}>>"$lock_file" || return 1
+    if ! flock -n "$lock_fd"; then
+        exec {lock_fd}>&-
+        return 1
+    fi
+
+    if ufw_icmp_apply_state_locked "$@"; then
+        rc=0
+    else
+        rc=$?
+    fi
+    flock -u "$lock_fd" || true
+    exec {lock_fd}>&-
+    return "$rc"
 }
 
 firewall_apply_icmp_interactive() {
