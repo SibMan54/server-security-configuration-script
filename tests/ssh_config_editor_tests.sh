@@ -2467,7 +2467,7 @@ assert_not_contains "network audit omits a separate loopback interface row" "Ð˜Ð
 assert_not_contains "network audit omits unknown placeholders for present addresses" "UNKNOWN" "$network_output"
 assert_contains "Firewall screen invokes shared audit renderer" "audit_print" "$SCRIPT"
 
-assert_true "enabled ping state offers a disable action" grep -Fq 'menu_item 3 firewall_disable_ping' "$SCRIPT"assert_true "enabled ping state offers a disable action" grep -Fq 'menu_item 3 firewall_disable_ping' "$SCRIPT"
+assert_true "enabled ping state offers a disable action" grep -Fq 'menu_item 3 firewall_disable_ping' "$SCRIPT"
 assert_true "disabled ping state offers an enable action" grep -Fq 'menu_item 3 firewall_enable_ping' "$SCRIPT"
 
 assert_true "main menu third option opens Firewall" grep -Fq '3) firewall_settings_menu ;;' "$SCRIPT"

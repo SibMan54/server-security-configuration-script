@@ -3979,7 +3979,7 @@ firewall_audit_ufw() {
             return
         }
         while IFS= read -r line; do
-            [[ "$line" == ufw\\ * ]] || continue
+            [[ "$line" == "ufw "* ]] || continue
             rule_count=$((rule_count + 1))
             audit_add INFO "$(ui firewall_audit_saved_rule) #$rule_count" "$line"
         done <<< "$added_output"
