@@ -2344,6 +2344,32 @@ case "$1" in
         ;;
 esac
 UFW_PORT_TEST_STUB
+cat > "$ufw_port_test_root/bin/hostnamectl" <<'HOSTNAME_TEST_STUB'
+#!/usr/bin/env bash
+[[ "$1" == --static ]] || exit 2
+printf 'test-vps\n'
+HOSTNAME_TEST_STUB
+cat > "$ufw_port_test_root/bin/ip" <<'IP_TEST_STUB'
+#!/usr/bin/env bash
+case "$*" in
+    "-o -4 addr show up scope global") printf '2: eth0 inet 192.0.2.10/24 brd 192.0.2.255 scope global eth0\n' ;;
+    "-o -6 addr show up scope global") printf '2: eth0 inet6 2001:db8::10/64 scope global\n' ;;
+    "-4 route show default") printf 'default via 192.0.2.1 dev eth0 proto static\n' ;;
+    "-6 route show default") : ;;
+    *) exit 2 ;;
+esac
+IP_TEST_STUB
+cat > "$ufw_port_test_root/bin/resolvectl" <<'RESOLVECTL_TEST_STUB'
+#!/usr/bin/env bash
+[[ "$1" == dns ]] || exit 2
+printf 'Global: 1.1.1.1#one.one.one.one 1.0.0.1#one.one.one.one 8.8.8.8#dns.google\n'
+printf 'Link 2 (eth0): 8.8.8.8\n'
+RESOLVECTL_TEST_STUB
+cat > "$ufw_port_test_root/bin/ss" <<'SS_TEST_STUB'
+#!/usr/bin/env bash
+printf 'tcp LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("nginx",pid=123,fd=4))\n'
+printf 'udp UNCONN 0 0 *:443 *:* users:(("xray",pid=456,fd=7))\n'
+SS_TEST_STUB
 cat > "$ufw_port_test_root/bin/sshd" <<'SSHD_PORT_TEST_STUB'
 #!/usr/bin/env bash
 [[ "$1" == -T ]] || exit 2
@@ -2397,9 +2423,32 @@ assert_true "firewall display requests numbered status exactly once" test "$(wc 
 assert_contains "firewall display includes numbered rules" "[ 1]" "$ufw_rules_output"
 assert_not_contains "firewall display omits the duplicate verbose status" "Logging:" "$ufw_rules_output"
 
+printf 'ufw allow 8443/udp\n' >> "$ufw_port_rules"
+export UFW_PORT_STATUS=inactive
+: > "$ufw_port_status_log"
+firewall_print_ufw_rules > "$ufw_rules_output"
+assert_true "inactive firewall display requests numbered status once" test "$(wc -l < "$ufw_port_status_log")" -eq 1
+assert_contains "inactive firewall display shows saved TCP rules" "ufw allow 443/tcp" "$ufw_rules_output"
+assert_contains "inactive firewall display shows saved UDP rules" "ufw allow 8443/udp" "$ufw_rules_output"
+assert_contains "inactive firewall display warns that rules are not active" "UFW is inactive" "$ufw_rules_output"
+export UFW_PORT_STATUS=active
+
+network_output="$TEST_ROOT/network-overview.txt"
+firewall_print_network_overview > "$network_output"
+assert_contains "network overview displays global IPv4 address" "IPv4: 192.0.2.10/24" "$network_output"
+assert_contains "network overview displays global IPv6 address" "IPv6: 2001:db8::10/64" "$network_output"
+assert_contains "network overview displays a concise gateway" "192.0.2.1 (eth0)" "$network_output"
+assert_not_contains "network overview omits routing protocol metadata" "proto static" "$network_output"
+assert_contains "network overview deduplicates and cleans DNS addresses" "1.1.1.1, 1.0.0.1, 8.8.8.8" "$network_output"
+assert_not_contains "network overview omits DNS provider annotations" "#dns.google" "$network_output"
+assert_contains "listener output retains useful process names" "nginx" "$network_output"
+assert_not_contains "listener output omits process identifiers" "pid=" "$network_output"
+assert_not_contains "network overview omits the loopback interface" "lo " "$network_output"
+assert_not_contains "network overview omits link-local interface state" "UNKNOWN" "$network_output"
+
 assert_true "enabled ping state offers a disable action" grep -Fq 'menu_item 3 firewall_disable_ping' "$SCRIPT"
 assert_true "disabled ping state offers an enable action" grep -Fq 'menu_item 3 firewall_enable_ping' "$SCRIPT"
-assert_true "network overview separates DNS and listening ports" awk '/^firewall_print_network_overview\(\)/ { in_fn=1 } in_fn && /separator/ { sep=NR } in_fn && /firewall_listeners/ { listeners=NR } in_fn && /^}/ { in_fn=0 } END { exit !(sep && listeners && sep < listeners) }' "$SCRIPT"
+assert_false "network overview no longer inserts a horizontal divider" awk '/^firewall_print_network_overview\(\)/ { in_fn=1 } in_fn && /separator/ { found=1 } in_fn && /^}/ { in_fn=0 } END { exit found ? 0 : 1 }' "$SCRIPT"
 
 assert_true "main menu third option opens Firewall" grep -Fq '3) firewall_settings_menu ;;' "$SCRIPT"
 assert_false "main menu no longer offers runtime language switching" grep -Fq '3) select_language ;;' "$SCRIPT"

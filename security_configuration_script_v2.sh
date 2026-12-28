@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.16
+# Version: 2.0.0-dev.17
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.16"
+SCRIPT_VERSION="2.0.0-dev.17"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -77,13 +77,15 @@ ui() {
         en:firewall_no_change_needed) printf 'The selected state is already configured. No changes were made.' ;;
 
         ru:firewall_network_info) printf 'СЕТЕВЫЕ ПАРАМЕТРЫ' ;;
-        ru:firewall_hostname) printf 'Имя сервера' ;;
-        ru:firewall_addresses) printf 'Активные интерфейсы и IP-адреса' ;;
+        ru:firewall_hostname) printf 'Сервер' ;;
+        ru:firewall_addresses) printf 'IP-адреса интерфейсов' ;;
         ru:firewall_route4) printf 'Маршрут IPv4 по умолчанию' ;;
         ru:firewall_route6) printf 'Маршрут IPv6 по умолчанию' ;;
         ru:firewall_dns) printf 'DNS-серверы' ;;
         ru:firewall_listeners) printf 'Локальные слушающие порты (TCP/UDP)' ;;
         ru:firewall_rules_title) printf 'ПРАВИЛА UFW' ;;
+        ru:firewall_saved_rules) printf 'СОХРАНЁННЫЕ ПРАВИЛА (UFW ВЫКЛЮЧЕН)' ;;
+        ru:firewall_saved_rules_empty) printf 'Сохранённых пользовательских правил нет.' ;;
         ru:firewall_add_port) printf 'Добавить разрешённый порт' ;;
         ru:firewall_remove_port) printf 'Удалить разрешённый порт' ;;
         ru:firewall_port_prompt) printf 'Введите номер порта (1–65535)' ;;
@@ -114,6 +116,8 @@ ui() {
         en:firewall_dns) printf 'DNS servers' ;;
         en:firewall_listeners) printf 'Local listening ports (TCP/UDP)' ;;
         en:firewall_rules_title) printf 'UFW RULES' ;;
+        en:firewall_saved_rules) printf 'SAVED RULES (UFW DISABLED)' ;;
+        en:firewall_saved_rules_empty) printf 'No saved user rules.' ;;
         en:firewall_add_port) printf 'Add an allowed port' ;;
         en:firewall_remove_port) printf 'Remove an allowed port' ;;
         en:firewall_port_prompt) printf 'Enter a port number (1–65535)' ;;
@@ -3719,42 +3723,126 @@ firewall_remove_port_interactive() {
 }
 
 firewall_print_network_overview() {
-    local host="" addresses="" route4="" route6="" dns="" listeners=""
+    local host="" addresses="" route4_raw="" route6_raw="" route4="" route6=""
+    local dns_raw="" dns="" listeners=""
+
     printf '%s\n' "$(ui firewall_network_info)"
     host=$(hostnamectl --static 2>/dev/null || hostname 2>/dev/null || true)
     [[ -n "$host" ]] || host=unknown
     info "$(ui firewall_hostname): $host"
 
     if command -v ip >/dev/null 2>&1; then
-        addresses=$(ip -brief address show up 2>/dev/null | sed -n '1,10p')
+        addresses=$(
+            {
+                ip -o -4 addr show up scope global 2>/dev/null || true
+                ip -o -6 addr show up scope global 2>/dev/null || true
+            } | awk '
+                {
+                    device=$2
+                    address=$4
+                    family=($3 == "inet" ? "IPv4" : "IPv6")
+                    if (!(device in seen)) {
+                        order[++count]=device
+                        seen[device]=1
+                    }
+                    if (family == "IPv4") {
+                        ipv4[device]=(ipv4[device] == "" ? address : ipv4[device] ", " address)
+                    } else {
+                        ipv6[device]=(ipv6[device] == "" ? address : ipv6[device] ", " address)
+                    }
+                }
+                END {
+                    for (i=1; i<=count; i++) {
+                        device=order[i]
+                        printf "  %-8s", device
+                        if (ipv4[device] != "") printf "IPv4: %s  ", ipv4[device]
+                        if (ipv6[device] != "") printf "IPv6: %s", ipv6[device]
+                        printf "\n"
+                    }
+                }
+            '
+        )
         info "$(ui firewall_addresses):"
         [[ -n "$addresses" ]] || addresses="$(ui effective_unknown)"
         printf '%s\n' "$addresses"
-        route4=$(ip -4 route show default 2>/dev/null | head -n1 || true)
-        route6=$(ip -6 route show default 2>/dev/null | head -n1 || true)
-        [[ -n "$route4" ]] || route4="$(ui effective_unknown)"
-        [[ -n "$route6" ]] || route6="$(ui effective_unknown)"
-        info "$(ui firewall_route4): $route4"
-        info "$(ui firewall_route6): $route6"
+
+        route4_raw=$(ip -4 route show default 2>/dev/null | head -n1 || true)
+        route6_raw=$(ip -6 route show default 2>/dev/null | head -n1 || true)
+        if [[ -n "$route4_raw" ]]; then
+            route4=$(awk '{
+                gateway=""; device=""
+                for (i=1; i<=NF; i++) {
+                    if ($i == "via" && i < NF) gateway=$(i+1)
+                    if ($i == "dev" && i < NF) device=$(i+1)
+                }
+                if (gateway != "") printf "via %s", gateway
+                if (device != "") {
+                    if (gateway != "") printf " (%s)", device
+                    else printf "dev %s", device
+                }
+            }' <<< "$route4_raw")
+            [[ -n "$route4" ]] && info "$(ui firewall_route4): $route4"
+        fi
+        if [[ -n "$route6_raw" ]]; then
+            route6=$(awk '{
+                gateway=""; device=""
+                for (i=1; i<=NF; i++) {
+                    if ($i == "via" && i < NF) gateway=$(i+1)
+                    if ($i == "dev" && i < NF) device=$(i+1)
+                }
+                if (gateway != "") printf "via %s", gateway
+                if (device != "") {
+                    if (gateway != "") printf " (%s)", device
+                    else printf "dev %s", device
+                }
+            }' <<< "$route6_raw")
+            [[ -n "$route6" ]] && info "$(ui firewall_route6): $route6"
+        fi
     else
         warning "$(ui firewall_no_network_tools)"
     fi
 
     if command -v resolvectl >/dev/null 2>&1; then
-        dns=$(resolvectl dns 2>/dev/null | sed -n '1,5p' || true)
+        dns_raw=$(resolvectl dns 2>/dev/null || true)
+        dns=$(awk '
+            {
+                line=$0
+                sub(/^[^:]*:[[:space:]]*/, "", line)
+                count=split(line, servers, /[[:space:]]+/)
+                for (i=1; i<=count; i++) {
+                    sub(/#.*/, "", servers[i])
+                    if (servers[i] != "" && !seen[servers[i]]++) {
+                        result=(result == "" ? servers[i] : result ", " servers[i])
+                    }
+                }
+            }
+            END { print result }
+        ' <<< "$dns_raw")
     fi
     if [[ -z "$dns" && -r /etc/resolv.conf ]]; then
-        dns=$(awk '$1 == "nameserver" {print}' /etc/resolv.conf)
+        dns=$(awk '
+            $1 == "nameserver" && $2 != "" && !seen[$2]++ {
+                result=(result == "" ? $2 : result ", " $2)
+            }
+            END { print result }
+        ' /etc/resolv.conf)
     fi
     [[ -n "$dns" ]] || dns="$(ui effective_unknown)"
-    info "$(ui firewall_dns):"
-    printf '%s\n' "$dns"
-    printf '\n'
-    separator
-    printf '\n'
+    info "$(ui firewall_dns): $dns"
 
     if command -v ss >/dev/null 2>&1; then
-        listeners=$(ss -H -lntup 2>/dev/null | awk '{print $1, $5, $7}' | sed -n '1,12p')
+        listeners=$(ss -H -lntup 2>/dev/null | awk '
+            {
+                protocol=toupper($1)
+                address=$5
+                process=$7
+                sub(/^.*users:\\(\\(/, "", process)
+                sub(/,.*/, "", process)
+                gsub(/"/, "", process)
+                if (process == "") process="-"
+                printf "  %-4s %-25s %s\n", protocol, address, process
+            }
+        ' | sed -n '1,12p')
     fi
     info "$(ui firewall_listeners):"
     if [[ -n "$listeners" ]]; then printf '%s\n' "$listeners"
@@ -3762,13 +3850,13 @@ firewall_print_network_overview() {
 }
 
 firewall_print_ufw_rules() {
-    local status_output="" status=""
+    local status_output="" status="" added_output="" saved_rules=""
     if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
         warning "$(ui firewall_not_installed)"
         return
     fi
 
-    # One status request is enough; numbered output includes the state and rules.
+    # One status request is enough; numbered output includes the state and active rules.
     status_output=$("$UFW_BIN" status numbered 2>/dev/null) || {
         warning "$(ui firewall_port_operation_failed)"
         return
@@ -3776,11 +3864,25 @@ firewall_print_ufw_rules() {
     status=$(printf '%s\n' "$status_output" | head -n1)
     info "$(ui firewall_ufw_status): $status"
     printf '\n%s\n' "$(ui firewall_rules_title)"
-    printf '%s\n' "$status_output"
 
-    if [[ "$status" == "Status: inactive" ]]; then
+    if [[ "$status" == "Status: active" ]]; then
+        printf '%s\n' "$status_output"
+    elif [[ "$status" == "Status: inactive" ]]; then
+        added_output=$("$UFW_BIN" show added 2>/dev/null) || {
+            warning "$(ui firewall_port_operation_failed)"
+            warning "$(ui firewall_inactive_rules_notice)"
+            return
+        }
+        saved_rules=$(awk 'tolower($1) == "ufw" { print "  " $0 }' <<< "$added_output")
+        printf '\n%s\n' "$(ui firewall_saved_rules)"
+        if [[ -n "$saved_rules" ]]; then
+            printf '%s\n' "$saved_rules"
+        else
+            info "$(ui firewall_saved_rules_empty)"
+        fi
         warning "$(ui firewall_inactive_rules_notice)"
-    elif [[ "$status" != "Status: active" ]]; then
+    else
+        printf '%s\n' "$status_output"
         warning "$(ui firewall_port_operation_failed)"
     fi
 }
