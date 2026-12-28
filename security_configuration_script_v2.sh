@@ -6,7 +6,7 @@
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.12"
+SCRIPT_VERSION="2.0.0-dev.13"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 
@@ -2396,14 +2396,27 @@ ssh_config_editor_ufw_rule_present() {
     if grep -Eq '^Status:[[:space:]]*active$' <<< "$status"; then
         awk -v port="$port" '
             {
-                if (tolower($1) != port "/tcp") next
-                if (toupper($2) == "ALLOW" && toupper($3) == "IN" && tolower($4) == "anywhere") found=1
+                target=tolower($1)
+                if (target != port "/tcp" && target != port) next
+                if (toupper($2) != "ALLOW") next
+                direction=toupper($3)
+                if (direction == "OUT" || direction == "FWD") next
+                if (direction == "IN") source=tolower($4)
+                else source=tolower($3)
+                if (source == "anywhere" || source == "any" ||
+                    source == "0.0.0.0/0" || source == "::/0") found=1
             }
             END { exit(found ? 0 : 1) }
         ' <<< "$status"
     elif grep -Eq '^Status:[[:space:]]*inactive$' <<< "$status"; then
         added=$(ufw show added 2>/dev/null) || return 2
-        awk -v rule="${port}/tcp" '$1 == "ufw" && $2 == "allow" && tolower($3) == tolower(rule) { found=1 } END { exit(found ? 0 : 1) }' <<< "$added"
+        awk -v port="$port" '
+            $1 != "ufw" || $2 != "allow" { next }
+            rule=tolower($3)
+            if (rule != port && rule != port "/tcp") next
+            if (NF == 3 || tolower($4) == "comment") found=1
+            END { exit(found ? 0 : 1) }
+        ' <<< "$added"
     else
         return 2
     fi
