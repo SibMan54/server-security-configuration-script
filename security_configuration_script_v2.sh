@@ -3625,9 +3625,11 @@ firewall_add_port_interactive() {
     if firewall_ufw_add_port "$FIREWALL_SELECTED_PORT" "$FIREWALL_SELECTED_PROTOCOL"; then
         if [[ "$FIREWALL_RULE_ALREADY_PRESENT" == yes ]]; then
             info "$(ui firewall_rule_exists)"
-        else
+        elif [[ "$FIREWALL_RULE_ADDED" == yes ]]; then
             success "$(ui firewall_rule_added)"
             [[ "$FIREWALL_UFW_INACTIVE" == yes ]] && warning "$(ui firewall_inactive_rules_notice)"
+        else
+            info "$(ui firewall_no_change_needed)"
         fi
     else
         rc=$?
@@ -3644,7 +3646,9 @@ firewall_remove_port_interactive() {
         return
     fi
     firewall_prompt_port_protocol || { pause_menu; return; }
-    if ! firewall_ufw_rule_present "$FIREWALL_SELECTED_PORT" "$FIREWALL_SELECTED_PROTOCOL"; then
+    if firewall_ufw_rule_present "$FIREWALL_SELECTED_PORT" "$FIREWALL_SELECTED_PROTOCOL"; then
+        :
+    else
         rc=$?
         if (( rc == 1 )); then info "$(ui firewall_rule_missing)"
         else error "$(ui firewall_port_operation_failed)"; fi
@@ -3659,8 +3663,12 @@ firewall_remove_port_interactive() {
     fi
 
     if firewall_ufw_delete_port "$FIREWALL_SELECTED_PORT" "$FIREWALL_SELECTED_PROTOCOL"; then
-        success "$(ui firewall_rule_removed)"
-        [[ "$FIREWALL_UFW_INACTIVE" == yes ]] && warning "$(ui firewall_inactive_rules_notice)"
+        if [[ "$FIREWALL_RULE_REMOVED" == yes ]]; then
+            success "$(ui firewall_rule_removed)"
+            [[ "$FIREWALL_UFW_INACTIVE" == yes ]] && warning "$(ui firewall_inactive_rules_notice)"
+        else
+            warning "$(ui firewall_port_still_present)"
+        fi
     else
         rc=$?
         case "$rc" in
