@@ -3836,7 +3836,7 @@ firewall_print_network_overview() {
                 protocol=toupper($1)
                 address=$5
                 process=$7
-                sub(/^.*users:\\(\\(/, "", process)
+                sub(/^.*users:\(\(/, "", process)
                 sub(/,.*/, "", process)
                 gsub(/"/, "", process)
                 if (process == "") process="-"

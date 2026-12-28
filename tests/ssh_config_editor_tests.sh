@@ -2430,7 +2430,7 @@ firewall_print_ufw_rules > "$ufw_rules_output"
 assert_true "inactive firewall display requests numbered status once" test "$(wc -l < "$ufw_port_status_log")" -eq 1
 assert_contains "inactive firewall display shows saved TCP rules" "ufw allow 443/tcp" "$ufw_rules_output"
 assert_contains "inactive firewall display shows saved UDP rules" "ufw allow 8443/udp" "$ufw_rules_output"
-assert_contains "inactive firewall display warns that rules are not active" "UFW is inactive" "$ufw_rules_output"
+assert_contains "inactive firewall display warns that rules are not active" "$(ui firewall_inactive_rules_notice)" "$ufw_rules_output"
 export UFW_PORT_STATUS=active
 
 network_output="$TEST_ROOT/network-overview.txt"
