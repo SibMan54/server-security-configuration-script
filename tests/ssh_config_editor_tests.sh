@@ -2287,5 +2287,94 @@ assert_true "rollback reload success is reported" test "$UFW_ICMP_ROLLBACK_RELOA
 assert_true "failed apply retains its recovery backup" test -f "$UFW_ICMP_BACKUP_PATH"
 export UFW_TEST_RELOAD_FAIL=no
 
+
+# Interactive Firewall module: port validation, UFW rules, and SSH safety.
+assert_true "port validator accepts port 1" firewall_valid_port 1
+assert_true "port validator accepts port 65535" firewall_valid_port 65535
+assert_true "port validator accepts leading zeroes" firewall_valid_port 0080
+assert_false "port validator rejects zero" firewall_valid_port 0
+assert_false "port validator rejects 65536" firewall_valid_port 65536
+assert_false "port validator rejects non-numeric input" firewall_valid_port '22/tcp'
+
+assert_true "SSH port parser reads multiple effective Port directives" \
+    test "$(firewall_parse_ssh_ports $'port 22\nport 2225' '')" = $'22\n2225'
+assert_true "SSH socket parser uses actual Stream listeners" \
+    test "$(firewall_parse_ssh_ports $'port 22' $'[::]:2225 (Stream) 0.0.0.0:2200 (Stream)')" = $'2200\n2225'
+assert_status 2 "SSH socket parser rejects unrecognized listener data" \
+    firewall_parse_ssh_ports $'port 22' 'unknown listener'
+
+ufw_port_test_root="$TEST_ROOT/ufw-ports"
+mkdir -p "$ufw_port_test_root/bin"
+ufw_port_rules="$ufw_port_test_root/added.rules"
+: > "$ufw_port_rules"
+cat > "$ufw_port_test_root/bin/ufw" <<'UFW_PORT_TEST_STUB'
+#!/usr/bin/env bash
+case "$1" in
+    status)
+        printf 'Status: %s\n' "$UFW_PORT_STATUS"
+        ;;
+    show)
+        [[ "$2" == added ]] || exit 2
+        cat "$UFW_PORT_RULES"
+        ;;
+    allow)
+        printf 'ufw allow %s\n' "$2" >> "$UFW_PORT_RULES"
+        ;;
+    delete)
+        [[ "$2" == allow ]] || exit 2
+        grep -Fvx -- "ufw allow $3" "$UFW_PORT_RULES" > "$UFW_PORT_RULES.tmp" || true
+        mv -f -- "$UFW_PORT_RULES.tmp" "$UFW_PORT_RULES"
+        ;;
+    *)
+        exit 2
+        ;;
+esac
+UFW_PORT_TEST_STUB
+cat > "$ufw_port_test_root/bin/sshd" <<'SSHD_PORT_TEST_STUB'
+#!/usr/bin/env bash
+[[ "$1" == -T ]] || exit 2
+printf 'port %s\n' "$SSH_TEST_PORT"
+SSHD_PORT_TEST_STUB
+cat > "$ufw_port_test_root/bin/systemctl" <<'SYSTEMCTL_PORT_TEST_STUB'
+#!/usr/bin/env bash
+if [[ "$1" == is-active && "$2" == --quiet && "$3" == ssh.socket ]]; then
+    exit 1
+fi
+exit 2
+SYSTEMCTL_PORT_TEST_STUB
+chmod 700 "$ufw_port_test_root/bin/"*
+OLD_PATH="$PATH"
+PATH="$ufw_port_test_root/bin:$PATH"
+UFW_BIN="$ufw_port_test_root/bin/ufw"
+export UFW_PORT_RULES="$ufw_port_rules"
+export UFW_PORT_STATUS=active
+export SSH_TEST_PORT=2225
+export SSH_CONNECTION=""
+printf 'ufw allow 443/tcp\n' > "$ufw_port_rules"
+assert_true "UFW rule parser detects a global TCP allow rule" firewall_ufw_rule_present 443 tcp
+assert_false "UFW rule parser does not match the wrong protocol" firewall_ufw_rule_present 443 udp
+assert_true "UFW add operation reports an existing rule without duplicating it" firewall_ufw_add_port 443 tcp
+assert_true "existing allow rule is marked as already present" test "$FIREWALL_RULE_ALREADY_PRESENT" = yes
+assert_true "UFW add operation creates a UDP allow rule" firewall_ufw_add_port 8443 udp
+assert_true "new UDP rule is present in UFW added rules" firewall_ufw_rule_present 8443 udp
+assert_true "new rule is marked as added" test "$FIREWALL_RULE_ADDED" = yes
+
+export UFW_PORT_STATUS=inactive
+assert_true "UFW add operation stores a rule while firewall is inactive" firewall_ufw_add_port 8444 tcp
+assert_true "inactive UFW state is reported to caller" test "$FIREWALL_UFW_INACTIVE" = yes
+
+export UFW_PORT_STATUS=active
+printf 'ufw allow 2225/tcp\n' >> "$ufw_port_rules"
+assert_status 4 "removing the effective SSH port is refused" firewall_ufw_delete_port 2225 tcp
+assert_true "SSH allow rule remains after protected deletion" firewall_ufw_rule_present 2225 tcp
+
+assert_true "non-SSH UDP port rule can be removed" firewall_ufw_delete_port 8443 udp
+assert_false "removed UDP rule is no longer present" firewall_ufw_rule_present 8443 udp
+assert_true "successful removal is reported" test "$FIREWALL_RULE_REMOVED" = yes
+assert_status 2 "non-existent allow rule cannot be removed" firewall_ufw_delete_port 65000 tcp
+
+assert_true "main menu third option opens Firewall" grep -Fq '3) firewall_settings_menu ;;' "$SCRIPT"
+assert_false "main menu no longer offers runtime language switching" grep -Fq '3) select_language ;;' "$SCRIPT"
+
 printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

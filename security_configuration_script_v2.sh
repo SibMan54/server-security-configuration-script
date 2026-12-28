@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.14
+# Version: 2.0.0-dev.15
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.14"
+SCRIPT_VERSION="2.0.0-dev.15"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -27,8 +27,7 @@ ui() {
         ru:main_title) printf 'ГЛАВНОЕ МЕНЮ' ;;
         ru:main_1) printf 'Обзор безопасности (только чтение)' ;;
         ru:main_2) printf 'SSH и управление доступом' ;;
-        ru:main_3) printf 'Изменить язык интерфейса' ;;
-        ru:main_4) printf 'Firewall и сетевые настройки' ;;
+        ru:main_3) printf 'Firewall и сетевые настройки' ;;
         ru:main_0) printf 'Выход' ;;
         ru:select_option) printf 'Выберите пункт' ;;
         ru:pause) printf 'Нажмите Enter для возврата в меню...' ;;
@@ -76,6 +75,67 @@ ui() {
         en:firewall_reload_skipped) printf 'UFW is inactive: the file was updated without reload. The change will take effect when UFW is enabled.' ;;
         en:firewall_backup_label) printf 'Backup' ;;
         en:firewall_no_change_needed) printf 'The selected state is already configured. No changes were made.' ;;
+
+        ru:firewall_network_info) printf 'СЕТЕВЫЕ ПАРАМЕТРЫ' ;;
+        ru:firewall_hostname) printf 'Имя сервера' ;;
+        ru:firewall_addresses) printf 'Активные интерфейсы и IP-адреса' ;;
+        ru:firewall_route4) printf 'Маршрут IPv4 по умолчанию' ;;
+        ru:firewall_route6) printf 'Маршрут IPv6 по умолчанию' ;;
+        ru:firewall_dns) printf 'DNS-серверы' ;;
+        ru:firewall_listeners) printf 'Локальные слушающие порты (TCP/UDP)' ;;
+        ru:firewall_rules_title) printf 'ПРАВИЛА UFW' ;;
+        ru:firewall_add_port) printf 'Добавить разрешённый порт' ;;
+        ru:firewall_remove_port) printf 'Удалить разрешённый порт' ;;
+        ru:firewall_port_prompt) printf 'Введите номер порта (1–65535)' ;;
+        ru:firewall_protocol_prompt) printf 'Протокол: 1 — TCP, 2 — UDP' ;;
+        ru:firewall_protocol_invalid) printf 'Выбран недопустимый протокол.' ;;
+        ru:firewall_port_invalid) printf 'Номер порта должен быть целым числом от 1 до 65535.' ;;
+        ru:firewall_confirm_add) printf 'Для открытия порта введите APPLY:' ;;
+        ru:firewall_confirm_remove) printf 'Для удаления правила введите DELETE:' ;;
+        ru:firewall_port_public_warning) printf 'Правило откроет порт для любых источников. При необходимости дополнительно ограничьте доступ в firewall провайдера.' ;;
+        ru:firewall_rule_exists) printf 'Глобальное разрешающее правило для этого порта уже существует.' ;;
+        ru:firewall_rule_missing) printf 'Глобальное разрешающее правило для указанного порта не найдено.' ;;
+        ru:firewall_rule_added) printf 'Разрешающее правило добавлено и проверено.' ;;
+        ru:firewall_rule_removed) printf 'Разрешающее правило удалено и проверено.' ;;
+        ru:firewall_port_operation_failed) printf 'Операция с правилом UFW завершилась ошибкой. Проверьте текущие правила.' ;;
+        ru:firewall_port_still_present) printf 'После удаления правило всё ещё обнаруживается. Проверьте список правил UFW.' ;;
+        ru:firewall_inactive_rules_notice) printf 'UFW неактивен: правила сохранены, но входящий трафик ими пока не фильтруется.' ;;
+        ru:firewall_ssh_protected) printf 'Удаление отменено: этот TCP-порт используется SSH. Чтобы не потерять доступ, правило оставлено.' ;;
+        ru:firewall_ssh_detection_failed) printf 'Не удалось надёжно определить текущий SSH-порт. Удаление TCP-правила заблокировано.' ;;
+        ru:firewall_toggle_ping) printf 'Переключить ответы на ping (IPv4)' ;;
+        ru:firewall_no_network_tools) printf 'Команда ip не найдена; сетевые адреса и маршруты недоступны.' ;;
+        ru:firewall_no_listeners) printf 'Слушающие порты не обнаружены или команда ss недоступна.' ;;
+        ru:firewall_not_installed) printf 'UFW не установлен. Управление правилами недоступно.' ;;
+        en:firewall_network_info) printf 'NETWORK PARAMETERS' ;;
+        en:firewall_hostname) printf 'Hostname' ;;
+        en:firewall_addresses) printf 'Active interfaces and IP addresses' ;;
+        en:firewall_route4) printf 'IPv4 default route' ;;
+        en:firewall_route6) printf 'IPv6 default route' ;;
+        en:firewall_dns) printf 'DNS servers' ;;
+        en:firewall_listeners) printf 'Local listening ports (TCP/UDP)' ;;
+        en:firewall_rules_title) printf 'UFW RULES' ;;
+        en:firewall_add_port) printf 'Add an allowed port' ;;
+        en:firewall_remove_port) printf 'Remove an allowed port' ;;
+        en:firewall_port_prompt) printf 'Enter a port number (1–65535)' ;;
+        en:firewall_protocol_prompt) printf 'Protocol: 1 — TCP, 2 — UDP' ;;
+        en:firewall_protocol_invalid) printf 'Invalid protocol selection.' ;;
+        en:firewall_port_invalid) printf 'Port must be an integer from 1 to 65535.' ;;
+        en:firewall_confirm_add) printf 'Type APPLY to open the port:' ;;
+        en:firewall_confirm_remove) printf 'Type DELETE to remove the rule:' ;;
+        en:firewall_port_public_warning) printf 'This rule opens the port to any source. Restrict it separately in your provider firewall when needed.' ;;
+        en:firewall_rule_exists) printf 'A global allow rule for this port already exists.' ;;
+        en:firewall_rule_missing) printf 'No global allow rule was found for this port.' ;;
+        en:firewall_rule_added) printf 'Allow rule added and verified.' ;;
+        en:firewall_rule_removed) printf 'Allow rule removed and verified.' ;;
+        en:firewall_port_operation_failed) printf 'The UFW rule operation failed. Review the current firewall rules.' ;;
+        en:firewall_port_still_present) printf 'The rule is still present after deletion. Review the UFW rule list.' ;;
+        en:firewall_inactive_rules_notice) printf 'UFW is inactive: the rules are saved but are not filtering incoming traffic.' ;;
+        en:firewall_ssh_protected) printf 'Removal cancelled: this TCP port is used by SSH. The rule was retained to protect access.' ;;
+        en:firewall_ssh_detection_failed) printf 'The current SSH port could not be determined reliably. TCP rule removal is blocked.' ;;
+        en:firewall_toggle_ping) printf 'Toggle ping replies (IPv4)' ;;
+        en:firewall_no_network_tools) printf 'The ip command is unavailable; network addresses and routes cannot be shown.' ;;
+        en:firewall_no_listeners) printf 'No listening sockets found or the ss command is unavailable.' ;;
+        en:firewall_not_installed) printf 'UFW is not installed. Rule management is unavailable.' ;;
         ru:system_audit_title) printf 'ОБЩИЙ АУДИТ БЕЗОПАСНОСТИ' ;;
         ru:ssh_menu_title) printf 'SSH И УПРАВЛЕНИЕ ДОСТУПОМ' ;;
         ru:ssh_1) printf 'Обзор безопасности SSH' ;;
@@ -156,8 +216,7 @@ ui() {
         en:main_title) printf 'MAIN MENU' ;;
         en:main_1) printf 'Security overview (read-only)' ;;
         en:main_2) printf 'SSH and access management' ;;
-        en:main_3) printf 'Change interface language' ;;
-        en:main_4) printf 'Firewall and network settings' ;;
+        en:main_3) printf 'Firewall and network settings' ;;
         en:main_0) printf 'Exit' ;;
         en:select_option) printf 'Select an option' ;;
         en:pause) printf 'Press Enter to return to the menu...' ;;
@@ -3385,6 +3444,297 @@ ssh_configuration_menu() {
     done
 }
 
+
+firewall_valid_port() {
+    local port="$1"
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1
+    (( 10#$port >= 1 && 10#$port <= 65535 ))
+}
+
+firewall_ufw_rule_present() {
+    local port="$1" protocol="$2" added=""
+    firewall_valid_port "$port" || return 1
+    [[ "$protocol" == tcp || "$protocol" == udp ]] || return 1
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 2
+    added=$("$UFW_BIN" show added 2>/dev/null) || return 2
+    awk -v target="$port/$protocol" '
+        tolower($1) == "ufw" && tolower($2) == "allow" && tolower($3) == target {
+            if (NF == 3 || tolower($4) == "comment") found=1
+        }
+        END { exit(found ? 0 : 1) }
+    ' <<< "$added"
+}
+
+firewall_ufw_add_port() {
+    local port="$1" protocol="$2" status="" present_rc=0
+    FIREWALL_RULE_ADDED=no
+    FIREWALL_RULE_ALREADY_PRESENT=no
+    FIREWALL_UFW_INACTIVE=no
+    firewall_valid_port "$port" || return 1
+    [[ "$protocol" == tcp || "$protocol" == udp ]] || return 1
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 2
+    status=$("$UFW_BIN" status 2>/dev/null) || return 2
+    if grep -Fxq 'Status: inactive' <<< "$status"; then
+        FIREWALL_UFW_INACTIVE=yes
+    elif ! grep -Fxq 'Status: active' <<< "$status"; then
+        return 2
+    fi
+
+    if firewall_ufw_rule_present "$port" "$protocol"; then
+        FIREWALL_RULE_ALREADY_PRESENT=yes
+        return 0
+    else
+        present_rc=$?
+        (( present_rc == 1 )) || return 2
+    fi
+
+    "$UFW_BIN" allow "$port/$protocol" || return 3
+    firewall_ufw_rule_present "$port" "$protocol" || return 4
+    FIREWALL_RULE_ADDED=yes
+    return 0
+}
+
+firewall_parse_ssh_ports() {
+    local effective="$1" socket_listen="$2" ports="" port=""
+    if [[ -n "$socket_listen" ]]; then
+        ports=$(awk '
+            {
+                for (i=1; i<NF; i++) {
+                    if ($(i+1) == "(Stream)") {
+                        value=$i
+                        sub(/^.*:/, "", value)
+                        if (value ~ /^[0-9]+$/) print value
+                        else invalid=1
+                    }
+                }
+            }
+            END { if (invalid) exit 2 }
+        ' <<< "$socket_listen") || return 2
+    else
+        ports=$(awk '$1 == "port" && $2 ~ /^[0-9]+$/ {print $2}' <<< "$effective") || return 2
+    fi
+    ports=$(sort -nu <<< "$ports")
+    [[ -n "$ports" ]] || return 2
+    while IFS= read -r port; do
+        firewall_valid_port "$port" || return 2
+    done <<< "$ports"
+    printf '%s\n' "$ports"
+}
+
+firewall_is_ssh_port() {
+    local port="$1" effective="" listen="" ports="" connection="" connection_port=""
+    firewall_valid_port "$port" || return 2
+    command -v sshd >/dev/null 2>&1 || return 2
+    effective=$(sshd -T 2>/dev/null) || return 2
+
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet ssh.socket 2>/dev/null; then
+        listen=$(systemctl show -p Listen --value ssh.socket 2>/dev/null) || return 2
+        [[ -n "$listen" ]] || return 2
+        ports=$(firewall_parse_ssh_ports "$effective" "$listen") || return 2
+    else
+        ports=$(firewall_parse_ssh_ports "$effective" "") || return 2
+    fi
+
+    connection=$(printenv SSH_CONNECTION 2>/dev/null || true)
+    if [[ -n "$connection" ]]; then
+        connection_port=$(awk 'NF == 4 {print $4}' <<< "$connection")
+        if [[ -n "$connection_port" ]]; then
+            firewall_valid_port "$connection_port" || return 2
+            ports=$(printf '%s\n%s\n' "$ports" "$connection_port" | sort -nu)
+        fi
+    fi
+    grep -Fxq -- "$port" <<< "$ports"
+}
+
+firewall_ufw_delete_port() {
+    local port="$1" protocol="$2" status="" present_rc=0 ssh_rc=0
+    FIREWALL_RULE_REMOVED=no
+    FIREWALL_UFW_INACTIVE=no
+    firewall_valid_port "$port" || return 1
+    [[ "$protocol" == tcp || "$protocol" == udp ]] || return 1
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 2
+    status=$("$UFW_BIN" status 2>/dev/null) || return 2
+    if grep -Fxq 'Status: inactive' <<< "$status"; then
+        FIREWALL_UFW_INACTIVE=yes
+    elif ! grep -Fxq 'Status: active' <<< "$status"; then
+        return 2
+    fi
+
+    if firewall_ufw_rule_present "$port" "$protocol"; then
+        :
+    else
+        present_rc=$?
+        (( present_rc == 1 )) && return 2
+        return 3
+    fi
+
+    if [[ "$protocol" == tcp ]]; then
+        if firewall_is_ssh_port "$port"; then
+            return 4
+        else
+            ssh_rc=$?
+            (( ssh_rc == 1 )) || return 5
+        fi
+    fi
+
+    # Delete by rule specification to remove the matching generic rule
+    # for both address families rather than deleting only one numbered row.
+    "$UFW_BIN" delete allow "$port/$protocol" || return 6
+    if firewall_ufw_rule_present "$port" "$protocol"; then
+        return 7
+    else
+        present_rc=$?
+        (( present_rc == 1 )) || return 8
+    fi
+    FIREWALL_RULE_REMOVED=yes
+    return 0
+}
+
+firewall_prompt_port_protocol() {
+    local port="" protocol_choice=""
+    read -r -p "$(ui firewall_port_prompt): " port || return 1
+    if ! firewall_valid_port "$port"; then
+        error "$(ui firewall_port_invalid)"
+        return 1
+    fi
+    read -r -p "$(ui firewall_protocol_prompt): " protocol_choice || return 1
+    case "$protocol_choice" in
+        1) FIREWALL_SELECTED_PROTOCOL=tcp ;;
+        2) FIREWALL_SELECTED_PROTOCOL=udp ;;
+        *) error "$(ui firewall_protocol_invalid)"; return 1 ;;
+    esac
+    FIREWALL_SELECTED_PORT=$((10#$port))
+}
+
+firewall_add_port_interactive() {
+    local confirm="" rc=0
+    if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
+        warning "$(ui firewall_not_installed)"
+        pause_menu
+        return
+    fi
+    firewall_prompt_port_protocol || { pause_menu; return; }
+    info "$(ui firewall_port_public_warning)"
+    read -r -p "$(ui firewall_confirm_add) " confirm || { pause_menu; return; }
+    if [[ "$confirm" != APPLY ]]; then
+        info "$(ui no_changes)"
+        pause_menu
+        return
+    fi
+
+    if firewall_ufw_add_port "$FIREWALL_SELECTED_PORT" "$FIREWALL_SELECTED_PROTOCOL"; then
+        if [[ "$FIREWALL_RULE_ALREADY_PRESENT" == yes ]]; then
+            info "$(ui firewall_rule_exists)"
+        else
+            success "$(ui firewall_rule_added)"
+            [[ "$FIREWALL_UFW_INACTIVE" == yes ]] && warning "$(ui firewall_inactive_rules_notice)"
+        fi
+    else
+        rc=$?
+        error "$(ui firewall_port_operation_failed) (code $rc)"
+    fi
+    pause_menu
+}
+
+firewall_remove_port_interactive() {
+    local confirm="" rc=0
+    if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
+        warning "$(ui firewall_not_installed)"
+        pause_menu
+        return
+    fi
+    firewall_prompt_port_protocol || { pause_menu; return; }
+    if ! firewall_ufw_rule_present "$FIREWALL_SELECTED_PORT" "$FIREWALL_SELECTED_PROTOCOL"; then
+        rc=$?
+        if (( rc == 1 )); then info "$(ui firewall_rule_missing)"
+        else error "$(ui firewall_port_operation_failed)"; fi
+        pause_menu
+        return
+    fi
+    read -r -p "$(ui firewall_confirm_remove) " confirm || { pause_menu; return; }
+    if [[ "$confirm" != DELETE ]]; then
+        info "$(ui no_changes)"
+        pause_menu
+        return
+    fi
+
+    if firewall_ufw_delete_port "$FIREWALL_SELECTED_PORT" "$FIREWALL_SELECTED_PROTOCOL"; then
+        success "$(ui firewall_rule_removed)"
+        [[ "$FIREWALL_UFW_INACTIVE" == yes ]] && warning "$(ui firewall_inactive_rules_notice)"
+    else
+        rc=$?
+        case "$rc" in
+            2) info "$(ui firewall_rule_missing)" ;;
+            4) warning "$(ui firewall_ssh_protected)" ;;
+            5) warning "$(ui firewall_ssh_detection_failed)" ;;
+            7) warning "$(ui firewall_port_still_present)" ;;
+            *) error "$(ui firewall_port_operation_failed) (code $rc)" ;;
+        esac
+    fi
+    pause_menu
+}
+
+firewall_print_network_overview() {
+    local host="" addresses="" route4="" route6="" dns="" listeners=""
+    printf '%s\n' "$(ui firewall_network_info)"
+    host=$(hostnamectl --static 2>/dev/null || hostname 2>/dev/null || true)
+    [[ -n "$host" ]] || host=unknown
+    info "$(ui firewall_hostname): $host"
+
+    if command -v ip >/dev/null 2>&1; then
+        addresses=$(ip -brief address show up 2>/dev/null | sed -n '1,10p')
+        info "$(ui firewall_addresses):"
+        [[ -n "$addresses" ]] || addresses="$(ui effective_unknown)"
+        printf '%s\n' "$addresses"
+        route4=$(ip -4 route show default 2>/dev/null | head -n1 || true)
+        route6=$(ip -6 route show default 2>/dev/null | head -n1 || true)
+        [[ -n "$route4" ]] || route4="$(ui effective_unknown)"
+        [[ -n "$route6" ]] || route6="$(ui effective_unknown)"
+        info "$(ui firewall_route4): $route4"
+        info "$(ui firewall_route6): $route6"
+    else
+        warning "$(ui firewall_no_network_tools)"
+    fi
+
+    if command -v resolvectl >/dev/null 2>&1; then
+        dns=$(resolvectl dns 2>/dev/null | sed -n '1,5p' || true)
+    fi
+    if [[ -z "$dns" && -r /etc/resolv.conf ]]; then
+        dns=$(awk '$1 == "nameserver" {print}' /etc/resolv.conf)
+    fi
+    [[ -n "$dns" ]] || dns="$(ui effective_unknown)"
+    info "$(ui firewall_dns):"
+    printf '%s\n' "$dns"
+
+    if command -v ss >/dev/null 2>&1; then
+        listeners=$(ss -H -lntup 2>/dev/null | awk '{print $1, $5, $7}' | sed -n '1,12p')
+    fi
+    info "$(ui firewall_listeners):"
+    if [[ -n "$listeners" ]]; then printf '%s\n' "$listeners"
+    else printf '%s\n' "$(ui firewall_no_listeners)"; fi
+}
+
+firewall_print_ufw_rules() {
+    local status=""
+    if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
+        warning "$(ui firewall_not_installed)"
+        return
+    fi
+    status=$("$UFW_BIN" status 2>/dev/null | head -n1 || true)
+    info "$(ui firewall_ufw_status): $status"
+    printf '\n%s\n' "$(ui firewall_rules_title)"
+    if [[ "$status" == "Status: active" ]]; then
+        "$UFW_BIN" status verbose 2>/dev/null || warning "$(ui firewall_port_operation_failed)"
+        printf '\n'
+        "$UFW_BIN" status numbered 2>/dev/null || warning "$(ui firewall_port_operation_failed)"
+    elif [[ "$status" == "Status: inactive" ]]; then
+        "$UFW_BIN" show added 2>/dev/null || warning "$(ui firewall_port_operation_failed)"
+        warning "$(ui firewall_inactive_rules_notice)"
+    else
+        warning "$(ui firewall_port_operation_failed)"
+    fi
+}
+
 ufw_icmp_rule_state() {
     local file="$1"
     [[ -f "$file" && ! -L "$file" && -r "$file" ]] || return 2
@@ -3655,42 +4005,52 @@ firewall_apply_icmp_interactive() {
     pause_menu
 }
 
+
+firewall_toggle_ping_interactive() {
+    local state=""
+    if ! state=$(ufw_icmp_rule_state "$UFW_BEFORE_RULES"); then
+        warning "$(ui firewall_rule_ambiguous)"
+        pause_menu
+        return
+    fi
+    if [[ "$state" == enabled ]]; then
+        firewall_apply_icmp_interactive disabled
+    else
+        firewall_apply_icmp_interactive enabled
+    fi
+}
+
 firewall_settings_menu() {
-    local choice="" state="" status=""
+    local choice="" state="" ping_status=""
     while true; do
         show_header
         screen_title firewall_title
         printf '\n'
-        if command -v "$UFW_BIN" >/dev/null 2>&1; then
-            status=$("$UFW_BIN" status 2>/dev/null | head -n1 || true)
-            info "$(ui firewall_ufw_status): $(printf '%s' "$status" | sed 's/^Status: //')"
-            printf '\n'
-            "$UFW_BIN" status verbose 2>/dev/null || true
-        else
-            warning "$(ui firewall_ufw_missing)"
-        fi
+        firewall_print_network_overview
+        printf '\n'
+        firewall_print_ufw_rules
+        printf '\n'
 
         if state=$(ufw_icmp_rule_state "$UFW_BEFORE_RULES"); then
-            if [[ "$state" == "enabled" ]]; then
-                status="$(ui firewall_ping_enabled)"
-            else
-                status="$(ui firewall_ping_disabled)"
-            fi
-            info "$(ui firewall_ping_status): $status"
+            if [[ "$state" == enabled ]]; then ping_status="$(ui firewall_ping_enabled)"
+            else ping_status="$(ui firewall_ping_disabled)"; fi
+            info "$(ui firewall_ping_status): $ping_status"
         else
             warning "$(ui firewall_rule_ambiguous)"
         fi
 
         printf '\n'
-        menu_item 1 firewall_enable_ping
-        menu_item 2 firewall_disable_ping
+        menu_item 1 firewall_add_port
+        menu_item 2 firewall_remove_port
+        menu_item 3 firewall_toggle_ping
         printf '\n'
         separator
         menu_item 0 back
         read -r -p "$(ui select_option): " choice || return
         case "$choice" in
-            1) firewall_apply_icmp_interactive enabled ;;
-            2) firewall_apply_icmp_interactive disabled ;;
+            1) firewall_add_port_interactive ;;
+            2) firewall_remove_port_interactive ;;
+            3) firewall_toggle_ping_interactive ;;
             0) return ;;
             *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
@@ -3798,7 +4158,6 @@ main_menu() {
         menu_item 1 main_1
         menu_item 2 main_2
         menu_item 3 main_3
-        menu_item 4 main_4
         printf '\n'
         separator
         menu_item 0 main_0
@@ -3806,8 +4165,7 @@ main_menu() {
         case "$choice" in
             1) audit_basic ;;
             2) ssh_configuration_menu ;;
-            3) select_language ;;
-            4) firewall_settings_menu ;;
+            3) firewall_settings_menu ;;
             0) log_action 'Exited'; printf '\n'; success "$(ui exit_done)"; exit 0 ;;
             *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
