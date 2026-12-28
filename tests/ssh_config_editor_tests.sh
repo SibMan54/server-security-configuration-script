@@ -2369,7 +2369,7 @@ cat > "$ufw_port_test_root/bin/ss" <<'SS_TEST_STUB'
 #!/usr/bin/env bash
 printf 'tcp LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("nginx",pid=123,fd=4))\n'
 printf 'udp UNCONN 0 0 *:443 *:* users:(("xray",pid=456,fd=7))\n'
-printf 'udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:* users:(("systemd-resolve",pid=789,fd=8))\n'
+printf 'udp UNCONN 0 0 127.0.0.53%%lo:53 0.0.0.0:* users:(("systemd-resolve",pid=789,fd=8))\n'
 SS_TEST_STUB
 cat > "$ufw_port_test_root/bin/sshd" <<'SSHD_PORT_TEST_STUB'
 #!/usr/bin/env bash
@@ -2432,7 +2432,7 @@ assert_true "inactive firewall display requests numbered status once" test "$(wc
 assert_contains "inactive firewall display shows saved TCP rules" "ufw allow 443/tcp" "$ufw_rules_output"
 assert_contains "inactive firewall display shows saved UDP rules" "ufw allow 8443/udp" "$ufw_rules_output"
 assert_contains "inactive firewall display warns that rules are not active" "$(ui firewall_inactive_rules_notice)" "$ufw_rules_output"
-assert_true "inactive UFW warning is separated from saved rules by a blank line" awk '/ufw allow 2225\/tcp/ { last_rule=NR } /WARNING/ { warning_line=NR } END { exit !(last_rule && warning_line == last_rule + 2) }' "$ufw_rules_output"
+assert_true "inactive UFW warning is separated from saved rules by a blank line" awk '/ufw allow 8443\/udp/ { last_rule=NR } /WARNING/ { warning_line=NR } END { exit !(last_rule && warning_line == last_rule + 2) }' "$ufw_rules_output"
 export UFW_PORT_STATUS=active
 
 network_heading="$TEST_ROOT/network-heading.txt"
