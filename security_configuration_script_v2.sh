@@ -3469,12 +3469,12 @@ firewall_ufw_rule_present() {
                 if (line !~ /^[[:space:]]*\[[[:space:]]*[0-9]+\]/) next
                 sub(/^.*\][[:space:]]*/, "", line)
                 count=split(line, fields, /[[:space:]]+/)
-                index=1
-                if (fields[2] == "(v6)") index=2
+                field_offset=1
+                if (fields[2] == "(v6)") field_offset=2
                 if (fields[1] == target &&
-                    fields[index+1] == "allow" &&
-                    fields[index+2] == "in" &&
-                    fields[index+3] == "anywhere") {
+                    fields[field_offset+1] == "allow" &&
+                    fields[field_offset+2] == "in" &&
+                    fields[field_offset+3] == "anywhere") {
                     found=1
                 }
             }

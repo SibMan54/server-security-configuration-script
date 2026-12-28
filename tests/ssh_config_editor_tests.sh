@@ -2399,7 +2399,7 @@ assert_not_contains "firewall display omits the duplicate verbose status" "Loggi
 
 assert_true "enabled ping state offers a disable action" grep -Fq 'menu_item 3 firewall_disable_ping' "$SCRIPT"
 assert_true "disabled ping state offers an enable action" grep -Fq 'menu_item 3 firewall_enable_ping' "$SCRIPT"
-assert_true "network overview separates DNS and listening ports" awk '/^firewall_print_network_overview\\(\\)/ { in_fn=1 } in_fn && /separator/ { sep=NR } in_fn && /firewall_listeners/ { listeners=NR } in_fn && /^}/ { in_fn=0 } END { exit !(sep && listeners && sep < listeners) }' "$SCRIPT"
+assert_true "network overview separates DNS and listening ports" awk '/^firewall_print_network_overview\(\)/ { in_fn=1 } in_fn && /separator/ { sep=NR } in_fn && /firewall_listeners/ { listeners=NR } in_fn && /^}/ { in_fn=0 } END { exit !(sep && listeners && sep < listeners) }' "$SCRIPT"
 
 assert_true "main menu third option opens Firewall" grep -Fq '3) firewall_settings_menu ;;' "$SCRIPT"
 assert_false "main menu no longer offers runtime language switching" grep -Fq '3) select_language ;;' "$SCRIPT"
