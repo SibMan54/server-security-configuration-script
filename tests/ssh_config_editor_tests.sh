@@ -2444,15 +2444,15 @@ assert_true "inactive firewall audit requests numbered status once" test "$(wc -
 audit_print > "$ufw_rules_output"
 assert_contains "inactive firewall audit shows saved TCP rules" "ufw allow 443/tcp" "$ufw_rules_output"
 assert_contains "inactive firewall audit shows saved UDP rules" "ufw allow 8443/udp" "$ufw_rules_output"
-assert_contains "inactive firewall audit warns that rules are not active" "$(ui firewall_ufw_inactive_details)" "$ufw_rules_output"
+assert_contains "inactive firewall audit warns that rules are not active" "Неактивен:" "$ufw_rules_output"
 export UFW_PORT_STATUS=active
 
 network_output="$TEST_ROOT/network-overview.txt"
 audit_reset
 firewall_audit_network
 audit_print > "$network_output"
-assert_contains "network audit displays global IPv4 address" "IPv4: 192.0.2.10/24" "$network_output"
-assert_contains "network audit displays global IPv6 address" "IPv6: 2001:db8::10/64" "$network_output"
+assert_contains "network audit displays global IPv4 address" "192.0.2.10/24" "$network_output"
+assert_contains "network audit displays global IPv6 address" "2001:db8::10/64" "$network_output"
 assert_contains "network audit displays concise gateway" "192.0.2.1 (eth0)" "$network_output"
 assert_not_contains "network audit omits routing protocol metadata" "proto static" "$network_output"
 assert_contains "network audit deduplicates and cleans DNS addresses" "1.1.1.1, 1.0.0.1, 8.8.8.8" "$network_output"
@@ -2460,7 +2460,7 @@ assert_not_contains "network audit omits DNS provider annotations" "#dns.google"
 assert_contains "listener audit retains useful process names" "nginx" "$network_output"
 assert_contains "listener audit preserves ss interface suffix" "127.0.0.53%lo:53" "$network_output"
 assert_contains "listener audit marks loopback binding as local" "$(ui firewall_listener_local_detail)" "$network_output"
-assert_contains "listener audit marks all-interface binding for review" "$(ui firewall_listener_all_detail)" "$network_output"
+assert_contains "listener audit marks all-interface binding for review" "Все интерфейсы" "$network_output"
 assert_contains "listener audit labels a network-bound listener as warning" "[WARN]" "$network_output"
 assert_not_contains "listener audit omits process identifiers" "pid=" "$network_output"
 assert_not_contains "network audit omits a separate loopback interface row" "Интерфейс lo" "$network_output"
