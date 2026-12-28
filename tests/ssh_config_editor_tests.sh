@@ -2369,6 +2369,7 @@ cat > "$ufw_port_test_root/bin/ss" <<'SS_TEST_STUB'
 #!/usr/bin/env bash
 printf 'tcp LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("nginx",pid=123,fd=4))\n'
 printf 'udp UNCONN 0 0 *:443 *:* users:(("xray",pid=456,fd=7))\n'
+printf 'udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:* users:(("systemd-resolve",pid=789,fd=8))\n'
 SS_TEST_STUB
 cat > "$ufw_port_test_root/bin/sshd" <<'SSHD_PORT_TEST_STUB'
 #!/usr/bin/env bash
@@ -2431,7 +2432,14 @@ assert_true "inactive firewall display requests numbered status once" test "$(wc
 assert_contains "inactive firewall display shows saved TCP rules" "ufw allow 443/tcp" "$ufw_rules_output"
 assert_contains "inactive firewall display shows saved UDP rules" "ufw allow 8443/udp" "$ufw_rules_output"
 assert_contains "inactive firewall display warns that rules are not active" "$(ui firewall_inactive_rules_notice)" "$ufw_rules_output"
+assert_true "inactive UFW warning is separated from saved rules by a blank line" awk '/ufw allow 2225\/tcp/ { last_rule=NR } /WARNING/ { warning_line=NR } END { exit !(last_rule && warning_line == last_rule + 2) }' "$ufw_rules_output"
 export UFW_PORT_STATUS=active
+
+network_heading="$TEST_ROOT/network-heading.txt"
+section_frame "$(ui firewall_network_info)" > "$network_heading"
+assert_contains "section heading has a framed top border" "┌" "$network_heading"
+assert_contains "section heading is indented inside the frame" "  СЕТЕВЫЕ ПАРАМЕТРЫ" "$network_heading"
+assert_contains "section heading has a framed bottom border" "└" "$network_heading"
 
 network_output="$TEST_ROOT/network-overview.txt"
 firewall_print_network_overview > "$network_output"
@@ -2442,6 +2450,7 @@ assert_not_contains "network overview omits routing protocol metadata" "proto st
 assert_contains "network overview deduplicates and cleans DNS addresses" "1.1.1.1, 1.0.0.1, 8.8.8.8" "$network_output"
 assert_not_contains "network overview omits DNS provider annotations" "#dns.google" "$network_output"
 assert_contains "listener output retains useful process names" "nginx" "$network_output"
+assert_contains "ss interface suffix is preserved without parser corruption" "127.0.0.53%lo:53" "$network_output"
 assert_not_contains "listener output omits process identifiers" "pid=" "$network_output"
 assert_not_contains "network overview omits the loopback interface" "lo " "$network_output"
 assert_not_contains "network overview omits link-local interface state" "UNKNOWN" "$network_output"

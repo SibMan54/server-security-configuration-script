@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.17
+# Version: 2.0.0-dev.18
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.17"
+SCRIPT_VERSION="2.0.0-dev.18"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -37,6 +37,8 @@ ui() {
 
         ru:firewall_title) printf 'FIREWALL И СЕТЕВЫЕ НАСТРОЙКИ' ;;
         ru:firewall_ufw_status) printf 'Статус UFW' ;;
+        ru:firewall_ufw_active) printf 'Активен' ;;
+        ru:firewall_ufw_inactive) printf 'Неактивен' ;;
         ru:firewall_ufw_missing) printf 'UFW не установлен. Управление правилами недоступно.' ;;
         ru:firewall_ping_status) printf 'Ответы на IPv4 ping' ;;
         ru:firewall_ping_enabled) printf 'Разрешены' ;;
@@ -57,6 +59,8 @@ ui() {
         ru:firewall_no_change_needed) printf 'Выбранное состояние уже установлено. Изменений не было.' ;;
         en:firewall_title) printf 'FIREWALL AND NETWORK SETTINGS' ;;
         en:firewall_ufw_status) printf 'UFW status' ;;
+        en:firewall_ufw_active) printf 'Active' ;;
+        en:firewall_ufw_inactive) printf 'Inactive' ;;
         en:firewall_ufw_missing) printf 'UFW is not installed. Firewall management is unavailable.' ;;
         en:firewall_ping_status) printf 'IPv4 ping replies' ;;
         en:firewall_ping_enabled) printf 'Allowed' ;;
@@ -79,8 +83,8 @@ ui() {
         ru:firewall_network_info) printf 'СЕТЕВЫЕ ПАРАМЕТРЫ' ;;
         ru:firewall_hostname) printf 'Сервер' ;;
         ru:firewall_addresses) printf 'IP-адреса интерфейсов' ;;
-        ru:firewall_route4) printf 'Маршрут IPv4 по умолчанию' ;;
-        ru:firewall_route6) printf 'Маршрут IPv6 по умолчанию' ;;
+        ru:firewall_route4) printf 'Шлюз IPv4' ;;
+        ru:firewall_route6) printf 'Шлюз IPv6' ;;
         ru:firewall_dns) printf 'DNS-серверы' ;;
         ru:firewall_listeners) printf 'Локальные слушающие порты (TCP/UDP)' ;;
         ru:firewall_rules_title) printf 'ПРАВИЛА UFW' ;;
@@ -111,8 +115,8 @@ ui() {
         en:firewall_network_info) printf 'NETWORK PARAMETERS' ;;
         en:firewall_hostname) printf 'Hostname' ;;
         en:firewall_addresses) printf 'Active interfaces and IP addresses' ;;
-        en:firewall_route4) printf 'IPv4 default route' ;;
-        en:firewall_route6) printf 'IPv6 default route' ;;
+        en:firewall_route4) printf 'IPv4 gateway' ;;
+        en:firewall_route6) printf 'IPv6 gateway' ;;
         en:firewall_dns) printf 'DNS servers' ;;
         en:firewall_listeners) printf 'Local listening ports (TCP/UDP)' ;;
         en:firewall_rules_title) printf 'UFW RULES' ;;
@@ -553,6 +557,17 @@ success() { printf '%b' "${GREEN}[OK]${NC} "; printf '%s\n' "$*"; }
 warning() { printf '%b' "${YELLOW}[WARNING]${NC} "; printf '%s\n' "$*"; }
 error()   { printf '%b' "${RED}[ERROR]${NC} "; printf '%s\n' "$*" >&2; }
 separator(){ printf '%b\n' "$GRAY──────────────────────────────────────────────────────────────$NC"; }
+section_frame() {
+    local title="$1" inner_width=56 border="" framed_title=""
+    printf -v border '%*s' "$inner_width" ''
+    border="\${border// /─}"
+    framed_title="  $title"
+
+    printf '%b  ┌%s┐%b\n' "$GRAY" "$border" "$NC"
+    printf '%b  │%b%-*s%b│%b\n' "$GRAY" "$GREEN" "$inner_width" "$framed_title" "$GRAY" "$NC"
+    printf '%b  └%s┘%b\n' "$GRAY" "$border" "$NC"
+}
+
 screen_title() {
     local title
     title="$(ui "$1")"
@@ -3726,7 +3741,7 @@ firewall_print_network_overview() {
     local host="" addresses="" route4_raw="" route6_raw="" route4="" route6=""
     local dns_raw="" dns="" listeners=""
 
-    printf '%s\n' "$(ui firewall_network_info)"
+    section_frame "$(ui firewall_network_info)"
     host=$(hostnamectl --static 2>/dev/null || hostname 2>/dev/null || true)
     [[ -n "$host" ]] || host=unknown
     info "$(ui firewall_hostname): $host"
@@ -3775,7 +3790,7 @@ firewall_print_network_overview() {
                     if ($i == "via" && i < NF) gateway=$(i+1)
                     if ($i == "dev" && i < NF) device=$(i+1)
                 }
-                if (gateway != "") printf "via %s", gateway
+                if (gateway != "") printf "%s", gateway
                 if (device != "") {
                     if (gateway != "") printf " (%s)", device
                     else printf "dev %s", device
@@ -3790,7 +3805,7 @@ firewall_print_network_overview() {
                     if ($i == "via" && i < NF) gateway=$(i+1)
                     if ($i == "dev" && i < NF) device=$(i+1)
                 }
-                if (gateway != "") printf "via %s", gateway
+                if (gateway != "") printf "%s", gateway
                 if (device != "") {
                     if (gateway != "") printf " (%s)", device
                     else printf "dev %s", device
@@ -3834,6 +3849,8 @@ firewall_print_network_overview() {
         listeners=$(ss -H -lntup 2>/dev/null | awk '
             {
                 protocol=toupper($1)
+                # Keep ss' %ifname suffix (for example 127.0.0.53%lo):
+                # it identifies the interface a socket is bound to.
                 address=$5
                 process=$7
                 sub(/^.*users:\(\(/, "", process)
@@ -3844,13 +3861,14 @@ firewall_print_network_overview() {
             }
         ' | sed -n '1,12p')
     fi
+    printf '\n'
     info "$(ui firewall_listeners):"
     if [[ -n "$listeners" ]]; then printf '%s\n' "$listeners"
     else printf '%s\n' "$(ui firewall_no_listeners)"; fi
 }
 
 firewall_print_ufw_rules() {
-    local status_output="" status="" added_output="" saved_rules=""
+    local status_output="" status="" added_output="" saved_rules="" status_label=""
     if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
         warning "$(ui firewall_not_installed)"
         return
@@ -3862,24 +3880,34 @@ firewall_print_ufw_rules() {
         return
     }
     status=$(printf '%s\n' "$status_output" | head -n1)
-    info "$(ui firewall_ufw_status): $status"
-    printf '\n%s\n' "$(ui firewall_rules_title)"
 
     if [[ "$status" == "Status: active" ]]; then
-        printf '%s\n' "$status_output"
+        status_label="$(ui firewall_ufw_active)"
+    elif [[ "$status" == "Status: inactive" ]]; then
+        status_label="$(ui firewall_ufw_inactive)"
+    else
+        status_label="$status"
+    fi
+    info "$(ui firewall_ufw_status): $status_label"
+    section_frame "$(ui firewall_rules_title)"
+
+    if [[ "$status" == "Status: active" ]]; then
+        # The localized state is already printed above; skip status line in UFW output.
+        printf '%s\n' "$status_output" | sed '1d'
     elif [[ "$status" == "Status: inactive" ]]; then
         added_output=$("$UFW_BIN" show added 2>/dev/null) || {
             warning "$(ui firewall_port_operation_failed)"
             warning "$(ui firewall_inactive_rules_notice)"
             return
         }
-        saved_rules=$(awk 'tolower($1) == "ufw" { print "  " $0 }' <<< "$added_output")
+        saved_rules=$(awk 'tolower($1) == "ufw" { print "    " $0 }' <<< "$added_output")
         printf '\n%s\n' "$(ui firewall_saved_rules)"
         if [[ -n "$saved_rules" ]]; then
             printf '%s\n' "$saved_rules"
         else
             info "$(ui firewall_saved_rules_empty)"
         fi
+        printf '\n'
         warning "$(ui firewall_inactive_rules_notice)"
     else
         printf '%s\n' "$status_output"
