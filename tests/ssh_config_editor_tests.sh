@@ -2205,5 +2205,87 @@ assert_contains "deferred signal leaves new setting applied" "PasswordAuthentica
 assert_true "deferred signal preserves original backup" test -f "$(find "$SSH_BACKUP_DIR" -maxdepth 1 -name "sshd_config.backup.*" -type f -print -quit)"
 assert_true "deferred signal releases editor lock on process exit" flock -n "$signal_config.lock" true
 
+
+# UFW ICMP echo-request management tests.
+ufw_icmp_test_root="$TEST_ROOT/ufw-icmp"
+mkdir -p "$ufw_icmp_test_root/bin"
+cat > "$ufw_icmp_test_root/bin/ufw" <<'UFW_ICMP_TEST_STUB'
+#!/usr/bin/env bash
+case "$1" in
+    status)
+        printf 'Status: %s\n' "$UFW_TEST_STATUS"
+        ;;
+    reload)
+        printf 'reload\n' >> "$UFW_TEST_RELOAD_LOG"
+        if [[ "$UFW_TEST_RELOAD_FAIL" == yes && ! -e "$UFW_TEST_FAIL_MARKER" ]]; then
+            : > "$UFW_TEST_FAIL_MARKER"
+            exit 1
+        fi
+        ;;
+    *)
+        exit 2
+        ;;
+esac
+UFW_ICMP_TEST_STUB
+chmod 700 "$ufw_icmp_test_root/bin/ufw"
+UFW_BIN="$ufw_icmp_test_root/bin/ufw"
+export UFW_TEST_STATUS=active
+export UFW_TEST_RELOAD_FAIL=no
+export UFW_TEST_RELOAD_LOG="$ufw_icmp_test_root/reloads.log"
+export UFW_TEST_FAIL_MARKER="$ufw_icmp_test_root/reload-failed-once"
+: > "$UFW_TEST_RELOAD_LOG"
+
+icmp_active="$ufw_icmp_test_root/before-active.rules"
+printf '%s\n' '*filter' '-A ufw-before-input -p icmp --icmp-type echo-request -j ACCEPT' 'COMMIT' > "$icmp_active"
+icmp_commented="$ufw_icmp_test_root/before-commented.rules"
+printf '%s\n' '*filter' '# -A ufw-before-input -p icmp --icmp-type echo-request -j ACCEPT' 'COMMIT' > "$icmp_commented"
+assert_true "active UFW echo-request rule is detected as enabled" test "$(ufw_icmp_rule_state "$icmp_active")" = enabled
+assert_true "commented UFW echo-request rule is detected as disabled" test "$(ufw_icmp_rule_state "$icmp_commented")" = disabled
+
+icmp_ambiguous="$ufw_icmp_test_root/before-ambiguous.rules"
+printf '%s\n' '-A ufw-before-input -p icmp --icmp-type echo-request -j ACCEPT' '# -A ufw-before-input -p icmp --icmp-type echo-request -j ACCEPT' > "$icmp_ambiguous"
+assert_false "duplicate active/commented ICMP rules are rejected" ufw_icmp_rule_state "$icmp_ambiguous"
+icmp_missing="$ufw_icmp_test_root/before-missing.rules"
+printf '%s\n' '*filter' 'COMMIT' > "$icmp_missing"
+assert_false "missing ICMP echo-request rule is rejected" ufw_icmp_rule_state "$icmp_missing"
+
+icmp_stage="$ufw_icmp_test_root/staged.rules"
+assert_true "ICMP disable candidate can be staged" ufw_icmp_stage_candidate "$icmp_active" disabled "$icmp_stage"
+assert_true "staged disable candidate has the rule commented" grep -Fxq '# -A ufw-before-input -p icmp --icmp-type echo-request -j ACCEPT' "$icmp_stage"
+assert_true "staging leaves the source configuration unchanged" grep -Fxq -- '-A ufw-before-input -p icmp --icmp-type echo-request -j ACCEPT' "$icmp_active"
+assert_true "ICMP enable candidate can be staged" ufw_icmp_stage_candidate "$icmp_commented" enabled "$icmp_stage"
+assert_true "staged enable candidate has the active rule" grep -Fxq -- '-A ufw-before-input -p icmp --icmp-type echo-request -j ACCEPT' "$icmp_stage"
+
+icmp_apply_cfg="$ufw_icmp_test_root/before-apply.rules"
+cp -- "$icmp_active" "$icmp_apply_cfg"
+icmp_backup_dir="$ufw_icmp_test_root/backups"
+assert_true "active UFW ICMP change applies successfully" ufw_icmp_apply_state disabled "$icmp_apply_cfg" "$icmp_backup_dir"
+assert_true "applied ICMP rule is now disabled" test "$(ufw_icmp_rule_state "$icmp_apply_cfg")" = disabled
+assert_true "successful ICMP change retains a backup" test -n "$(find "$icmp_backup_dir" -maxdepth 1 -type f -name 'before.rules.backup.*' -print -quit)"
+assert_true "active UFW is reloaded once after the change" test "$(wc -l < "$UFW_TEST_RELOAD_LOG")" -eq 1
+assert_true "successful change is reported to caller" test "$UFW_ICMP_CHANGED" = yes
+
+assert_true "reapplying the current ICMP state is a no-op" ufw_icmp_apply_state disabled "$icmp_apply_cfg" "$icmp_backup_dir"
+assert_true "no-op does not reload UFW again" test "$(wc -l < "$UFW_TEST_RELOAD_LOG")" -eq 1
+
+icmp_inactive_cfg="$ufw_icmp_test_root/before-inactive.rules"
+cp -- "$icmp_active" "$icmp_inactive_cfg"
+export UFW_TEST_STATUS=inactive
+assert_true "ICMP config can be staged while UFW is inactive" ufw_icmp_apply_state disabled "$icmp_inactive_cfg" "$icmp_backup_dir"
+assert_true "inactive UFW change is marked as not reloaded" test "$UFW_ICMP_RELOAD_SKIPPED" = yes
+assert_true "inactive UFW change does not call reload" test "$(wc -l < "$UFW_TEST_RELOAD_LOG")" -eq 1
+
+icmp_rollback_cfg="$ufw_icmp_test_root/before-rollback.rules"
+cp -- "$icmp_active" "$icmp_rollback_cfg"
+icmp_rollback_before=$(cksum < "$icmp_rollback_cfg")
+export UFW_TEST_STATUS=active
+export UFW_TEST_RELOAD_FAIL=yes
+rm -f -- "$UFW_TEST_FAIL_MARKER"
+assert_status 3 "UFW reload failure is reported after rollback" ufw_icmp_apply_state disabled "$icmp_rollback_cfg" "$icmp_backup_dir"
+assert_true "failed UFW reload restores original ICMP file bytes" test "$(cksum < "$icmp_rollback_cfg")" = "$icmp_rollback_before"
+assert_true "rollback reload success is reported" test "$UFW_ICMP_ROLLBACK_RELOAD_OK" = yes
+assert_true "failed apply retains its recovery backup" test -f "$UFW_ICMP_BACKUP_PATH"
+export UFW_TEST_RELOAD_FAIL=no
+
 printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

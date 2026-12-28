@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.10
+# Version: 2.0.0-dev.14
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.13"
+SCRIPT_VERSION="2.0.0-dev.14"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
+UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
+UFW_BACKUP_DIR="${UFW_BACKUP_DIR:-/var/backups/ufw}"
+UFW_BIN="${UFW_BIN:-ufw}"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; CYAN='\033[0;36m'; GRAY='\033[0;90m'; NC='\033[0m'
@@ -25,12 +28,54 @@ ui() {
         ru:main_1) printf 'Обзор безопасности (только чтение)' ;;
         ru:main_2) printf 'SSH и управление доступом' ;;
         ru:main_3) printf 'Изменить язык интерфейса' ;;
+        ru:main_4) printf 'Firewall и сетевые настройки' ;;
         ru:main_0) printf 'Выход' ;;
         ru:select_option) printf 'Выберите пункт' ;;
         ru:pause) printf 'Нажмите Enter для возврата в меню...' ;;
         ru:back) printf 'Назад' ;;
         ru:invalid_choice) printf 'Некорректный выбор.' ;;
         ru:exit_done) printf 'Работа завершена.' ;;
+
+        ru:firewall_title) printf 'FIREWALL И СЕТЕВЫЕ НАСТРОЙКИ' ;;
+        ru:firewall_ufw_status) printf 'Статус UFW' ;;
+        ru:firewall_ufw_missing) printf 'UFW не установлен. Управление правилами недоступно.' ;;
+        ru:firewall_ping_status) printf 'Ответы на IPv4 ping' ;;
+        ru:firewall_ping_enabled) printf 'Разрешены' ;;
+        ru:firewall_ping_disabled) printf 'Запрещены' ;;
+        ru:firewall_rule_ambiguous) printf 'Не удалось однозначно определить правило ICMP echo-request в /etc/ufw/before.rules. Изменения заблокированы.' ;;
+        ru:firewall_enable_ping) printf 'Разрешить ответы на ping (IPv4)' ;;
+        ru:firewall_disable_ping) printf 'Запретить ответы на ping (IPv4)' ;;
+        ru:firewall_ping_enable_hint) printf 'Будет активировано правило ICMP echo-request в /etc/ufw/before.rules.' ;;
+        ru:firewall_ping_disable_hint) printf 'Правило ICMP echo-request будет закомментировано в /etc/ufw/before.rules.' ;;
+        ru:firewall_apply_prompt) printf 'Для применения введите APPLY:' ;;
+        ru:firewall_apply_success) printf 'Настройка ICMP изменена.' ;;
+        ru:firewall_apply_failed) printf 'Не удалось изменить настройку ICMP. Конфигурация не применена.' ;;
+        ru:firewall_reload_failed) printf 'UFW не смог применить изменение. Исходный файл восстановлен из резервной копии.' ;;
+        ru:firewall_rollback_success) printf 'Исходная конфигурация восстановлена, UFW успешно перезагружен.' ;;
+        ru:firewall_rollback_check) printf 'Проверьте UFW вручную: восстановление или перезагрузка исходной конфигурации не подтверждены.' ;;
+        ru:firewall_reload_skipped) printf 'UFW неактивен: файл изменён, перезагрузка пропущена. Изменение вступит в силу после активации UFW.' ;;
+        ru:firewall_backup_label) printf 'Резервная копия' ;;
+        ru:firewall_no_change_needed) printf 'Выбранное состояние уже установлено. Изменений не было.' ;;
+        en:firewall_title) printf 'FIREWALL AND NETWORK SETTINGS' ;;
+        en:firewall_ufw_status) printf 'UFW status' ;;
+        en:firewall_ufw_missing) printf 'UFW is not installed. Firewall management is unavailable.' ;;
+        en:firewall_ping_status) printf 'IPv4 ping replies' ;;
+        en:firewall_ping_enabled) printf 'Allowed' ;;
+        en:firewall_ping_disabled) printf 'Blocked' ;;
+        en:firewall_rule_ambiguous) printf 'Could not uniquely identify the ICMP echo-request rule in /etc/ufw/before.rules. Changes are blocked.' ;;
+        en:firewall_enable_ping) printf 'Allow ping replies (IPv4)' ;;
+        en:firewall_disable_ping) printf 'Block ping replies (IPv4)' ;;
+        en:firewall_ping_enable_hint) printf 'The ICMP echo-request rule in /etc/ufw/before.rules will be activated.' ;;
+        en:firewall_ping_disable_hint) printf 'The ICMP echo-request rule in /etc/ufw/before.rules will be commented out.' ;;
+        en:firewall_apply_prompt) printf 'Type APPLY to continue:' ;;
+        en:firewall_apply_success) printf 'ICMP setting updated.' ;;
+        en:firewall_apply_failed) printf 'Could not update the ICMP setting. The configuration was not applied.' ;;
+        en:firewall_reload_failed) printf 'UFW could not apply the change. The original file was restored from backup.' ;;
+        en:firewall_rollback_success) printf 'The original configuration was restored and UFW reloaded successfully.' ;;
+        en:firewall_rollback_check) printf 'Check UFW manually: restoring or reloading the original configuration was not confirmed.' ;;
+        en:firewall_reload_skipped) printf 'UFW is inactive: the file was updated without reload. The change will take effect when UFW is enabled.' ;;
+        en:firewall_backup_label) printf 'Backup' ;;
+        en:firewall_no_change_needed) printf 'The selected state is already configured. No changes were made.' ;;
         ru:system_audit_title) printf 'ОБЩИЙ АУДИТ БЕЗОПАСНОСТИ' ;;
         ru:ssh_menu_title) printf 'SSH И УПРАВЛЕНИЕ ДОСТУПОМ' ;;
         ru:ssh_1) printf 'Обзор безопасности SSH' ;;
@@ -112,6 +157,7 @@ ui() {
         en:main_1) printf 'Security overview (read-only)' ;;
         en:main_2) printf 'SSH and access management' ;;
         en:main_3) printf 'Change interface language' ;;
+        en:main_4) printf 'Firewall and network settings' ;;
         en:main_0) printf 'Exit' ;;
         en:select_option) printf 'Select an option' ;;
         en:pause) printf 'Press Enter to return to the menu...' ;;
@@ -3338,6 +3384,302 @@ ssh_configuration_menu() {
         esac
     done
 }
+
+ufw_icmp_rule_state() {
+    local file="$1"
+    [[ -f "$file" && ! -L "$file" && -r "$file" ]] || return 2
+    awk '
+        function classify(line, fields, count, commented) {
+            sub(/^[[:space:]]*/, "", line)
+            commented=0
+            if (line ~ /^#[[:space:]]*/) {
+                sub(/^#[[:space:]]*/, "", line)
+                commented=1
+            }
+            count=split(line, fields, /[[:space:]]+/)
+            if (count < 8) return 0
+            if (fields[1] == "-A" && fields[2] == "ufw-before-input" &&
+                fields[3] == "-p" && fields[4] == "icmp" &&
+                fields[5] == "--icmp-type" && fields[6] == "echo-request" &&
+                fields[7] == "-j" && fields[8] == "ACCEPT") {
+                return commented ? 2 : 1
+            }
+            return 0
+        }
+        {
+            code=classify($0, fields)
+            if (code == 1) active++
+            else if (code == 2) commented++
+        }
+        END {
+            if (active == 1 && commented == 0) { print "enabled"; exit 0 }
+            if (active == 0 && commented == 1) { print "disabled"; exit 0 }
+            exit 2
+        }
+    ' "$file"
+}
+
+ufw_icmp_stage_candidate() {
+    local file="$1" desired="$2" output="$3" current=""
+    [[ "$desired" == "enabled" || "$desired" == "disabled" ]] || return 1
+    [[ "$file" != "$output" && ! -L "$output" ]] || return 1
+    current=$(ufw_icmp_rule_state "$file") || return 1
+    if [[ "$current" == "$desired" ]]; then
+        cp -- "$file" "$output"
+        return $?
+    fi
+    awk -v desired="$desired" '
+        function classify(line, fields, count, commented) {
+            sub(/^[[:space:]]*/, "", line)
+            commented=0
+            if (line ~ /^#[[:space:]]*/) {
+                sub(/^#[[:space:]]*/, "", line)
+                commented=1
+            }
+            count=split(line, fields, /[[:space:]]+/)
+            if (count < 8) return 0
+            if (fields[1] == "-A" && fields[2] == "ufw-before-input" &&
+                fields[3] == "-p" && fields[4] == "icmp" &&
+                fields[5] == "--icmp-type" && fields[6] == "echo-request" &&
+                fields[7] == "-j" && fields[8] == "ACCEPT") {
+                return commented ? 2 : 1
+            }
+            return 0
+        }
+        {
+            original=$0
+            normalized=original
+            sub(/^[[:space:]]*/, "", normalized)
+            code=classify(original, fields)
+            if (code > 0) {
+                matches++
+                if (desired == "disabled" && code == 1) {
+                    print "# " normalized
+                    changed++
+                    next
+                }
+                if (desired == "enabled" && code == 2) {
+                    print normalized
+                    changed++
+                    next
+                }
+            }
+            print original
+        }
+        END {
+            if (matches != 1 || changed != 1) exit 3
+        }
+    ' "$file" > "$output" || { rm -f -- "$output"; return 1; }
+    current=$(ufw_icmp_rule_state "$output") || { rm -f -- "$output"; return 1; }
+    [[ "$current" == "$desired" ]] || { rm -f -- "$output"; return 1; }
+}
+
+ufw_icmp_prepare_backup_dir() {
+    local backup_dir="$1" parent owner
+    [[ "$backup_dir" == /* && "$backup_dir" != "/" && ! -L "$backup_dir" ]] || return 1
+    parent=$(dirname -- "$backup_dir") || return 1
+    [[ -d "$parent" && ! -L "$parent" ]] || return 1
+    if [[ ! -e "$backup_dir" ]]; then
+        install -d -m 0700 -- "$backup_dir" || return 1
+    fi
+    [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || return 1
+    owner=$(stat -c '%u' -- "$backup_dir" 2>/dev/null) || return 1
+    [[ "$owner" == "$EUID" ]] || return 1
+    chmod 0700 -- "$backup_dir" || return 1
+    [[ "$(stat -c '%a' -- "$backup_dir" 2>/dev/null)" == "700" ]]
+}
+
+ufw_icmp_apply_state() {
+    local desired="$1" file="$2" backup_dir="$3"
+    local current="" status="" config_dir="" lock_file="" lock_fd=""
+    local timestamp="" backup="" sequence=0 tmp="" content="" before_fingerprint="" after_fingerprint=""
+    local restore_tmp=""
+    UFW_ICMP_CHANGED=no
+    UFW_ICMP_BACKUP_PATH=""
+    UFW_ICMP_RELOAD_SKIPPED=no
+    UFW_ICMP_ROLLBACK_RELOAD_OK=unknown
+
+    [[ "$desired" == "enabled" || "$desired" == "disabled" ]] || return 1
+    [[ -f "$file" && ! -L "$file" && -r "$file" && -w "$file" ]] || return 1
+    config_dir=$(dirname -- "$file") || return 1
+    [[ -d "$config_dir" && ! -L "$config_dir" ]] || return 1
+    command -v flock >/dev/null 2>&1 || return 1
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 1
+
+    lock_file="$file.lock"
+    [[ ! -L "$lock_file" ]] || return 1
+    exec {lock_fd}>>"$lock_file" || return 1
+    flock -n "$lock_fd" || return 1
+
+    current=$(ufw_icmp_rule_state "$file") || return 2
+    [[ "$current" != "$desired" ]] || return 0
+
+    status=$("$UFW_BIN" status 2>/dev/null) || return 1
+    if grep -Fxq 'Status: active' <<< "$status"; then
+        UFW_ICMP_RELOAD_SKIPPED=no
+    elif grep -Fxq 'Status: inactive' <<< "$status"; then
+        UFW_ICMP_RELOAD_SKIPPED=yes
+    else
+        return 1
+    fi
+
+    ufw_icmp_prepare_backup_dir "$backup_dir" || return 1
+    timestamp=$(date '+%Y-%m-%d_%H-%M-%S') || return 1
+    [[ "$timestamp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]] || return 1
+    while (( sequence < 1000 )); do
+        if (( sequence == 0 )); then
+            backup="$backup_dir/before.rules.backup.$timestamp"
+        else
+            backup="$backup_dir/before.rules.backup.$timestamp-$sequence"
+        fi
+        if ( set -o noclobber; : > "$backup" ) 2>/dev/null; then
+            break
+        fi
+        backup=""
+        ((sequence+=1))
+    done
+    [[ -n "$backup" ]] || return 1
+    if ! cp -- "$file" "$backup"; then
+        rm -f -- "$backup"
+        return 1
+    fi
+    chmod 0600 -- "$backup" || { rm -f -- "$backup"; return 1; }
+    UFW_ICMP_BACKUP_PATH="$backup"
+
+    before_fingerprint=$(cksum < "$file") || return 1
+    tmp=$(mktemp --tmpdir="$config_dir" '.before.rules.tmp.XXXXXX') || return 1
+    content="$tmp.content"
+    if ! ufw_icmp_stage_candidate "$file" "$desired" "$content"; then
+        rm -f -- "$tmp" "$content"
+        return 1
+    fi
+    if ! cp --attributes-only --preserve=all -- "$file" "$tmp" ||
+       ! cat -- "$content" > "$tmp"; then
+        rm -f -- "$tmp" "$content"
+        return 1
+    fi
+    rm -f -- "$content"
+    after_fingerprint=$(cksum < "$file") || { rm -f -- "$tmp"; return 1; }
+    if [[ "$before_fingerprint" != "$after_fingerprint" ]]; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+    if ! mv -f -- "$tmp" "$file"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+
+    if [[ "$UFW_ICMP_RELOAD_SKIPPED" == "no" ]]; then
+        if ! "$UFW_BIN" reload; then
+            restore_tmp=$(mktemp --tmpdir="$config_dir" '.before.rules.rollback.XXXXXX') || return 4
+            if cp --attributes-only --preserve=all -- "$file" "$restore_tmp" &&
+               cat -- "$backup" > "$restore_tmp" &&
+               mv -f -- "$restore_tmp" "$file"; then
+                if "$UFW_BIN" reload >/dev/null 2>&1; then
+                    UFW_ICMP_ROLLBACK_RELOAD_OK=yes
+                else
+                    UFW_ICMP_ROLLBACK_RELOAD_OK=no
+                fi
+            else
+                rm -f -- "$restore_tmp"
+                UFW_ICMP_ROLLBACK_RELOAD_OK=no
+                return 4
+            fi
+            return 3
+        fi
+    fi
+
+    UFW_ICMP_CHANGED=yes
+    return 0
+}
+
+firewall_apply_icmp_interactive() {
+    local desired="$1" confirm=""
+    if [[ "$desired" == "enabled" ]]; then
+        info "$(ui firewall_ping_enable_hint)"
+    else
+        info "$(ui firewall_ping_disable_hint)"
+    fi
+    read -r -p "$(ui firewall_apply_prompt) " confirm || return
+    if [[ "$confirm" != "APPLY" ]]; then
+        info "$(ui no_changes)"
+        pause_menu
+        return
+    fi
+
+    if ufw_icmp_apply_state "$desired" "$UFW_BEFORE_RULES" "$UFW_BACKUP_DIR"; then
+        if [[ "$UFW_ICMP_CHANGED" == "yes" ]]; then
+            success "$(ui firewall_apply_success)"
+            info "$(ui firewall_backup_label): $UFW_ICMP_BACKUP_PATH"
+            if [[ "$UFW_ICMP_RELOAD_SKIPPED" == "yes" ]]; then
+                warning "$(ui firewall_reload_skipped)"
+            fi
+        else
+            info "$(ui firewall_no_change_needed)"
+        fi
+    else
+        local rc=$?
+        if (( rc == 3 )); then
+            error "$(ui firewall_reload_failed)"
+            if [[ "$UFW_ICMP_ROLLBACK_RELOAD_OK" == "yes" ]]; then
+                info "$(ui firewall_rollback_success)"
+            else
+                warning "$(ui firewall_rollback_check)"
+            fi
+            info "$(ui firewall_backup_label): $UFW_ICMP_BACKUP_PATH"
+        elif (( rc == 4 )); then
+            error "$(ui firewall_rollback_check)"
+            info "$(ui firewall_backup_label): $UFW_ICMP_BACKUP_PATH"
+        else
+            error "$(ui firewall_apply_failed)"
+            [[ -n "$UFW_ICMP_BACKUP_PATH" ]] && info "$(ui firewall_backup_label): $UFW_ICMP_BACKUP_PATH"
+        fi
+    fi
+    pause_menu
+}
+
+firewall_settings_menu() {
+    local choice="" state="" status=""
+    while true; do
+        show_header
+        screen_title firewall_title
+        printf '\n'
+        if command -v "$UFW_BIN" >/dev/null 2>&1; then
+            status=$("$UFW_BIN" status 2>/dev/null | head -n1 || true)
+            info "$(ui firewall_ufw_status): $(printf '%s' "$status" | sed 's/^Status: //')"
+            printf '\n'
+            "$UFW_BIN" status verbose 2>/dev/null || true
+        else
+            warning "$(ui firewall_ufw_missing)"
+        fi
+
+        if state=$(ufw_icmp_rule_state "$UFW_BEFORE_RULES"); then
+            if [[ "$state" == "enabled" ]]; then
+                status="$(ui firewall_ping_enabled)"
+            else
+                status="$(ui firewall_ping_disabled)"
+            fi
+            info "$(ui firewall_ping_status): $status"
+        else
+            warning "$(ui firewall_rule_ambiguous)"
+        fi
+
+        printf '\n'
+        menu_item 1 firewall_enable_ping
+        menu_item 2 firewall_disable_ping
+        printf '\n'
+        separator
+        menu_item 0 back
+        read -r -p "$(ui select_option): " choice || return
+        case "$choice" in
+            1) firewall_apply_icmp_interactive enabled ;;
+            2) firewall_apply_icmp_interactive disabled ;;
+            0) return ;;
+            *) warning "$(ui invalid_choice)"; sleep 1 ;;
+        esac
+    done
+}
+
 audit_firewall() {
     if ! command -v ufw >/dev/null 2>&1; then audit_add WARN "UFW firewall" "Not installed"; return; fi
     local status
@@ -3439,6 +3781,7 @@ main_menu() {
         menu_item 1 main_1
         menu_item 2 main_2
         menu_item 3 main_3
+        menu_item 4 main_4
         printf '\n'
         separator
         menu_item 0 main_0
@@ -3447,6 +3790,7 @@ main_menu() {
             1) audit_basic ;;
             2) ssh_configuration_menu ;;
             3) select_language ;;
+            4) firewall_settings_menu ;;
             0) log_action 'Exited'; printf '\n'; success "$(ui exit_done)"; exit 0 ;;
             *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
