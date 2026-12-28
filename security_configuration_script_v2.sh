@@ -2411,10 +2411,11 @@ ssh_config_editor_ufw_rule_present() {
     elif grep -Eq '^Status:[[:space:]]*inactive$' <<< "$status"; then
         added=$(ufw show added 2>/dev/null) || return 2
         awk -v port="$port" '
-            $1 != "ufw" || $2 != "allow" { next }
-            rule=tolower($3)
-            if (rule != port && rule != port "/tcp") next
-            if (NF == 3 || tolower($4) == "comment") found=1
+            $1 == "ufw" && $2 == "allow" {
+                rule=tolower($3)
+                if (rule != port && rule != port "/tcp") next
+                if (NF == 3 || tolower($4) == "comment") found=1
+            }
             END { exit(found ? 0 : 1) }
         ' <<< "$added"
     else
