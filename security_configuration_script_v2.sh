@@ -3846,11 +3846,10 @@ firewall_print_network_overview() {
     info "$(ui firewall_dns): $dns"
 
     if command -v ss >/dev/null 2>&1; then
+        # Preserve the %ifname suffix provided by ss; it identifies socket interface binding.
         listeners=$(ss -H -lntup 2>/dev/null | awk '
             {
                 protocol=toupper($1)
-                # Keep ss' %ifname suffix (for example 127.0.0.53%lo):
-                # it identifies the interface a socket is bound to.
                 address=$5
                 process=$7
                 sub(/^.*users:\(\(/, "", process)
