@@ -2311,7 +2311,21 @@ cat > "$ufw_port_test_root/bin/ufw" <<'UFW_PORT_TEST_STUB'
 #!/usr/bin/env bash
 case "$1" in
     status)
+        if [[ "$#" -ge 2 && "$2" == numbered ]]; then
+            [[ -z "$UFW_PORT_STATUS_LOG" ]] || printf 'numbered\n' >> "$UFW_PORT_STATUS_LOG"
+        fi
         printf 'Status: %s\n' "$UFW_PORT_STATUS"
+        if [[ "$#" -ge 2 && "$2" == numbered && "$UFW_PORT_STATUS" == active ]]; then
+            index=1
+            while IFS= read -r rule; do
+                [[ "$rule" == "ufw allow "* ]] || continue
+                target=$(printf '%s\n' "$rule" | sed 's/^ufw allow //')
+                printf '[%2d] %-26s ALLOW IN    Anywhere\n' "$index" "$target"
+                index=$((index + 1))
+                printf '[%2d] %-26s ALLOW IN    Anywhere (v6)\n' "$index" "$target (v6)"
+                index=$((index + 1))
+            done < "$UFW_PORT_RULES"
+        fi
         ;;
     show)
         [[ "$2" == added ]] || exit 2
@@ -2350,6 +2364,9 @@ export UFW_PORT_RULES="$ufw_port_rules"
 export UFW_PORT_STATUS=active
 export SSH_TEST_PORT=2225
 export SSH_CONNECTION=""
+ufw_port_status_log="$ufw_port_test_root/status-calls.log"
+export UFW_PORT_STATUS_LOG="$ufw_port_status_log"
+: > "$ufw_port_status_log"
 printf 'ufw allow 443/tcp\n' > "$ufw_port_rules"
 assert_true "UFW rule parser detects a global TCP allow rule" firewall_ufw_rule_present 443 tcp
 assert_false "UFW rule parser does not match the wrong protocol" firewall_ufw_rule_present 443 udp
@@ -2372,6 +2389,17 @@ assert_true "non-SSH UDP port rule can be removed" firewall_ufw_delete_port 8443
 assert_false "removed UDP rule is no longer present" firewall_ufw_rule_present 8443 udp
 assert_true "successful removal is reported" test "$FIREWALL_RULE_REMOVED" = yes
 assert_status 2 "non-existent allow rule cannot be removed" firewall_ufw_delete_port 65000 tcp
+
+: > "$ufw_port_status_log"
+ufw_rules_output="$TEST_ROOT/ufw-numbered-output.txt"
+firewall_print_ufw_rules > "$ufw_rules_output"
+assert_true "firewall display requests numbered status exactly once" test "$(wc -l < "$ufw_port_status_log")" -eq 1
+assert_contains "firewall display includes numbered rules" "[ 1]" "$ufw_rules_output"
+assert_not_contains "firewall display omits the duplicate verbose status" "Logging:" "$ufw_rules_output"
+
+assert_true "enabled ping state offers a disable action" grep -Fq 'menu_item 3 firewall_disable_ping' "$SCRIPT"
+assert_true "disabled ping state offers an enable action" grep -Fq 'menu_item 3 firewall_enable_ping' "$SCRIPT"
+assert_true "network overview separates DNS and listening ports" awk '/^firewall_print_network_overview\\(\\)/ { in_fn=1 } in_fn && /separator/ { sep=NR } in_fn && /firewall_listeners/ { listeners=NR } in_fn && /^}/ { in_fn=0 } END { exit !(sep && listeners && sep < listeners) }' "$SCRIPT"
 
 assert_true "main menu third option opens Firewall" grep -Fq '3) firewall_settings_menu ;;' "$SCRIPT"
 assert_false "main menu no longer offers runtime language switching" grep -Fq '3) select_language ;;' "$SCRIPT"

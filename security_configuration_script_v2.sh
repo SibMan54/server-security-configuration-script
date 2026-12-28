@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.15
+# Version: 2.0.0-dev.16
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.15"
+SCRIPT_VERSION="2.0.0-dev.16"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -42,8 +42,8 @@ ui() {
         ru:firewall_ping_enabled) printf 'Разрешены' ;;
         ru:firewall_ping_disabled) printf 'Запрещены' ;;
         ru:firewall_rule_ambiguous) printf 'Не удалось однозначно определить правило ICMP echo-request в /etc/ufw/before.rules. Изменения заблокированы.' ;;
-        ru:firewall_enable_ping) printf 'Разрешить ответы на ping (IPv4)' ;;
-        ru:firewall_disable_ping) printf 'Запретить ответы на ping (IPv4)' ;;
+        ru:firewall_enable_ping) printf 'Включить ответы на ping (IPv4)' ;;
+        ru:firewall_disable_ping) printf 'Отключить ответы на ping (IPv4)' ;;
         ru:firewall_ping_enable_hint) printf 'Будет активировано правило ICMP echo-request в /etc/ufw/before.rules.' ;;
         ru:firewall_ping_disable_hint) printf 'Правило ICMP echo-request будет закомментировано в /etc/ufw/before.rules.' ;;
         ru:firewall_apply_prompt) printf 'Для применения введите APPLY:' ;;
@@ -62,8 +62,8 @@ ui() {
         en:firewall_ping_enabled) printf 'Allowed' ;;
         en:firewall_ping_disabled) printf 'Blocked' ;;
         en:firewall_rule_ambiguous) printf 'Could not uniquely identify the ICMP echo-request rule in /etc/ufw/before.rules. Changes are blocked.' ;;
-        en:firewall_enable_ping) printf 'Allow ping replies (IPv4)' ;;
-        en:firewall_disable_ping) printf 'Block ping replies (IPv4)' ;;
+        en:firewall_enable_ping) printf 'Enable ping replies (IPv4)' ;;
+        en:firewall_disable_ping) printf 'Disable ping replies (IPv4)' ;;
         en:firewall_ping_enable_hint) printf 'The ICMP echo-request rule in /etc/ufw/before.rules will be activated.' ;;
         en:firewall_ping_disable_hint) printf 'The ICMP echo-request rule in /etc/ufw/before.rules will be commented out.' ;;
         en:firewall_apply_prompt) printf 'Type APPLY to continue:' ;;
@@ -3452,17 +3452,53 @@ firewall_valid_port() {
 }
 
 firewall_ufw_rule_present() {
-    local port="$1" protocol="$2" added=""
+    local port="$1" protocol="$2" status_output="" added="" target=""
     firewall_valid_port "$port" || return 1
     [[ "$protocol" == tcp || "$protocol" == udp ]] || return 1
     command -v "$UFW_BIN" >/dev/null 2>&1 || return 2
-    added=$("$UFW_BIN" show added 2>/dev/null) || return 2
-    awk -v target="$port/$protocol" '
-        tolower($1) == "ufw" && tolower($2) == "allow" && tolower($3) == target {
-            if (NF == 3 || tolower($4) == "comment") found=1
-        }
-        END { exit(found ? 0 : 1) }
-    ' <<< "$added"
+    target="$port/$protocol"
+    if (( $# >= 3 )); then status_output="$3"; fi
+    if [[ -z "$status_output" ]]; then
+        status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 2
+    fi
+
+    if grep -Fxq 'Status: active' <<< "$status_output"; then
+        awk -v target="$target" '
+            {
+                line=tolower($0)
+                if (line !~ /^[[:space:]]*\[[[:space:]]*[0-9]+\]/) next
+                sub(/^.*\][[:space:]]*/, "", line)
+                count=split(line, fields, /[[:space:]]+/)
+                index=1
+                if (fields[2] == "(v6)") index=2
+                if (fields[1] == target &&
+                    fields[index+1] == "allow" &&
+                    fields[index+2] == "in" &&
+                    fields[index+3] == "anywhere") {
+                    found=1
+                }
+            }
+            END { exit(found ? 0 : 1) }
+        ' <<< "$status_output"
+    elif grep -Fxq 'Status: inactive' <<< "$status_output"; then
+        added=$("$UFW_BIN" show added 2>/dev/null) || return 2
+        awk -v target="$target" '
+            {
+                line=tolower($0)
+                sub(/#.*/, "", line)
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+                count=split(line, fields, /[[:space:]]+/)
+                if (fields[1] == "ufw" && fields[2] == "allow" &&
+                    fields[3] == target &&
+                    (count == 3 || fields[4] == "comment")) {
+                    found=1
+                }
+            }
+            END { exit(found ? 0 : 1) }
+        ' <<< "$added"
+    else
+        return 2
+    fi
 }
 
 firewall_ufw_add_port() {
@@ -3473,14 +3509,14 @@ firewall_ufw_add_port() {
     firewall_valid_port "$port" || return 1
     [[ "$protocol" == tcp || "$protocol" == udp ]] || return 1
     command -v "$UFW_BIN" >/dev/null 2>&1 || return 2
-    status=$("$UFW_BIN" status 2>/dev/null) || return 2
+    status=$("$UFW_BIN" status numbered 2>/dev/null) || return 2
     if grep -Fxq 'Status: inactive' <<< "$status"; then
         FIREWALL_UFW_INACTIVE=yes
     elif ! grep -Fxq 'Status: active' <<< "$status"; then
         return 2
     fi
 
-    if firewall_ufw_rule_present "$port" "$protocol"; then
+    if firewall_ufw_rule_present "$port" "$protocol" "$status"; then
         FIREWALL_RULE_ALREADY_PRESENT=yes
         return 0
     else
@@ -3553,14 +3589,14 @@ firewall_ufw_delete_port() {
     firewall_valid_port "$port" || return 1
     [[ "$protocol" == tcp || "$protocol" == udp ]] || return 1
     command -v "$UFW_BIN" >/dev/null 2>&1 || return 2
-    status=$("$UFW_BIN" status 2>/dev/null) || return 2
+    status=$("$UFW_BIN" status numbered 2>/dev/null) || return 2
     if grep -Fxq 'Status: inactive' <<< "$status"; then
         FIREWALL_UFW_INACTIVE=yes
     elif ! grep -Fxq 'Status: active' <<< "$status"; then
         return 2
     fi
 
-    if firewall_ufw_rule_present "$port" "$protocol"; then
+    if firewall_ufw_rule_present "$port" "$protocol" "$status"; then
         :
     else
         present_rc=$?
@@ -3713,6 +3749,9 @@ firewall_print_network_overview() {
     [[ -n "$dns" ]] || dns="$(ui effective_unknown)"
     info "$(ui firewall_dns):"
     printf '%s\n' "$dns"
+    printf '\n'
+    separator
+    printf '\n'
 
     if command -v ss >/dev/null 2>&1; then
         listeners=$(ss -H -lntup 2>/dev/null | awk '{print $1, $5, $7}' | sed -n '1,12p')
@@ -3723,22 +3762,25 @@ firewall_print_network_overview() {
 }
 
 firewall_print_ufw_rules() {
-    local status=""
+    local status_output="" status=""
     if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
         warning "$(ui firewall_not_installed)"
         return
     fi
-    status=$("$UFW_BIN" status 2>/dev/null | head -n1 || true)
+
+    # One status request is enough; numbered output includes the state and rules.
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || {
+        warning "$(ui firewall_port_operation_failed)"
+        return
+    }
+    status=$(printf '%s\n' "$status_output" | head -n1)
     info "$(ui firewall_ufw_status): $status"
     printf '\n%s\n' "$(ui firewall_rules_title)"
-    if [[ "$status" == "Status: active" ]]; then
-        "$UFW_BIN" status verbose 2>/dev/null || warning "$(ui firewall_port_operation_failed)"
-        printf '\n'
-        "$UFW_BIN" status numbered 2>/dev/null || warning "$(ui firewall_port_operation_failed)"
-    elif [[ "$status" == "Status: inactive" ]]; then
-        "$UFW_BIN" show added 2>/dev/null || warning "$(ui firewall_port_operation_failed)"
+    printf '%s\n' "$status_output"
+
+    if [[ "$status" == "Status: inactive" ]]; then
         warning "$(ui firewall_inactive_rules_notice)"
-    else
+    elif [[ "$status" != "Status: active" ]]; then
         warning "$(ui firewall_port_operation_failed)"
     fi
 }
@@ -4040,9 +4082,13 @@ firewall_settings_menu() {
         printf '\n'
 
         if state=$(ufw_icmp_rule_state "$UFW_BEFORE_RULES"); then
-            if [[ "$state" == enabled ]]; then ping_status="$(ui firewall_ping_enabled)"
-            else ping_status="$(ui firewall_ping_disabled)"; fi
-            info "$(ui firewall_ping_status): $ping_status"
+            if [[ "$state" == enabled ]]; then
+                ping_status="$(ui firewall_ping_enabled)"
+                info "$(ui firewall_ping_status): $ping_status"
+            else
+                ping_status="$(ui firewall_ping_disabled)"
+                info "$(ui firewall_ping_status): $ping_status"
+            fi
         else
             warning "$(ui firewall_rule_ambiguous)"
         fi
@@ -4050,7 +4096,11 @@ firewall_settings_menu() {
         printf '\n'
         menu_item 1 firewall_add_port
         menu_item 2 firewall_remove_port
-        menu_item 3 firewall_toggle_ping
+        if [[ "$state" == enabled ]]; then
+            menu_item 3 firewall_disable_ping
+        elif [[ "$state" == disabled ]]; then
+            menu_item 3 firewall_enable_ping
+        fi
         printf '\n'
         separator
         menu_item 0 back
