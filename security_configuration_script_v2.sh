@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.18
+# Version: 2.0.0-dev.19
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.18"
+SCRIPT_VERSION="2.0.0-dev.19"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -112,6 +112,22 @@ ui() {
         ru:firewall_no_network_tools) printf 'Команда ip не найдена; сетевые адреса и маршруты недоступны.' ;;
         ru:firewall_no_listeners) printf 'Слушающие порты не обнаружены или команда ss недоступна.' ;;
         ru:firewall_not_installed) printf 'UFW не установлен. Управление правилами недоступно.' ;;
+        ru:firewall_audit_host) printf 'Сервер' ;;
+        ru:firewall_audit_interface) printf 'Интерфейс' ;;
+        ru:firewall_audit_address_missing) printf 'IP-адреса интерфейсов' ;;
+        ru:firewall_audit_gateway4) printf 'Шлюз IPv4' ;;
+        ru:firewall_audit_gateway6) printf 'Шлюз IPv6' ;;
+        ru:firewall_audit_dns) printf 'DNS-серверы' ;;
+        ru:firewall_audit_listener) printf 'Слушатель' ;;
+        ru:firewall_audit_listeners) printf 'Слушающие порты' ;;
+        ru:firewall_listener_local_detail) printf 'Только локально' ;;
+        ru:firewall_listener_all_detail) printf 'Все интерфейсы; доступность зависит от firewall' ;;
+        ru:firewall_listener_network_detail) printf 'Сетевой адрес; доступность зависит от firewall' ;;
+        ru:firewall_audit_ufw_rule) printf 'Правило UFW' ;;
+        ru:firewall_audit_saved_rule) printf 'Сохранённое правило UFW' ;;
+        ru:firewall_audit_no_rules) printf 'Правила не обнаружены' ;;
+        ru:firewall_ufw_inactive_details) printf 'Выключен: сохранённые правила сейчас не фильтруют входящий трафик' ;;
+        ru:firewall_audit_ss_missing) printf 'Команда ss недоступна' ;;
         en:firewall_network_info) printf 'NETWORK PARAMETERS' ;;
         en:firewall_hostname) printf 'Hostname' ;;
         en:firewall_addresses) printf 'Active interfaces and IP addresses' ;;
@@ -144,6 +160,22 @@ ui() {
         en:firewall_no_network_tools) printf 'The ip command is unavailable; network addresses and routes cannot be shown.' ;;
         en:firewall_no_listeners) printf 'No listening sockets found or the ss command is unavailable.' ;;
         en:firewall_not_installed) printf 'UFW is not installed. Rule management is unavailable.' ;;
+        en:firewall_audit_host) printf 'Server' ;;
+        en:firewall_audit_interface) printf 'Interface' ;;
+        en:firewall_audit_address_missing) printf 'Interface addresses' ;;
+        en:firewall_audit_gateway4) printf 'IPv4 gateway' ;;
+        en:firewall_audit_gateway6) printf 'IPv6 gateway' ;;
+        en:firewall_audit_dns) printf 'DNS servers' ;;
+        en:firewall_audit_listener) printf 'Listener' ;;
+        en:firewall_audit_listeners) printf 'Listening sockets' ;;
+        en:firewall_listener_local_detail) printf 'Local only' ;;
+        en:firewall_listener_all_detail) printf 'All interfaces; reachability depends on firewall' ;;
+        en:firewall_listener_network_detail) printf 'Network address; reachability depends on firewall' ;;
+        en:firewall_audit_ufw_rule) printf 'UFW rule' ;;
+        en:firewall_audit_saved_rule) printf 'Saved UFW rule' ;;
+        en:firewall_audit_no_rules) printf 'No rules found' ;;
+        en:firewall_ufw_inactive_details) printf 'Inactive: saved rules are not filtering incoming traffic' ;;
+        en:firewall_audit_ss_missing) printf 'ss command is unavailable' ;;
         ru:system_audit_title) printf 'ОБЩИЙ АУДИТ БЕЗОПАСНОСТИ' ;;
         ru:ssh_menu_title) printf 'SSH И УПРАВЛЕНИЕ ДОСТУПОМ' ;;
         ru:ssh_1) printf 'Обзор безопасности SSH' ;;
@@ -557,16 +589,6 @@ success() { printf '%b' "${GREEN}[OK]${NC} "; printf '%s\n' "$*"; }
 warning() { printf '%b' "${YELLOW}[WARNING]${NC} "; printf '%s\n' "$*"; }
 error()   { printf '%b' "${RED}[ERROR]${NC} "; printf '%s\n' "$*" >&2; }
 separator(){ printf '%b\n' "$GRAY──────────────────────────────────────────────────────────────$NC"; }
-section_frame() {
-    local title="$1" inner_width=56 border="" framed_title=""
-    printf -v border '%*s' "$inner_width" ''
-    border="${border// /─}"
-    framed_title="  $title"
-
-    printf '%b  ┌%s┐%b\n' "$GRAY" "$border" "$NC"
-    printf '%b  │%b%-*s%b│%b\n' "$GRAY" "$GREEN" "$inner_width" "$framed_title" "$GRAY" "$NC"
-    printf '%b  └%s┘%b\n' "$GRAY" "$border" "$NC"
-}
 
 screen_title() {
     local title
@@ -3737,17 +3759,87 @@ firewall_remove_port_interactive() {
     pause_menu
 }
 
-firewall_print_network_overview() {
-    local host="" addresses="" route4_raw="" route6_raw="" route4="" route6=""
-    local dns_raw="" dns="" listeners=""
+firewall_listener_scope() {
+    local address="${1:-}"
 
-    section_frame "$(ui firewall_network_info)"
+    # ss marks loopback listeners with 127/8, ::1 or an interface zone such as %lo.
+    case "$address" in
+        localhost:*|127.*:*|*%lo:*|*%lo\]:*)
+            printf 'local'
+            return 0
+            ;;
+    esac
+    if [[ "$address" == "[::1]:"* || "$address" == "::1:"* || "$address" == "::ffff:127."* ]]; then
+        printf 'local'
+    elif [[ "$address" == 0.0.0.0:* || "$address" == \*:* || "$address" == "[::]:"* || "$address" == :::* ]]; then
+        printf 'all'
+    else
+        printf 'network'
+    fi
+}
+
+firewall_audit_listeners() {
+    local protocol="" address="" process="" port="" scope="" details="" label=""
+    local listener_count=0
+
+    if ! command -v ss >/dev/null 2>&1; then
+        audit_add INFO "$(ui firewall_audit_listeners)" "$(ui firewall_audit_ss_missing)"
+        return
+    fi
+
+    # Keep the %ifname suffix supplied by ss; it identifies the bound interface.
+    while IFS=$'\t' read -r protocol address process; do
+        [[ -n "$protocol" && -n "$address" ]] || continue
+        port="${address##*:}"
+        scope=$(firewall_listener_scope "$address")
+        label="$(ui firewall_audit_listener) $protocol/$port — ${process:-unknown}"
+
+        case "$scope" in
+            local)
+                details="$(ui firewall_listener_local_detail): $address"
+                audit_add OK "$label" "$details"
+                ;;
+            all)
+                details="$(ui firewall_listener_all_detail): $address"
+                audit_add WARN "$label" "$details"
+                ;;
+            *)
+                details="$(ui firewall_listener_network_detail): $address"
+                audit_add WARN "$label" "$details"
+                ;;
+        esac
+        listener_count=$((listener_count + 1))
+    done < <(
+        ss -H -lntup 2>/dev/null | awk '
+            NF >= 5 {
+                protocol=toupper($1)
+                address=$5
+                process="-"
+                if (match($0, /users:\(\("[^"]+"/)) {
+                    process=substr($0, RSTART, RLENGTH)
+                    sub(/^.*users:\(\("/, "", process)
+                    sub(/"$/, "", process)
+                }
+                printf "%s\t%s\t%s\n", protocol, address, process
+            }
+        '
+    )
+
+    if (( listener_count == 0 )); then
+        audit_add INFO "$(ui firewall_audit_listeners)" "$(ui firewall_no_listeners)"
+    fi
+}
+
+firewall_audit_network() {
+    local host="" address_rows="" device="" ipv4="" ipv6="" details=""
+    local route4_raw="" route6_raw="" route4="" route6="" dns_raw="" dns=""
+
     host=$(hostnamectl --static 2>/dev/null || hostname 2>/dev/null || true)
     [[ -n "$host" ]] || host=unknown
-    info "$(ui firewall_hostname): $host"
+    audit_add INFO "$(ui firewall_audit_host)" "$host"
 
     if command -v ip >/dev/null 2>&1; then
-        addresses=$(
+        address_rows=$(
             {
                 ip -o -4 addr show up scope global 2>/dev/null || true
                 ip -o -6 addr show up scope global 2>/dev/null || true
@@ -3769,17 +3861,21 @@ firewall_print_network_overview() {
                 END {
                     for (i=1; i<=count; i++) {
                         device=order[i]
-                        printf "  %-8s", device
-                        if (ipv4[device] != "") printf "IPv4: %s  ", ipv4[device]
-                        if (ipv6[device] != "") printf "IPv6: %s", ipv6[device]
-                        printf "\n"
+                        printf "%s\t%s\t%s\n", device, ipv4[device], ipv6[device]
                     }
                 }
             '
         )
-        info "$(ui firewall_addresses):"
-        [[ -n "$addresses" ]] || addresses="$(ui effective_unknown)"
-        printf '%s\n' "$addresses"
+        if [[ -n "$address_rows" ]]; then
+            while IFS=$'\t' read -r device ipv4 ipv6; do
+                details=""
+                [[ -n "$ipv4" ]] && details="IPv4: $ipv4"
+                [[ -n "$ipv6" ]] && details+="${details:+; }IPv6: $ipv6"
+                audit_add INFO "$(ui firewall_audit_interface) $device" "$details"
+            done <<< "$address_rows"
+        else
+            audit_add WARN "$(ui firewall_audit_address_missing)" "$(ui effective_unknown)"
+        fi
 
         route4_raw=$(ip -4 route show default 2>/dev/null | head -n1 || true)
         route6_raw=$(ip -6 route show default 2>/dev/null | head -n1 || true)
@@ -3796,7 +3892,7 @@ firewall_print_network_overview() {
                     else printf "dev %s", device
                 }
             }' <<< "$route4_raw")
-            [[ -n "$route4" ]] && info "$(ui firewall_route4): $route4"
+            [[ -n "$route4" ]] && audit_add INFO "$(ui firewall_audit_gateway4)" "$route4"
         fi
         if [[ -n "$route6_raw" ]]; then
             route6=$(awk '{
@@ -3811,10 +3907,10 @@ firewall_print_network_overview() {
                     else printf "dev %s", device
                 }
             }' <<< "$route6_raw")
-            [[ -n "$route6" ]] && info "$(ui firewall_route6): $route6"
+            [[ -n "$route6" ]] && audit_add INFO "$(ui firewall_audit_gateway6)" "$route6"
         fi
     else
-        warning "$(ui firewall_no_network_tools)"
+        audit_add WARN "$(ui firewall_audit_address_missing)" "$(ui firewall_no_network_tools)"
     fi
 
     if command -v resolvectl >/dev/null 2>&1; then
@@ -3843,77 +3939,72 @@ firewall_print_network_overview() {
         ' /etc/resolv.conf)
     fi
     [[ -n "$dns" ]] || dns="$(ui effective_unknown)"
-    info "$(ui firewall_dns): $dns"
+    audit_add INFO "$(ui firewall_audit_dns)" "$dns"
 
-    if command -v ss >/dev/null 2>&1; then
-        # Preserve the %ifname suffix provided by ss; it identifies socket interface binding.
-        listeners=$(ss -H -lntup 2>/dev/null | awk '
-            {
-                protocol=toupper($1)
-                address=$5
-                process=$7
-                sub(/^.*users:\(\(/, "", process)
-                sub(/,.*/, "", process)
-                gsub(/"/, "", process)
-                if (process == "") process="-"
-                printf "  %-4s %-25s %s\n", protocol, address, process
-            }
-        ' | sed -n '1,12p')
-    fi
-    printf '\n'
-    info "$(ui firewall_listeners):"
-    if [[ -n "$listeners" ]]; then printf '%s\n' "$listeners"
-    else printf '%s\n' "$(ui firewall_no_listeners)"; fi
+    firewall_audit_listeners
 }
 
-firewall_print_ufw_rules() {
-    local status_output="" status="" added_output="" saved_rules="" status_label=""
+firewall_audit_ufw() {
+    local status_output="" status="" added_output="" line="" number="" rule_count=0
+
     if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
-        warning "$(ui firewall_not_installed)"
+        audit_add WARN "$(ui firewall_ufw_status)" "$(ui firewall_not_installed)"
         return
     fi
 
-    # One status request is enough; numbered output includes the state and active rules.
+    # Keep one numbered status snapshot for state and active rule rendering.
     status_output=$("$UFW_BIN" status numbered 2>/dev/null) || {
-        warning "$(ui firewall_port_operation_failed)"
+        audit_add WARN "$(ui firewall_ufw_status)" "$(ui firewall_port_operation_failed)"
         return
     }
     status=$(printf '%s\n' "$status_output" | head -n1)
 
     if [[ "$status" == "Status: active" ]]; then
-        status_label="$(ui firewall_ufw_active)"
+        audit_add OK "$(ui firewall_ufw_status)" "$(ui firewall_ufw_active)"
+        while IFS= read -r line; do
+            if [[ "$line" =~ ^[[:space:]]*\[[[:space:]]*([0-9]+)\] ]]; then
+                number="${BASH_REMATCH[1]}"
+                line=$(sed -E 's/^[[:space:]]*\[[[:space:]]*[0-9]+\][[:space:]]*//' <<< "$line")
+                audit_add INFO "$(ui firewall_audit_ufw_rule) #$number" "$line"
+                rule_count=$((rule_count + 1))
+            fi
+        done <<< "$status_output"
+        if (( rule_count == 0 )); then
+            audit_add INFO "$(ui firewall_ufw_status)" "$(ui firewall_audit_no_rules)"
+        fi
     elif [[ "$status" == "Status: inactive" ]]; then
-        status_label="$(ui firewall_ufw_inactive)"
-    else
-        status_label="$status"
-    fi
-    info "$(ui firewall_ufw_status): $status_label"
-    section_frame "$(ui firewall_rules_title)"
-
-    if [[ "$status" == "Status: active" ]]; then
-        # The localized state is already printed above; skip status line in UFW output.
-        printf '%s\n' "$status_output" | sed '1d'
-    elif [[ "$status" == "Status: inactive" ]]; then
+        audit_add WARN "$(ui firewall_ufw_status)" "$(ui firewall_ufw_inactive_details)"
         added_output=$("$UFW_BIN" show added 2>/dev/null) || {
-            warning "$(ui firewall_port_operation_failed)"
-            warning "$(ui firewall_inactive_rules_notice)"
+            audit_add WARN "$(ui firewall_audit_saved_rule)" "$(ui firewall_port_operation_failed)"
             return
         }
-        saved_rules=$(awk 'tolower($1) == "ufw" { print "    " $0 }' <<< "$added_output")
-        printf '\n%s\n' "$(ui firewall_saved_rules)"
-        if [[ -n "$saved_rules" ]]; then
-            printf '%s\n' "$saved_rules"
-        else
-            info "$(ui firewall_saved_rules_empty)"
+        while IFS= read -r line; do
+            [[ "$line" == ufw\\ * ]] || continue
+            rule_count=$((rule_count + 1))
+            audit_add INFO "$(ui firewall_audit_saved_rule) #$rule_count" "$line"
+        done <<< "$added_output"
+        if (( rule_count == 0 )); then
+            audit_add INFO "$(ui firewall_audit_saved_rule)" "$(ui firewall_audit_no_rules)"
         fi
-        printf '\n'
-        warning "$(ui firewall_inactive_rules_notice)"
     else
-        printf '%s\n' "$status_output"
-        warning "$(ui firewall_port_operation_failed)"
+        audit_add WARN "$(ui firewall_ufw_status)" "${status:-$(ui firewall_port_operation_failed)}"
     fi
 }
 
+firewall_audit_ping() {
+    local state="" level=INFO details=""
+    if state=$(ufw_icmp_rule_state "$UFW_BEFORE_RULES"); then
+        if [[ "$state" == enabled ]]; then
+            details="$(ui firewall_ping_enabled)"
+        else
+            details="$(ui firewall_ping_disabled)"
+        fi
+    else
+        level=WARN
+        details="$(ui firewall_rule_ambiguous)"
+    fi
+    audit_add "$level" "$(ui firewall_ping_status)" "$details"
+}
 ufw_icmp_rule_state() {
     local file="$1"
     [[ -f "$file" && ! -L "$file" && -r "$file" ]] || return 2
@@ -4200,26 +4291,21 @@ firewall_toggle_ping_interactive() {
 }
 
 firewall_settings_menu() {
-    local choice="" state="" ping_status=""
+    local choice="" state=""
     while true; do
         show_header
         screen_title firewall_title
-        printf '\n'
-        firewall_print_network_overview
-        printf '\n'
-        firewall_print_ufw_rules
-        printf '\n'
+
+        audit_reset
+        firewall_audit_network
+        firewall_audit_ufw
+        firewall_audit_ping
+        audit_print
 
         if state=$(ufw_icmp_rule_state "$UFW_BEFORE_RULES"); then
-            if [[ "$state" == enabled ]]; then
-                ping_status="$(ui firewall_ping_enabled)"
-                info "$(ui firewall_ping_status): $ping_status"
-            else
-                ping_status="$(ui firewall_ping_disabled)"
-                info "$(ui firewall_ping_status): $ping_status"
-            fi
+            :
         else
-            warning "$(ui firewall_rule_ambiguous)"
+            state=""
         fi
 
         printf '\n'
@@ -4243,7 +4329,6 @@ firewall_settings_menu() {
         esac
     done
 }
-
 audit_firewall() {
     if ! command -v ufw >/dev/null 2>&1; then audit_add WARN "UFW firewall" "Not installed"; return; fi
     local status

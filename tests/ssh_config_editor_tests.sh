@@ -2303,6 +2303,14 @@ assert_true "SSH socket parser uses actual Stream listeners" \
 assert_status 2 "SSH socket parser rejects unrecognized listener data" \
     firewall_parse_ssh_ports $'port 22' 'unknown listener'
 
+assert_true "listener scope classifies IPv4 loopback as local" test "$(firewall_listener_scope '127.0.0.1:443')" = local
+assert_true "listener scope classifies systemd-resolved loopback zone as local" test "$(firewall_listener_scope '127.0.0.53%lo:53')" = local
+assert_true "listener scope classifies IPv6 loopback as local" test "$(firewall_listener_scope '[::1]:53')" = local
+assert_true "listener scope classifies wildcard IPv4 as all interfaces" test "$(firewall_listener_scope '0.0.0.0:443')" = all
+assert_true "listener scope classifies wildcard hostname as all interfaces" test "$(firewall_listener_scope '*:443')" = all
+assert_true "listener scope classifies wildcard IPv6 as all interfaces" test "$(firewall_listener_scope '[::]:443')" = all
+assert_true "listener scope classifies explicit non-loopback address as network" test "$(firewall_listener_scope '192.0.2.10:443')" = network
+
 ufw_port_test_root="$TEST_ROOT/ufw-ports"
 mkdir -p "$ufw_port_test_root/bin"
 ufw_port_rules="$ufw_port_test_root/added.rules"
@@ -2419,46 +2427,48 @@ assert_status 2 "non-existent allow rule cannot be removed" firewall_ufw_delete_
 
 : > "$ufw_port_status_log"
 ufw_rules_output="$TEST_ROOT/ufw-numbered-output.txt"
-firewall_print_ufw_rules > "$ufw_rules_output"
-assert_true "firewall display requests numbered status exactly once" test "$(wc -l < "$ufw_port_status_log")" -eq 1
-assert_contains "firewall display includes numbered rules" "[ 1]" "$ufw_rules_output"
-assert_not_contains "firewall display omits the duplicate verbose status" "Logging:" "$ufw_rules_output"
+audit_reset
+firewall_audit_ufw
+assert_true "firewall audit requests numbered status exactly once" test "$(wc -l < "$ufw_port_status_log")" -eq 1
+audit_print > "$ufw_rules_output"
+assert_contains "firewall audit shows active TCP rule" "443/tcp" "$ufw_rules_output"
+assert_contains "firewall audit shows active UFW status" "$(ui firewall_ufw_active)" "$ufw_rules_output"
+assert_not_contains "firewall audit omits duplicate raw status line" "Status: active" "$ufw_rules_output"
 
 printf 'ufw allow 8443/udp\n' >> "$ufw_port_rules"
 export UFW_PORT_STATUS=inactive
 : > "$ufw_port_status_log"
-firewall_print_ufw_rules > "$ufw_rules_output"
-assert_true "inactive firewall display requests numbered status once" test "$(wc -l < "$ufw_port_status_log")" -eq 1
-assert_contains "inactive firewall display shows saved TCP rules" "ufw allow 443/tcp" "$ufw_rules_output"
-assert_contains "inactive firewall display shows saved UDP rules" "ufw allow 8443/udp" "$ufw_rules_output"
-assert_contains "inactive firewall display warns that rules are not active" "$(ui firewall_inactive_rules_notice)" "$ufw_rules_output"
-assert_true "inactive UFW warning is separated from saved rules by a blank line" awk '/ufw allow 8443\/udp/ { last_rule=NR } /WARNING/ { warning_line=NR } END { exit !(last_rule && warning_line == last_rule + 2) }' "$ufw_rules_output"
+audit_reset
+firewall_audit_ufw
+assert_true "inactive firewall audit requests numbered status once" test "$(wc -l < "$ufw_port_status_log")" -eq 1
+audit_print > "$ufw_rules_output"
+assert_contains "inactive firewall audit shows saved TCP rules" "ufw allow 443/tcp" "$ufw_rules_output"
+assert_contains "inactive firewall audit shows saved UDP rules" "ufw allow 8443/udp" "$ufw_rules_output"
+assert_contains "inactive firewall audit warns that rules are not active" "$(ui firewall_ufw_inactive_details)" "$ufw_rules_output"
 export UFW_PORT_STATUS=active
 
-network_heading="$TEST_ROOT/network-heading.txt"
-section_frame "$(ui firewall_network_info)" > "$network_heading"
-assert_contains "section heading has a framed top border" "┌" "$network_heading"
-assert_contains "section heading top border is drawn with horizontal lines" "┌─────" "$network_heading"
-assert_contains "section heading is indented inside the frame" "  СЕТЕВЫЕ ПАРАМЕТРЫ" "$network_heading"
-assert_contains "section heading has a framed bottom border" "└" "$network_heading"
-
 network_output="$TEST_ROOT/network-overview.txt"
-firewall_print_network_overview > "$network_output"
-assert_contains "network overview displays global IPv4 address" "IPv4: 192.0.2.10/24" "$network_output"
-assert_contains "network overview displays global IPv6 address" "IPv6: 2001:db8::10/64" "$network_output"
-assert_contains "network overview displays a concise gateway" "192.0.2.1 (eth0)" "$network_output"
-assert_not_contains "network overview omits routing protocol metadata" "proto static" "$network_output"
-assert_contains "network overview deduplicates and cleans DNS addresses" "1.1.1.1, 1.0.0.1, 8.8.8.8" "$network_output"
-assert_not_contains "network overview omits DNS provider annotations" "#dns.google" "$network_output"
-assert_contains "listener output retains useful process names" "nginx" "$network_output"
-assert_contains "ss interface suffix is preserved without parser corruption" "127.0.0.53%lo:53" "$network_output"
-assert_not_contains "listener output omits process identifiers" "pid=" "$network_output"
-assert_not_contains "network overview omits the loopback interface" "lo " "$network_output"
-assert_not_contains "network overview omits link-local interface state" "UNKNOWN" "$network_output"
+audit_reset
+firewall_audit_network
+audit_print > "$network_output"
+assert_contains "network audit displays global IPv4 address" "IPv4: 192.0.2.10/24" "$network_output"
+assert_contains "network audit displays global IPv6 address" "IPv6: 2001:db8::10/64" "$network_output"
+assert_contains "network audit displays concise gateway" "192.0.2.1 (eth0)" "$network_output"
+assert_not_contains "network audit omits routing protocol metadata" "proto static" "$network_output"
+assert_contains "network audit deduplicates and cleans DNS addresses" "1.1.1.1, 1.0.0.1, 8.8.8.8" "$network_output"
+assert_not_contains "network audit omits DNS provider annotations" "#dns.google" "$network_output"
+assert_contains "listener audit retains useful process names" "nginx" "$network_output"
+assert_contains "listener audit preserves ss interface suffix" "127.0.0.53%lo:53" "$network_output"
+assert_contains "listener audit marks loopback binding as local" "$(ui firewall_listener_local_detail)" "$network_output"
+assert_contains "listener audit marks all-interface binding for review" "$(ui firewall_listener_all_detail)" "$network_output"
+assert_contains "listener audit labels a network-bound listener as warning" "[WARN]" "$network_output"
+assert_not_contains "listener audit omits process identifiers" "pid=" "$network_output"
+assert_not_contains "network audit omits a separate loopback interface row" "Интерфейс lo" "$network_output"
+assert_not_contains "network audit omits unknown placeholders for present addresses" "UNKNOWN" "$network_output"
+assert_contains "Firewall screen invokes shared audit renderer" "audit_print" "$SCRIPT"
 
-assert_true "enabled ping state offers a disable action" grep -Fq 'menu_item 3 firewall_disable_ping' "$SCRIPT"
+assert_true "enabled ping state offers a disable action" grep -Fq 'menu_item 3 firewall_disable_ping' "$SCRIPT"assert_true "enabled ping state offers a disable action" grep -Fq 'menu_item 3 firewall_disable_ping' "$SCRIPT"
 assert_true "disabled ping state offers an enable action" grep -Fq 'menu_item 3 firewall_enable_ping' "$SCRIPT"
-assert_false "network overview no longer inserts a horizontal divider" awk '/^firewall_print_network_overview\(\)/ { in_fn=1 } in_fn && /separator/ { found=1 } in_fn && /^}/ { in_fn=0 } END { exit found ? 0 : 1 }' "$SCRIPT"
 
 assert_true "main menu third option opens Firewall" grep -Fq '3) firewall_settings_menu ;;' "$SCRIPT"
 assert_false "main menu no longer offers runtime language switching" grep -Fq '3) select_language ;;' "$SCRIPT"
