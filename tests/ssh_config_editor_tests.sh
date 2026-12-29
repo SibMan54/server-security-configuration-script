@@ -2554,6 +2554,187 @@ SSH_BACKUP_DIR="$SSH_USER_SAVED_BACKUP_DIR"
 unset SSH_USER_TEST_PASSWD SSH_USER_TEST_GROUPS SSH_USER_TEST_USER_GROUPS SSH_USER_TEST_HOME_ROOT
 unset SSH_USER_TEST_NEXT_UID SSH_USER_TEST_NEXT_GID SSH_USER_ADDUSER_FAIL SSH_USER_USERMOD_FAIL SSH_USER_USERDEL_FAIL SSH_USER_TEST_AUTHORIZED_KEYS SSH_USER_TEST_MODE SSH_USER_TEST_UID_MIN SSH_USER_TEST_SKIP_PROCESS_CHECK
 
+# Automatic APT security updates: isolated command stubs and private test paths.
+apt_updates_test_root="$TEST_ROOT/apt-updates"
+apt_updates_test_bin="$apt_updates_test_root/bin"
+apt_updates_test_config="$apt_updates_test_root/etc/apt/apt.conf.d"
+apt_updates_test_backup="$apt_updates_test_root/var/backups/apt"
+apt_updates_test_locks="$apt_updates_test_root/locks"
+apt_updates_test_state="$apt_updates_test_root/systemd-state"
+mkdir -p "$apt_updates_test_bin" "$apt_updates_test_config" "$apt_updates_test_backup" "$apt_updates_test_locks" "$apt_updates_test_state"
+chmod 0700 "$apt_updates_test_root" "$apt_updates_test_root/etc" "$apt_updates_test_root/etc/apt" "$apt_updates_test_config" "$apt_updates_test_root/var" "$apt_updates_test_root/var/backups" "$apt_updates_test_backup" "$apt_updates_test_locks" "$apt_updates_test_state"
+printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\nUnattended-Upgrade::Automatic-Reboot "false";\n' > "$apt_updates_test_config/20auto-upgrades.conf"
+printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\nUnattended-Upgrade::Automatic-Reboot "false";\nUnattended-Upgrade::Allowed-Origins { "Ubuntu:noble-security"; };\n' > "$apt_updates_test_config/50unattended-upgrades"
+for lock_name in dpkg.lock-frontend dpkg.lock apt-lists.lock apt-archives.lock; do : > "$apt_updates_test_locks/$lock_name"; done
+touch "$apt_updates_test_root/package.installed"
+printf 'apt-daily.timer disabled inactive\napt-daily-upgrade.timer disabled inactive\n' > "$apt_updates_test_state/timers"
+
+cat > "$apt_updates_test_bin/dpkg-query" <<'DPKG_QUERY_UPDATES_TEST'
+#!/usr/bin/env bash
+[[ "$1" == -W && "$3" == unattended-upgrades ]] || exit 2
+[[ -f "$APT_UPDATES_TEST_PACKAGE_FILE" ]] || exit 1
+printf 'install ok installed\n'
+DPKG_QUERY_UPDATES_TEST
+
+cat > "$apt_updates_test_bin/apt-config" <<'APT_CONFIG_UPDATES_TEST'
+#!/usr/bin/env bash
+[[ "$1" == dump ]] || exit 2
+for file in "$APT_UPDATES_TEST_CONFIG_DIR"/*; do
+    [[ -f "$file" && ! -L "$file" ]] || continue
+    cat -- "$file"
+done
+APT_CONFIG_UPDATES_TEST
+
+cat > "$apt_updates_test_bin/apt-get" <<'APT_GET_UPDATES_TEST'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$APT_UPDATES_TEST_APTGET_LOG"
+[[ "$APT_UPDATES_TEST_APTGET_FAIL" != yes ]] || exit 1
+case "$1" in
+    update) exit 0 ;;
+    install)
+        [[ " $* " == *" unattended-upgrades "* ]] || exit 2
+        touch "$APT_UPDATES_TEST_PACKAGE_FILE"
+        ;;
+    *) exit 2 ;;
+esac
+APT_GET_UPDATES_TEST
+
+cat > "$apt_updates_test_bin/fuser" <<'FUSER_UPDATES_TEST'
+#!/usr/bin/env bash
+[[ "$APT_UPDATES_TEST_LOCK_BUSY" == yes ]] && exit 0
+exit 1
+FUSER_UPDATES_TEST
+
+cat > "$apt_updates_test_bin/systemctl" <<'SYSTEMCTL_UPDATES_TEST'
+#!/usr/bin/env bash
+state_file="$APT_UPDATES_TEST_SYSTEMD_STATE/timers"
+[[ -f "$state_file" ]] || : > "$state_file"
+case "$1" in
+    cat)
+        case "$2" in
+            apt-daily.timer|apt-daily-upgrade.timer) printf '[Timer]\n' ;;
+            *) exit 1 ;;
+        esac
+        ;;
+    is-enabled)
+        value=$(awk -v timer="$2" '$1 == timer {print $2}' "$state_file")
+        [[ -n "$value" ]] || value=disabled
+        printf '%s\n' "$value"
+        [[ "$value" == enabled || "$value" == enabled-runtime || "$value" == masked || "$value" == masked-runtime ]]
+        ;;
+    is-active)
+        value=$(awk -v timer="$2" '$1 == timer {print $3}' "$state_file")
+        [[ -n "$value" ]] || value=inactive
+        printf '%s\n' "$value"
+        [[ "$value" == active ]]
+        ;;
+    enable)
+        [[ "$2" == --now ]] || exit 2
+        [[ "$APT_UPDATES_TEST_SYSTEMCTL_FAIL" != yes ]] || exit 1
+        printf 'apt-daily.timer enabled active\napt-daily-upgrade.timer enabled active\n' > "$state_file"
+        ;;
+    *) exit 2 ;;
+esac
+SYSTEMCTL_UPDATES_TEST
+
+cat > "$apt_updates_test_bin/unattended-upgrade" <<'UNATTENDED_UPGRADE_TEST'
+#!/usr/bin/env bash
+[[ "$1" == --dry-run ]] || exit 2
+printf '%s\n' "$*" >> "$APT_UPDATES_TEST_DRYRUN_LOG"
+[[ "$APT_UPDATES_TEST_DRYRUN_FAIL" != yes ]]
+UNATTENDED_UPGRADE_TEST
+
+chmod 0700 "$apt_updates_test_bin/"*
+APT_UPDATES_SAVED_PATH="$PATH"
+PATH="$apt_updates_test_bin:$PATH"
+APT_UPDATES_TEST_MODE=yes
+APT_UPDATES_TEST_CONFIG_DIR="$apt_updates_test_config"
+APT_UPDATES_TEST_BACKUP_DIR="$apt_updates_test_backup"
+APT_UPDATES_TEST_LOCK_DIR="$apt_updates_test_locks"
+APT_UPDATES_TEST_PACKAGE_FILE="$apt_updates_test_root/package.installed"
+APT_UPDATES_TEST_SYSTEMD_STATE="$apt_updates_test_state"
+APT_UPDATES_TEST_APTGET_LOG="$apt_updates_test_root/apt-get.log"
+APT_UPDATES_TEST_DRYRUN_LOG="$apt_updates_test_root/dry-run.log"
+APT_UPDATES_TEST_LOCK_BUSY=no
+APT_UPDATES_TEST_APTGET_FAIL=no
+APT_UPDATES_TEST_SYSTEMCTL_FAIL=no
+APT_UPDATES_TEST_DRYRUN_FAIL=no
+export APT_UPDATES_TEST_CONFIG_DIR APT_UPDATES_TEST_PACKAGE_FILE APT_UPDATES_TEST_SYSTEMD_STATE
+export APT_UPDATES_TEST_APTGET_LOG APT_UPDATES_TEST_DRYRUN_LOG APT_UPDATES_TEST_LOCK_BUSY
+export APT_UPDATES_TEST_APTGET_FAIL APT_UPDATES_TEST_SYSTEMCTL_FAIL APT_UPDATES_TEST_DRYRUN_FAIL
+
+assert_true "APT update package detection recognizes installed package" apt_updates_package_installed
+assert_true "APT update config reader sees daily list refresh" test "$(apt_updates_read_config_value APT::Periodic::Update-Package-Lists unset)" = 1
+assert_true "APT update config reader sees daily unattended-upgrade" test "$(apt_updates_read_config_value APT::Periodic::Unattended-Upgrade unset)" = 1
+assert_true "APT update config reader sees automatic reboot disabled" test "$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot unknown)" = false
+assert_true "APT update lock preflight accepts unused lock files" apt_updates_locks_clear
+APT_UPDATES_TEST_LOCK_BUSY=yes
+assert_status 1 "APT update lock preflight blocks a busy package manager" apt_updates_locks_clear
+assert_status 2 "APT update disable is blocked while package manager is busy" apt_updates_disable
+APT_UPDATES_TEST_LOCK_BUSY=no
+
+assert_status 0 "APT update enable writes managed policy and enables timers" apt_updates_enable
+assert_true "APT update policy has its ownership marker" grep -Fqx "$APT_UPDATES_MANAGED_MARKER" "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
+assert_true "APT update enable sets package lists to daily" grep -Fqx 'APT::Periodic::Update-Package-Lists "1";' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
+assert_true "APT update enable sets unattended installation daily" grep -Fqx 'APT::Periodic::Unattended-Upgrade "1";' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
+assert_true "APT update enable does not configure automatic reboot" ! grep -Eq 'Automatic-Reboot[[:space:]]+"true"' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
+assert_true "APT update enable verifies both timers active" grep -Fq 'apt-daily-upgrade.timer enabled active' "$apt_updates_test_state/timers"
+assert_true "APT update enable confirms effective configuration" apt_updates_config_value_is 1
+
+assert_true "APT update dry-run executes only the dry-run command" apt_updates_dry_run
+assert_true "APT update dry-run does not call apt-get" test ! -s "$APT_UPDATES_TEST_APTGET_LOG"
+assert_true "APT update dry-run command is logged" grep -Fq -- '--dry-run -v' "$APT_UPDATES_TEST_DRYRUN_LOG"
+
+assert_status 0 "APT update disable writes disabled periodic policy" apt_updates_disable
+assert_true "APT update disable sets package-list refresh to zero" grep -Fqx 'APT::Periodic::Update-Package-Lists "0";' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
+assert_true "APT update disable sets unattended installation to zero" grep -Fqx 'APT::Periodic::Unattended-Upgrade "0";' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
+assert_true "APT update disable retains a backup of the previous managed policy" test -f "$APT_UPDATES_LAST_BACKUP"
+assert_true "APT update backup is mode 600" test "$(stat -c '%a' "$APT_UPDATES_LAST_BACKUP")" = 600
+assert_true "APT update backup directory is mode 700" test "$(stat -c '%a' "$apt_updates_test_backup")" = 700
+assert_true "APT update disable confirms effective configuration" apt_updates_config_value_is 0
+
+# Do not overwrite an existing file without this module's marker.
+unmanaged_dir="$apt_updates_test_root/unmanaged/apt.conf.d"
+mkdir -p "$unmanaged_dir"
+chmod 0700 "$apt_updates_test_root/unmanaged" "$unmanaged_dir"
+printf 'APT::Periodic::Unattended-Upgrade "1";\n' > "$unmanaged_dir/$APT_UPDATES_MANAGED_FILENAME"
+APT_UPDATES_TEST_CONFIG_DIR="$unmanaged_dir"
+unmanaged_before=$(sha256sum "$unmanaged_dir/$APT_UPDATES_MANAGED_FILENAME")
+assert_status 2 "APT update writer refuses an unmarked collision" apt_updates_write_policy 0
+assert_true "unmanaged APT file remains byte-identical" test "$(sha256sum "$unmanaged_dir/$APT_UPDATES_MANAGED_FILENAME")" = "$unmanaged_before"
+APT_UPDATES_TEST_CONFIG_DIR="$apt_updates_test_config"
+
+# A masked timer must never be unmasked or overwritten by this module.
+printf 'apt-daily.timer masked inactive\napt-daily-upgrade.timer enabled active\n' > "$apt_updates_test_state/timers"
+assert_status 2 "APT update timer preflight refuses a masked timer" apt_updates_check_timers_available
+printf 'apt-daily.timer enabled active\napt-daily-upgrade.timer enabled active\n' > "$apt_updates_test_state/timers"
+
+# A failed timer activation restores the prior policy.
+printf '%s\n' "$APT_UPDATES_MANAGED_MARKER" 'APT::Periodic::Update-Package-Lists "0";' 'APT::Periodic::Unattended-Upgrade "0";' > "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
+APT_UPDATES_TEST_SYSTEMCTL_FAIL=yes
+assert_status 30 "APT update timer activation failure is reported" apt_updates_enable
+assert_true "APT update timer failure restores the old disabled policy" apt_updates_config_value_is 0
+APT_UPDATES_TEST_SYSTEMCTL_FAIL=no
+
+# Missing package is installed only through apt-get update/install, never upgrade.
+rm -f -- "$APT_UPDATES_TEST_PACKAGE_FILE"
+: > "$APT_UPDATES_TEST_APTGET_LOG"
+assert_status 0 "APT update installer installs missing unattended-upgrades" apt_updates_install_package
+assert_contains "APT update installer refreshes package metadata" "update" "$APT_UPDATES_TEST_APTGET_LOG"
+assert_contains "APT update installer installs only unattended-upgrades" "install -y --no-install-recommends unattended-upgrades" "$APT_UPDATES_TEST_APTGET_LOG"
+assert_not_contains "APT update installer never runs dist-upgrade" "dist-upgrade" "$APT_UPDATES_TEST_APTGET_LOG"
+assert_not_contains "APT update installer never runs full-upgrade" "full-upgrade" "$APT_UPDATES_TEST_APTGET_LOG"
+
+assert_contains "APT base unattended-upgrades configuration remains unchanged" 'Unattended-Upgrade::Allowed-Origins' "$apt_updates_test_config/50unattended-upgrades"
+assert_contains "APT base automatic-reboot policy remains unchanged" 'Unattended-Upgrade::Automatic-Reboot "false";' "$apt_updates_test_config/50unattended-upgrades"
+
+PATH="$APT_UPDATES_SAVED_PATH"
+APT_UPDATES_TEST_MODE=no
+unset APT_UPDATES_TEST_CONFIG_DIR APT_UPDATES_TEST_BACKUP_DIR APT_UPDATES_TEST_LOCK_DIR
+unset APT_UPDATES_TEST_PACKAGE_FILE APT_UPDATES_TEST_SYSTEMD_STATE APT_UPDATES_TEST_APTGET_LOG APT_UPDATES_TEST_DRYRUN_LOG
+unset APT_UPDATES_TEST_LOCK_BUSY APT_UPDATES_TEST_APTGET_FAIL APT_UPDATES_TEST_SYSTEMCTL_FAIL APT_UPDATES_TEST_DRYRUN_FAIL
+unset APT_UPDATES_SAVED_PATH
+
 # Interactive Firewall module: port validation, UFW rules, and SSH safety.
 assert_true "port validator accepts port 1" firewall_valid_port 1
 assert_true "port validator accepts port 65535" firewall_valid_port 65535
@@ -2842,6 +3023,10 @@ assert_true "user/key submenu places sudo at item 3" grep -Fq '3) ssh_user_sudo_
 assert_true "user/key submenu places manual key at item 4" grep -Fq '4) ssh_user_add_key_interactive ;;' "$SCRIPT"
 assert_true "SSH root prompt displays yes as an allowed option" grep -Fq 'editor_value_root) printf '\''Значение (yes / no / prohibit-password)'\'' ;;' "$SCRIPT"
 assert_true "user deletion supports keep-home and remove-home modes" grep -Fq 'userdel --remove "$username"' "$SCRIPT"
+assert_true "main menu fourth option opens automatic security updates" grep -Fq '4) apt_updates_menu ;;' "$SCRIPT"
+assert_true "main menu contains automatic update item 4" grep -Fq 'menu_item 4 main_4' "$SCRIPT"
+assert_true "automatic update module uses a marker-owned drop-in" grep -Fq 'APT_UPDATES_MANAGED_FILENAME="99server-security-script-auto-upgrades.conf"' "$SCRIPT"
+assert_true "automatic update module never enables automatic reboot" ! grep -Eq 'Automatic-Reboot[[:space:]]+"true"' "$SCRIPT"
 assert_true "main menu third option opens Firewall" grep -Fq '3) firewall_settings_menu ;;' "$SCRIPT"
 assert_false "main menu no longer offers runtime language switching" grep -Fq '3) select_language ;;' "$SCRIPT"
 
