@@ -3872,7 +3872,6 @@ ssh_user_delete_lookup_account() {
     [[ "$uid_min" =~ ^[0-9]+$ ]] || return 4
     (( uid >= uid_min )) || return 3
 
-    SSH_USER_DELETE_USERNAME="$username"
     SSH_USER_DELETE_UID="$uid"
     SSH_USER_DELETE_GID="$gid"
     SSH_USER_DELETE_HOME="$home"
