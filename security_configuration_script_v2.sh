@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.28
+# Version: 2.0.0-dev.29
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.28"
+SCRIPT_VERSION="2.0.0-dev.29"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -226,6 +226,27 @@ ui() {
         ru:ssh_user_menu_3) printf 'Добавить публичный SSH-ключ вручную' ;;
         ru:ssh_user_menu_4) printf 'Импортировать ключ из другого пользователя' ;;
         ru:ssh_user_menu_5) printf 'Просмотр ключей доступа' ;;
+        ru:ssh_user_menu_6) printf 'Удалить существующего пользователя' ;;
+        ru:ssh_user_delete_uid) printf 'UID' ;;
+        ru:ssh_user_delete_group) printf 'Основная группа' ;;
+        ru:ssh_user_delete_home) printf 'Домашний каталог' ;;
+        ru:ssh_user_delete_shell) printf 'Оболочка' ;;
+        ru:ssh_user_delete_mode_prompt) printf 'Выберите способ удаления' ;;
+        ru:ssh_user_delete_keep_home) printf 'Удалить учётную запись, сохранить домашний каталог' ;;
+        ru:ssh_user_delete_remove_home) printf 'Удалить учётную запись и домашний каталог' ;;
+        ru:ssh_user_delete_cancelled) printf 'Удаление отменено.' ;;
+        ru:ssh_user_delete_keep_confirm) printf 'Для подтверждения введите DELETE и имя пользователя:' ;;
+        ru:ssh_user_delete_home_confirm) printf 'ВНИМАНИЕ: домашний каталог и почтовый ящик будут удалены. Введите DELETE-HOME и имя пользователя:' ;;
+        ru:ssh_user_delete_done_keep) printf 'Учётная запись удалена. Домашний каталог сохранён.' ;;
+        ru:ssh_user_delete_done_home) printf 'Учётная запись и домашний каталог удалены.' ;;
+        ru:ssh_user_delete_protected) printf 'Удаление root, системной учётной записи или текущего администратора запрещено.' ;;
+        ru:ssh_user_delete_processes) printf 'У пользователя есть активные процессы или SSH-сеансы. Завершите их штатно и повторите попытку.' ;;
+        ru:ssh_user_delete_process_check) printf 'Не удалось проверить процессы пользователя. Удаление заблокировано.' ;;
+        ru:ssh_user_delete_home_unsafe) printf 'Удаление домашнего каталога разрешено только для обычного каталога /home/ИМЯ_ПОЛЬЗОВАТЕЛЯ с правильным владельцем. Выберите сохранение данных.' ;;
+        ru:ssh_user_delete_uid_min) printf 'Не удалось определить UID_MIN из /etc/login.defs. Удаление заблокировано.' ;;
+        ru:ssh_user_delete_confirm_mismatch) printf 'Подтверждение не совпадает. Удаление не выполнено.' ;;
+        ru:ssh_user_delete_failed) printf 'Не удалось удалить учётную запись или проверить результат.' ;;
+        ru:ssh_user_delete_binary_missing) printf 'Команда userdel не найдена.' ;;
         ru:ssh_user_name_prompt) printf 'Введите имя пользователя' ;;
         ru:ssh_user_source_prompt) printf 'Имя пользователя, из которого импортировать ключ' ;;
         ru:ssh_user_key_prompt) printf 'Вставьте одну строку публичного SSH-ключа' ;;
@@ -343,6 +364,27 @@ ui() {
         en:ssh_user_menu_3) printf 'Add a public SSH key manually' ;;
         en:ssh_user_menu_4) printf 'Import a key from another user' ;;
         en:ssh_user_menu_5) printf 'View access keys' ;;
+        en:ssh_user_menu_6) printf 'Delete an existing user' ;;
+        en:ssh_user_delete_uid) printf 'UID' ;;
+        en:ssh_user_delete_group) printf 'Primary group' ;;
+        en:ssh_user_delete_home) printf 'Home directory' ;;
+        en:ssh_user_delete_shell) printf 'Shell' ;;
+        en:ssh_user_delete_mode_prompt) printf 'Choose deletion mode' ;;
+        en:ssh_user_delete_keep_home) printf 'Delete account, keep the home directory' ;;
+        en:ssh_user_delete_remove_home) printf 'Delete account and home directory' ;;
+        en:ssh_user_delete_cancelled) printf 'Deletion cancelled.' ;;
+        en:ssh_user_delete_keep_confirm) printf 'To confirm, type DELETE followed by the username:' ;;
+        en:ssh_user_delete_home_confirm) printf 'WARNING: the home directory and mail spool will be removed. Type DELETE-HOME followed by the username:' ;;
+        en:ssh_user_delete_done_keep) printf 'Account deleted. Home directory was preserved.' ;;
+        en:ssh_user_delete_done_home) printf 'Account and home directory deleted.' ;;
+        en:ssh_user_delete_protected) printf 'Deleting root, a system account, or the current administrator is blocked.' ;;
+        en:ssh_user_delete_processes) printf 'The user has running processes or SSH sessions. Stop them normally and try again.' ;;
+        en:ssh_user_delete_process_check) printf 'Could not verify the user process list. Deletion is blocked.' ;;
+        en:ssh_user_delete_home_unsafe) printf 'Home removal is allowed only for a normal /home/USERNAME directory with the correct owner. Choose to keep the data.' ;;
+        en:ssh_user_delete_uid_min) printf 'Could not determine UID_MIN from /etc/login.defs. Deletion is blocked.' ;;
+        en:ssh_user_delete_confirm_mismatch) printf 'Confirmation did not match. Nothing was deleted.' ;;
+        en:ssh_user_delete_failed) printf 'Could not delete the account or verify the result.' ;;
+        en:ssh_user_delete_binary_missing) printf 'The userdel command was not found.' ;;
         en:ssh_user_name_prompt) printf 'Enter username' ;;
         en:ssh_user_source_prompt) printf 'Username to import a key from' ;;
         en:ssh_user_key_prompt) printf 'Paste one line containing the public SSH key' ;;
@@ -3807,6 +3849,209 @@ ssh_user_add_sudo() {
     return 0
 }
 
+ssh_user_delete_lookup_account() {
+    local username="$1" record="" found_user="" gecos="" uid_min=""
+    local uid="" gid="" home="" shell=""
+
+    ssh_user_name_valid "$username" || return 1
+    record=$(getent passwd "$username" 2>/dev/null) || return 2
+    [[ -n "$record" ]] || return 2
+
+    IFS=: read -r found_user _ uid gid gecos home shell <<< "$record"
+    [[ "$found_user" == "$username" ]] || return 2
+    [[ "$uid" =~ ^[0-9]+$ && "$gid" =~ ^[0-9]+$ ]] || return 2
+    (( uid != 0 )) || return 3
+
+    uid_min="${SSH_USER_TEST_UID_MIN:-}"
+    if [[ -z "$uid_min" ]]; then
+        uid_min=$(awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ {print $2; exit}' /etc/login.defs 2>/dev/null)
+    fi
+    [[ "$uid_min" =~ ^[0-9]+$ ]] || return 4
+    (( uid >= uid_min )) || return 3
+
+    SSH_USER_DELETE_USERNAME="$username"
+    SSH_USER_DELETE_UID="$uid"
+    SSH_USER_DELETE_GID="$gid"
+    SSH_USER_DELETE_HOME="$home"
+    SSH_USER_DELETE_SHELL="$shell"
+    SSH_USER_DELETE_GECOS="$gecos"
+    return 0
+}
+
+ssh_user_delete_is_protected_account() {
+    local username="$1" uid="$2"
+    [[ "$username" == root || "$uid" == 0 ]] && return 0
+    [[ -n "${SUDO_USER:-}" && "$SUDO_USER" == "$username" ]] && return 0
+    [[ "${SUDO_UID:-}" =~ ^[0-9]+$ && "$SUDO_UID" == "$uid" ]] && return 0
+    [[ "${PKEXEC_UID:-}" =~ ^[0-9]+$ && "$PKEXEC_UID" == "$uid" ]] && return 0
+    return 1
+}
+
+# Return 0 when processes exist, 1 when no processes exist, 2 when the check
+# cannot be completed. Tests can bypass the host process table explicitly.
+ssh_user_delete_process_check() {
+    local uid="$1" rc=0
+    [[ "${SSH_USER_TEST_HAS_PROCESSES:-no}" == yes ]] && return 0
+    [[ "${SSH_USER_TEST_SKIP_PROCESS_CHECK:-no}" == yes ]] && return 1
+    command -v pgrep >/dev/null 2>&1 || return 2
+    if pgrep -u "$uid" . >/dev/null 2>&1; then
+        return 0
+    else
+        rc=$?
+    fi
+    (( rc == 1 )) && return 1
+    return 2
+}
+
+ssh_user_delete_home_is_safe() {
+    local username="$1" uid="$2" home="$3" home_root="${SSH_USER_TEST_HOME_ROOT:-/home}"
+    local resolved="" owner=""
+    [[ -n "$home" && "$home" == "$home_root/$username" ]] || return 1
+    [[ -d "$home_root" && ! -L "$home_root" ]] || return 1
+    [[ ! -L "$home" ]] || return 1
+    if [[ -e "$home" ]]; then
+        [[ -d "$home" ]] || return 1
+        resolved=$(realpath -e -- "$home" 2>/dev/null) || return 1
+        [[ "$resolved" == "$home" ]] || return 1
+        owner=$(stat -c '%u' -- "$home" 2>/dev/null) || return 1
+        [[ "$owner" == "$uid" ]] || return 1
+    fi
+    return 0
+}
+
+# mode: keep_home | remove_home
+# Return codes: 1 invalid, 2 missing account, 3 root/system account, 4 UID_MIN
+# unavailable, 5 protected admin, 6 user processes, 7 process-check failure,
+# 8 unsafe home path, 9 userdel missing, 10 deletion failed, 11 verification failed.
+ssh_user_delete_account() {
+    local username="$1" mode="$2" rc=0
+    ssh_user_delete_lookup_account "$username" || return $?
+    ssh_user_delete_is_protected_account "$username" "$SSH_USER_DELETE_UID" && return 5
+
+    if ssh_user_delete_process_check "$SSH_USER_DELETE_UID"; then
+        return 6
+    else
+        rc=$?
+        (( rc == 1 )) || return 7
+    fi
+
+    command -v userdel >/dev/null 2>&1 || return 9
+    case "$mode" in
+        keep_home)
+            userdel "$username" || return 10
+            ;;
+        remove_home)
+            ssh_user_delete_home_is_safe "$username" "$SSH_USER_DELETE_UID" "$SSH_USER_DELETE_HOME" || return 8
+            userdel --remove "$username" || return 10
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+
+    if getent passwd "$username" >/dev/null 2>&1; then
+        return 11
+    fi
+    if [[ "$mode" == remove_home && ( -e "$SSH_USER_DELETE_HOME" || -L "$SSH_USER_DELETE_HOME" ) ]]; then
+        return 11
+    fi
+    log_action "user account deleted: $username (mode=$mode)"
+    return 0
+}
+
+ssh_user_delete_interactive() {
+    local username="" choice="" mode="" confirmation="" expected="" rc=0
+    read -r -p "$(ui ssh_user_name_prompt): " username || return
+
+    ssh_user_delete_lookup_account "$username"
+    rc=$?
+    if (( rc != 0 )); then
+        case "$rc" in
+            1) error "$(ui ssh_user_invalid)" ;;
+            2) error "$(ui ssh_user_not_found)" ;;
+            3) error "$(ui ssh_user_delete_protected)" ;;
+            4) error "$(ui ssh_user_delete_uid_min)" ;;
+            *) error "$(ui ssh_user_delete_failed)" ;;
+        esac
+        pause_menu
+        return
+    fi
+
+    if ssh_user_delete_is_protected_account "$username" "$SSH_USER_DELETE_UID"; then
+        error "$(ui ssh_user_delete_protected)"
+        pause_menu
+        return
+    fi
+
+    printf '\n'
+    printf '%s: %s\n' "$(ui ssh_user_name_prompt)" "$username"
+    printf '%s: %s\n' "$(ui ssh_user_delete_uid)" "$SSH_USER_DELETE_UID"
+    printf '%s: %s\n' "$(ui ssh_user_delete_group)" "$SSH_USER_DELETE_GID"
+    printf '%s: %s\n' "$(ui ssh_user_delete_home)" "${SSH_USER_DELETE_HOME:-—}"
+    printf '%s: %s\n' "$(ui ssh_user_delete_shell)" "${SSH_USER_DELETE_SHELL:-—}"
+    printf '\n'
+    menu_item 1 ssh_user_delete_keep_home
+    menu_item 2 ssh_user_delete_remove_home
+    menu_item 0 back
+    read -r -p "$(ui ssh_user_delete_mode_prompt): " choice || return
+
+    case "$choice" in
+        1)
+            mode=keep_home
+            expected="DELETE $username"
+            read -r -p "$(ui ssh_user_delete_keep_confirm) " confirmation || return
+            ;;
+        2)
+            if ! ssh_user_delete_home_is_safe "$username" "$SSH_USER_DELETE_UID" "$SSH_USER_DELETE_HOME"; then
+                error "$(ui ssh_user_delete_home_unsafe)"
+                pause_menu
+                return
+            fi
+            mode=remove_home
+            expected="DELETE-HOME $username"
+            read -r -p "$(ui ssh_user_delete_home_confirm) " confirmation || return
+            ;;
+        0)
+            info "$(ui ssh_user_delete_cancelled)"
+            pause_menu
+            return
+            ;;
+        *)
+            warning "$(ui invalid_choice)"
+            pause_menu
+            return
+            ;;
+    esac
+
+    if [[ "$confirmation" != "$expected" ]]; then
+        error "$(ui ssh_user_delete_confirm_mismatch)"
+        pause_menu
+        return
+    fi
+
+    if ssh_user_delete_account "$username" "$mode"; then
+        if [[ "$mode" == keep_home ]]; then
+            success "$(ui ssh_user_delete_done_keep)"
+        else
+            success "$(ui ssh_user_delete_done_home)"
+        fi
+    else
+        rc=$?
+        case "$rc" in
+            1) error "$(ui ssh_user_invalid)" ;;
+            2) error "$(ui ssh_user_not_found)" ;;
+            3|5) error "$(ui ssh_user_delete_protected)" ;;
+            4) error "$(ui ssh_user_delete_uid_min)" ;;
+            6) error "$(ui ssh_user_delete_processes)" ;;
+            7) error "$(ui ssh_user_delete_process_check)" ;;
+            8) error "$(ui ssh_user_delete_home_unsafe)" ;;
+            9) error "$(ui ssh_user_delete_binary_missing)" ;;
+            *) error "$(ui ssh_user_delete_failed)" ;;
+        esac
+    fi
+    pause_menu
+}
+
 ssh_user_list_public_keys() {
     local username="$1" line="" fingerprint="" index=0
     ssh_user_resolve_authorized_keys "$username" read || return 1
@@ -3926,6 +4171,7 @@ ssh_user_management_menu() {
         menu_item 3 ssh_user_menu_3
         menu_item 4 ssh_user_menu_4
         menu_item 5 ssh_user_menu_5
+        menu_item 6 ssh_user_menu_6
         printf '\n'
         separator
         menu_item 0 back
@@ -3936,6 +4182,7 @@ ssh_user_management_menu() {
             3) ssh_user_add_key_interactive ;;
             4) ssh_user_import_key_interactive ;;
             5) ssh_keys_audit_screen ;;
+            6) ssh_user_delete_interactive ;;
             0) return ;;
             *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac

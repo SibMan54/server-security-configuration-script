@@ -2378,6 +2378,24 @@ cat > "$ssh_user_test_bin/id" <<'ID_USER_TEST_STUB'
 [[ "$1" == -nG && -n "$2" ]] || exit 2
 awk -F: -v name="$2" '$1 == name {print $2; found=1} END {exit(found ? 0 : 1)}' "$SSH_USER_TEST_USER_GROUPS"
 ID_USER_TEST_STUB
+cat > "$ssh_user_test_bin/userdel" <<'USERDEL_USER_TEST_STUB'
+#!/usr/bin/env bash
+mode=keep_home
+if [[ "$1" == --remove ]]; then
+    mode=remove_home
+    shift
+fi
+[[ "$#" == 1 && "$SSH_USER_USERDEL_FAIL" != yes ]] || exit 1
+username="$1"
+record=$(awk -F: -v name="$username" '$1 == name {print; found=1} END {exit(found ? 0 : 1)}' "$SSH_USER_TEST_PASSWD") || exit 6
+home=$(cut -d: -f6 <<< "$record")
+if [[ "$mode" == remove_home ]]; then
+    [[ "$home" == "$SSH_USER_TEST_HOME_ROOT/$username" ]] || exit 12
+    rm -rf -- "$home" || exit 12
+fi
+awk -F: -v name="$username" '$1 != name' "$SSH_USER_TEST_PASSWD" > "$SSH_USER_TEST_PASSWD.tmp" || exit 1
+mv -f -- "$SSH_USER_TEST_PASSWD.tmp" "$SSH_USER_TEST_PASSWD" || exit 1
+USERDEL_USER_TEST_STUB
 chmod 0700 "$ssh_user_test_bin/"*
 SSH_USER_SAVED_PATH="$PATH"
 SSH_USER_SAVED_BACKUP_DIR="$SSH_BACKUP_DIR"
@@ -2390,6 +2408,9 @@ export SSH_USER_TEST_NEXT_UID="$test_uid"
 export SSH_USER_TEST_NEXT_GID="$test_gid"
 export SSH_USER_ADDUSER_FAIL=no
 export SSH_USER_USERMOD_FAIL=no
+export SSH_USER_USERDEL_FAIL=no
+export SSH_USER_TEST_UID_MIN=1000
+export SSH_USER_TEST_SKIP_PROCESS_CHECK=yes
 SSH_BACKUP_DIR="$ssh_user_test_root/backups"
 mkdir -p "$SSH_BACKUP_DIR"
 chmod 0700 "$SSH_BACKUP_DIR"
@@ -2460,10 +2481,59 @@ printf 'linkuser:x:%s:%s::%s:/bin/bash\n' "$test_uid" "$test_gid" "$link_home" >
 ln -s "$ssh_user_test_root/outside/keys" "$link_home/.ssh/authorized_keys"
 assert_status 5 "a symlinked authorized_keys file is rejected" ssh_user_resolve_authorized_keys linkuser create
 
+# Safe user deletion: regular accounts only, no force, explicit home choice.
+assert_status 0 "user account can be deleted while preserving the home directory" ssh_user_delete_account bob keep_home
+assert_status 2 "deleted account is absent from passwd database" ssh_user_delete_lookup_account bob
+assert_true "home directory remains after account-only deletion" test -d "$ssh_user_test_homes/bob"
+
+carol_home="$ssh_user_test_homes/carol"
+mkdir -p "$carol_home"
+printf 'carol:x:%s:%s::%s:/bin/bash\n' "$test_uid" "$test_gid" "$carol_home" >> "$ssh_user_test_passwd"
+assert_status 0 "user account and standard home directory can be deleted together" ssh_user_delete_account carol remove_home
+assert_false "home directory is removed in remove-home mode" test -e "$carol_home"
+assert_status 2 "account is absent after remove-home operation" ssh_user_delete_lookup_account carol
+
+printf 'root:x:0:0:root:/root:/bin/bash\n' >> "$ssh_user_test_passwd"
+assert_status 3 "UID 0 account cannot pass the deletion target check" ssh_user_delete_lookup_account root
+assert_status 3 "root account deletion is refused" ssh_user_delete_account root keep_home
+
+printf 'systemsvc:x:999:999::/var/lib/systemsvc:/usr/sbin/nologin\n' >> "$ssh_user_test_passwd"
+assert_status 3 "system UID below UID_MIN is protected" ssh_user_delete_account systemsvc keep_home
+
+admin_home="$ssh_user_test_homes/admin"
+mkdir -p "$admin_home"
+printf 'admin:x:%s:%s::%s:/bin/bash\n' "$test_uid" "$test_gid" "$admin_home" >> "$ssh_user_test_passwd"
+export SUDO_USER=admin
+assert_status 5 "current sudo administrator cannot be deleted" ssh_user_delete_account admin keep_home
+unset SUDO_USER
+
+active_home="$ssh_user_test_homes/activeuser"
+mkdir -p "$active_home"
+printf 'activeuser:x:%s:%s::%s:/bin/bash\n' "$test_uid" "$test_gid" "$active_home" >> "$ssh_user_test_passwd"
+export SSH_USER_TEST_HAS_PROCESSES=yes
+assert_status 6 "user with running processes cannot be deleted" ssh_user_delete_account activeuser keep_home
+unset SSH_USER_TEST_HAS_PROCESSES
+
+failed_home="$ssh_user_test_homes/delfail"
+mkdir -p "$failed_home"
+printf 'delfail:x:%s:%s::%s:/bin/bash\n' "$test_uid" "$test_gid" "$failed_home" >> "$ssh_user_test_passwd"
+export SSH_USER_USERDEL_FAIL=yes
+assert_status 10 "userdel failures are reported without claiming success" ssh_user_delete_account delfail keep_home
+assert_true "account remains after userdel failure" grep -Fxq "delfail:x:$test_uid:$test_gid::$failed_home:/bin/bash" "$ssh_user_test_passwd"
+export SSH_USER_USERDEL_FAIL=no
+
+custom_home="$ssh_user_test_root/custom-home"
+mkdir -p "$custom_home"
+printf 'customhome:x:%s:%s::%s:/bin/bash\n' "$test_uid" "$test_gid" "$custom_home" >> "$ssh_user_test_passwd"
+assert_status 8 "custom home outside the standard home root is not recursively removed" ssh_user_delete_account customhome remove_home
+assert_true "custom home remains after unsafe remove-home request" test -d "$custom_home"
+
+assert_status 1 "invalid deletion mode is refused" ssh_user_delete_account delfail force
+
 PATH="$SSH_USER_SAVED_PATH"
 SSH_BACKUP_DIR="$SSH_USER_SAVED_BACKUP_DIR"
 unset SSH_USER_TEST_PASSWD SSH_USER_TEST_GROUPS SSH_USER_TEST_USER_GROUPS SSH_USER_TEST_HOME_ROOT
-unset SSH_USER_TEST_NEXT_UID SSH_USER_TEST_NEXT_GID SSH_USER_ADDUSER_FAIL SSH_USER_USERMOD_FAIL SSH_USER_TEST_AUTHORIZED_KEYS
+unset SSH_USER_TEST_NEXT_UID SSH_USER_TEST_NEXT_GID SSH_USER_ADDUSER_FAIL SSH_USER_USERMOD_FAIL SSH_USER_USERDEL_FAIL SSH_USER_TEST_AUTHORIZED_KEYS SSH_USER_TEST_UID_MIN SSH_USER_TEST_SKIP_PROCESS_CHECK
 
 # Interactive Firewall module: port validation, UFW rules, and SSH safety.
 assert_true "port validator accepts port 1" firewall_valid_port 1
@@ -2746,6 +2816,9 @@ assert_true "disabled ping state offers an enable action at item 4" grep -Fq 'me
 assert_true "SSH menu offers the user and key management module" grep -Fq 'menu_item 6 ssh_6' "$SCRIPT"
 assert_true "SSH menu routes item 6 to user/key management" grep -Fq '6) ssh_user_management_menu ;;' "$SCRIPT"
 assert_true "user/key submenu contains create, sudo, add, import and audit actions" grep -Fq '5) ssh_keys_audit_screen ;;' "$SCRIPT"
+assert_true "user/key submenu includes a delete-user entry" grep -Fq 'menu_item 6 ssh_user_menu_6' "$SCRIPT"
+assert_true "user/key submenu routes delete-user action" grep -Fq '6) ssh_user_delete_interactive ;;' "$SCRIPT"
+assert_true "user deletion supports keep-home and remove-home modes" grep -Fq 'userdel --remove "$username"' "$SCRIPT"
 assert_true "main menu third option opens Firewall" grep -Fq '3) firewall_settings_menu ;;' "$SCRIPT"
 assert_false "main menu no longer offers runtime language switching" grep -Fq '3) select_language ;;' "$SCRIPT"
 
