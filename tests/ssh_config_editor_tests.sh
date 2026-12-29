@@ -2677,7 +2677,7 @@ assert_status 0 "APT update enable writes managed policy and enables timers" apt
 assert_true "APT update policy has its ownership marker" grep -Fqx "$APT_UPDATES_MANAGED_MARKER" "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
 assert_true "APT update enable sets package lists to daily" grep -Fqx 'APT::Periodic::Update-Package-Lists "1";' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
 assert_true "APT update enable sets unattended installation daily" grep -Fqx 'APT::Periodic::Unattended-Upgrade "1";' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
-assert_true "APT update enable does not configure automatic reboot" ! grep -Eq 'Automatic-Reboot[[:space:]]+"true"' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
+assert_false "APT update enable does not configure automatic reboot" grep -Eq 'Automatic-Reboot[[:space:]]+"true"' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
 assert_true "APT update enable verifies both timers active" grep -Fq 'apt-daily-upgrade.timer enabled active' "$apt_updates_test_state/timers"
 assert_true "APT update enable confirms effective configuration" apt_updates_config_value_is 1
 
@@ -3026,7 +3026,7 @@ assert_true "user deletion supports keep-home and remove-home modes" grep -Fq 'u
 assert_true "main menu fourth option opens automatic security updates" grep -Fq '4) apt_updates_menu ;;' "$SCRIPT"
 assert_true "main menu contains automatic update item 4" grep -Fq 'menu_item 4 main_4' "$SCRIPT"
 assert_true "automatic update module uses a marker-owned drop-in" grep -Fq 'APT_UPDATES_MANAGED_FILENAME="99server-security-script-auto-upgrades.conf"' "$SCRIPT"
-assert_true "automatic update module never enables automatic reboot" ! grep -Eq 'Automatic-Reboot[[:space:]]+"true"' "$SCRIPT"
+assert_false "automatic update module never enables automatic reboot" grep -Eq 'Automatic-Reboot[[:space:]]+"true"' "$SCRIPT"
 assert_true "main menu third option opens Firewall" grep -Fq '3) firewall_settings_menu ;;' "$SCRIPT"
 assert_false "main menu no longer offers runtime language switching" grep -Fq '3) select_language ;;' "$SCRIPT"
 
