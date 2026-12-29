@@ -3579,7 +3579,6 @@ ssh_user_lookup_account() {
     home_real=$(realpath -e -- "$home" 2>/dev/null) || return 2
     home_owner=$(stat -c '%u' -- "$home_real" 2>/dev/null) || return 2
     [[ "$home_owner" == "$SSH_USER_UID" ]] || return 2
-    SSH_USER_NAME="$username"
     SSH_USER_HOME="$home_real"
     return 0
 }
