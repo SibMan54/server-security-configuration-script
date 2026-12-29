@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.25
+# Version: 2.0.0-dev.26
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.25"
+SCRIPT_VERSION="2.0.0-dev.26"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -219,6 +219,36 @@ ui() {
         ru:ssh_3) printf 'Ключи самого сервера' ;;
         ru:ssh_4) printf 'Редактор конфигурации SSH' ;;
         ru:ssh_5) printf 'Резервная копия SSH' ;;
+        ru:ssh_6) printf 'Управление пользователями и SSH-ключами' ;;
+        ru:ssh_users_title) printf 'УПРАВЛЕНИЕ ПОЛЬЗОВАТЕЛЯМИ И SSH-КЛЮЧАМИ' ;;
+        ru:ssh_user_menu_1) printf 'Создать пользователя' ;;
+        ru:ssh_user_menu_2) printf 'Добавить пользователя в группу sudo' ;;
+        ru:ssh_user_menu_3) printf 'Добавить публичный SSH-ключ вручную' ;;
+        ru:ssh_user_menu_4) printf 'Импортировать ключ из другого пользователя' ;;
+        ru:ssh_user_menu_5) printf 'Просмотр ключей доступа' ;;
+        ru:ssh_user_name_prompt) printf 'Введите имя пользователя' ;;
+        ru:ssh_user_source_prompt) printf 'Имя пользователя, из которого импортировать ключ' ;;
+        ru:ssh_user_key_prompt) printf 'Вставьте одну строку публичного SSH-ключа' ;;
+        ru:ssh_user_key_index_prompt) printf 'Выберите номер ключа для импорта' ;;
+        ru:ssh_user_create_sudo_prompt) printf 'Добавить нового пользователя в группу sudo? [y/N]' ;;
+        ru:ssh_user_invalid) printf 'Недопустимое имя пользователя. Используйте строчные латинские буквы, цифры, _ и -.' ;;
+        ru:ssh_user_exists) printf 'Пользователь уже существует.' ;;
+        ru:ssh_user_not_found) printf 'Пользователь не найден.' ;;
+        ru:ssh_user_created) printf 'Пользователь создан. Пароль задаётся в стандартном диалоге adduser.' ;;
+        ru:ssh_user_create_failed) printf 'Не удалось создать или проверить учётную запись.' ;;
+        ru:ssh_user_sudo_group_missing) printf 'Группа sudo не найдена.' ;;
+        ru:ssh_user_sudo_exists) printf 'Пользователь уже состоит в группе sudo.' ;;
+        ru:ssh_user_sudo_added) printf 'Пользователь добавлен в группу sudo и членство проверено.' ;;
+        ru:ssh_user_sudo_failed) printf 'Не удалось добавить пользователя в группу sudo или проверить результат.' ;;
+        ru:ssh_user_authkeys_unsupported) printf 'Настроен нестандартный AuthorizedKeysFile. Изменения заблокированы; поддерживается ~/.ssh/authorized_keys и ~/.ssh/authorized_keys2.' ;;
+        ru:ssh_user_key_invalid) printf 'Публичный ключ не прошёл проверку ssh-keygen.' ;;
+        ru:ssh_user_key_duplicate) printf 'Такой ключ уже добавлен (совпадает fingerprint).' ;;
+        ru:ssh_user_key_added) printf 'Публичный ключ добавлен, права и владелец проверены.' ;;
+        ru:ssh_user_key_imported) printf 'Выбранный ключ импортирован.' ;;
+        ru:ssh_user_key_source_missing) printf 'У исходного пользователя нет доступного файла authorized_keys.' ;;
+        ru:ssh_user_key_index_invalid) printf 'Номер ключа указан неверно.' ;;
+        ru:ssh_user_key_operation_failed) printf 'Не удалось безопасно добавить или импортировать SSH-ключ.' ;;
+        ru:ssh_user_key_backup_label) printf 'Резервная копия authorized_keys' ;;
 
         ru:effective_title) printf 'ОСНОВНЫЕ ЭФФЕКТИВНЫЕ НАСТРОЙКИ SSH' ;;
         ru:effective_port) printf 'Порт SSH' ;;
@@ -306,6 +336,36 @@ ui() {
         en:ssh_3) printf 'Server host keys' ;;
         en:ssh_4) printf 'SSH configuration editor' ;;
         en:ssh_5) printf 'SSH configuration backup' ;;
+        en:ssh_6) printf 'User and SSH key management' ;;
+        en:ssh_users_title) printf 'USER AND SSH KEY MANAGEMENT' ;;
+        en:ssh_user_menu_1) printf 'Create a user' ;;
+        en:ssh_user_menu_2) printf 'Add a user to the sudo group' ;;
+        en:ssh_user_menu_3) printf 'Add a public SSH key manually' ;;
+        en:ssh_user_menu_4) printf 'Import a key from another user' ;;
+        en:ssh_user_menu_5) printf 'View access keys' ;;
+        en:ssh_user_name_prompt) printf 'Enter username' ;;
+        en:ssh_user_source_prompt) printf 'Username to import a key from' ;;
+        en:ssh_user_key_prompt) printf 'Paste one line containing the public SSH key' ;;
+        en:ssh_user_key_index_prompt) printf 'Select the key number to import' ;;
+        en:ssh_user_create_sudo_prompt) printf 'Add the new user to the sudo group? [y/N]' ;;
+        en:ssh_user_invalid) printf 'Invalid username. Use lowercase Latin letters, digits, _ and -.' ;;
+        en:ssh_user_exists) printf 'The user already exists.' ;;
+        en:ssh_user_not_found) printf 'User not found.' ;;
+        en:ssh_user_created) printf 'User created. Set its password in the standard adduser prompt.' ;;
+        en:ssh_user_create_failed) printf 'The account could not be created or verified.' ;;
+        en:ssh_user_sudo_group_missing) printf 'The sudo group was not found.' ;;
+        en:ssh_user_sudo_exists) printf 'The user is already a member of the sudo group.' ;;
+        en:ssh_user_sudo_added) printf 'User added to the sudo group and membership verified.' ;;
+        en:ssh_user_sudo_failed) printf 'Could not add the user to sudo or verify the result.' ;;
+        en:ssh_user_authkeys_unsupported) printf 'A custom AuthorizedKeysFile is configured. Changes are blocked; only ~/.ssh/authorized_keys and ~/.ssh/authorized_keys2 are supported.' ;;
+        en:ssh_user_key_invalid) printf 'The public key failed ssh-keygen validation.' ;;
+        en:ssh_user_key_duplicate) printf 'This key is already installed (matching fingerprint).' ;;
+        en:ssh_user_key_added) printf 'Public key added; ownership and permissions verified.' ;;
+        en:ssh_user_key_imported) printf 'Selected public key imported.' ;;
+        en:ssh_user_key_source_missing) printf 'The source user has no accessible authorized_keys file.' ;;
+        en:ssh_user_key_index_invalid) printf 'The selected key number is invalid.' ;;
+        en:ssh_user_key_operation_failed) printf 'The SSH key could not be added or imported safely.' ;;
+        en:ssh_user_key_backup_label) printf 'authorized_keys backup' ;;
 
         en:effective_title) printf 'EFFECTIVE SSH SECURITY SETTINGS' ;;
         en:effective_port) printf 'SSH port(s)' ;;
@@ -3502,7 +3562,100 @@ ssh_hardening_profile_preview() {
 }
 
 
-ssh_configuration_menu() {
+ssh_user_name_valid() {
+    local username="${1:-}"
+    [[ "$username" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]
+}
+
+ssh_user_lookup_account() {
+    local username="$1" record found_user home home_real home_owner
+    ssh_user_name_valid "$username" || return 1
+    record=$(getent passwd "$username" 2>/dev/null) || return 1
+    [[ -n "$record" ]] || return 1
+
+    IFS=: read -r found_user _ SSH_USER_UID SSH_USER_GID _ home _ <<< "$record"
+    [[ "$found_user" == "$username" ]] || return 1
+    [[ "$SSH_USER_UID" =~ ^[0-9]+$ && "$SSH_USER_GID" =~ ^[0-9]+$ ]] || return 1
+    [[ "$home" == /* && "$home" != "/" && -d "$home" && ! -L "$home" ]] || return 2
+
+    home_real=$(realpath -e -- "$home" 2>/dev/null) || return 2
+    home_owner=$(stat -c '%u' -- "$home_real" 2>/dev/null) || return 2
+    [[ "$home_owner" == "$SSH_USER_UID" ]] || return 2
+
+    SSH_USER_NAME="$username"
+    SSH_USER_HOME="$home_real"
+    return 0
+}
+
+# Resolve only a standard authorized_keys file inside the account's own ~/.ssh.
+# Custom locations are refused rather than silently writing to an ineffective file.
+ssh_user_resolve_authorized_keys() {
+    local username="$1" mode="$2" effective="" configured="" candidate="" expanded=""
+    local directory="" filename="" ssh_dir="" ssh_dir_real="" auth_file=""
+    local uid="" gid=""
+    local -a candidates=()
+
+    ssh_user_lookup_account "$username" || return $?
+    uid="$SSH_USER_UID"
+    gid="$SSH_USER_GID"
+    ssh_dir="$SSH_USER_HOME/.ssh"
+
+    command -v sshd >/dev/null 2>&1 || return 3
+    effective=$(sshd -T -C "user=$username,host=localhost,addr=127.0.0.1" 2>/dev/null) || return 3
+    configured=$(awk 'tolower($1) == "authorizedkeysfile" {$1=""; sub(/^[[:space:]]+/, ""); print; exit}' <<< "$effective")
+    [[ -n "$configured" ]] || return 3
+    read -r -a candidates <<< "$configured"
+
+    for candidate in "${candidates[@]}"; do
+        [[ "$candidate" == none ]] && continue
+        expanded="$candidate"
+        expanded="${expanded//%h/$SSH_USER_HOME}"
+        expanded="${expanded//%u/$username}"
+        expanded="${expanded//%U/$uid}"
+        [[ "$expanded" == /* ]] || expanded="$SSH_USER_HOME/$expanded"
+        expanded=$(realpath -m -- "$expanded" 2>/dev/null) || continue
+        directory=$(dirname -- "$expanded")
+        filename=$(basename -- "$expanded")
+        if [[ "$directory" == "$ssh_dir" && "$filename" =~ ^authorized_keys[0-9]*$ ]]; then
+            auth_file="$expanded"
+            break
+        fi
+    done
+    [[ -n "$auth_file" ]] || return 4
+
+    if [[ -L "$ssh_dir" ]]; then return 5; fi
+    if [[ ! -e "$ssh_dir" ]]; then
+        [[ "$mode" == create ]] || return 6
+        install -d -m 0700 -o "$uid" -g "$gid" -- "$ssh_dir" || return 5
+    fi
+    [[ -d "$ssh_dir" && ! -L "$ssh_dir" ]] || return 5
+    ssh_dir_real=$(realpath -e -- "$ssh_dir" 2>/dev/null) || return 5
+    [[ "$ssh_dir_real" == "$ssh_dir" ]] || return 5
+
+    if [[ "$mode" == create ]]; then
+        chown "$uid:$gid" -- "$ssh_dir" || return 5
+        chmod 0700 -- "$ssh_dir" || return 5
+        [[ "$(stat -c '%u' -- "$ssh_dir" 2>/dev/null)" == "$uid" ]] || return 5
+    fi
+
+    if [[ -L "$auth_file" ]]; then return 5; fi
+    if [[ -e "$auth_file" && ! -f "$auth_file" ]]; then return 5; fi
+    if [[ "$mode" == read ]]; then
+        [[ -f "$auth_file" ]] || return 6
+        local file_owner
+        file_owner=$(stat -c '%u' -- "$auth_file" 2>/dev/null) || return 5
+        [[ "$file_owner" == "$uid" || "$file_owner" == 0 ]] || return 5
+    fi
+
+    SSH_USER_SSH_DIR="$ssh_dir"
+    SSH_USER_AUTHORIZED_KEYS="$auth_file"
+    return 0
+}
+
+ssh_user_public_key_fingerprint() {
+    local key_line="$1" temp_file="" output="" fingerprint=""
+    [[ -n "$key_line" && ${#key_line} -le 16384 ]] || return 1
+    [[ "$key_line" != *
     local choice
     while true; do
         show_header
@@ -3522,6 +3675,2651 @@ ssh_configuration_menu() {
             3) ssh_hostkeys_screen ;;
             4) ssh_editor_interactive ;;
             5) ssh_backup_configs ;;
+            0) return ;;
+            *) warning "$(ui invalid_choice)"; sleep 1 ;;
+        esac
+    done
+}
+
+
+firewall_valid_port() {
+    local port="$1"
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1
+    (( 10#$port >= 1 && 10#$port <= 65535 ))
+}
+
+firewall_ufw_rule_present() {
+    local port="$1" protocol="$2" status_output="" added="" target=""
+    firewall_valid_port "$port" || return 1
+    [[ "$protocol" == tcp || "$protocol" == udp ]] || return 1
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 2
+    target="$port/$protocol"
+    if (( $# >= 3 )); then status_output="$3"; fi
+    if [[ -z "$status_output" ]]; then
+        status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 2
+    fi
+
+    if grep -Fxq 'Status: active' <<< "$status_output"; then
+        awk -v target="$target" '
+            {
+                line=tolower($0)
+                if (line !~ /^[[:space:]]*\[[[:space:]]*[0-9]+\]/) next
+                sub(/^.*\][[:space:]]*/, "", line)
+                count=split(line, fields, /[[:space:]]+/)
+                field_offset=1
+                if (fields[2] == "(v6)") field_offset=2
+                if (fields[1] == target &&
+                    fields[field_offset+1] == "allow" &&
+                    fields[field_offset+2] == "in" &&
+                    fields[field_offset+3] == "anywhere") {
+                    found=1
+                }
+            }
+            END { exit(found ? 0 : 1) }
+        ' <<< "$status_output"
+    elif grep -Fxq 'Status: inactive' <<< "$status_output"; then
+        added=$("$UFW_BIN" show added 2>/dev/null) || return 2
+        awk -v target="$target" '
+            {
+                line=tolower($0)
+                sub(/#.*/, "", line)
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+                count=split(line, fields, /[[:space:]]+/)
+                if (fields[1] == "ufw" && fields[2] == "allow" &&
+                    fields[3] == target &&
+                    (count == 3 || fields[4] == "comment")) {
+                    found=1
+                }
+            }
+            END { exit(found ? 0 : 1) }
+        ' <<< "$added"
+    else
+        return 2
+    fi
+}
+
+firewall_ufw_add_port() {
+    local port="$1" protocol="$2" status="" present_rc=0
+    FIREWALL_RULE_ADDED=no
+    FIREWALL_RULE_ALREADY_PRESENT=no
+    FIREWALL_UFW_INACTIVE=no
+    firewall_valid_port "$port" || return 1
+    [[ "$protocol" == tcp || "$protocol" == udp ]] || return 1
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 2
+    status=$("$UFW_BIN" status numbered 2>/dev/null) || return 2
+    if grep -Fxq 'Status: inactive' <<< "$status"; then
+        FIREWALL_UFW_INACTIVE=yes
+    elif ! grep -Fxq 'Status: active' <<< "$status"; then
+        return 2
+    fi
+
+    if firewall_ufw_rule_present "$port" "$protocol" "$status"; then
+        FIREWALL_RULE_ALREADY_PRESENT=yes
+        return 0
+    else
+        present_rc=$?
+        (( present_rc == 1 )) || return 2
+    fi
+
+    "$UFW_BIN" allow "$port/$protocol" || return 3
+    firewall_ufw_rule_present "$port" "$protocol" || return 4
+    FIREWALL_RULE_ADDED=yes
+    return 0
+}
+
+firewall_parse_ssh_ports() {
+    local effective="$1" socket_listen="$2" ports="" port=""
+    if [[ -n "$socket_listen" ]]; then
+        ports=$(awk '
+            {
+                for (i=1; i<NF; i++) {
+                    if ($(i+1) == "(Stream)") {
+                        value=$i
+                        sub(/^.*:/, "", value)
+                        if (value ~ /^[0-9]+$/) print value
+                        else invalid=1
+                    }
+                }
+            }
+            END { if (invalid) exit 2 }
+        ' <<< "$socket_listen") || return 2
+    else
+        ports=$(awk '$1 == "port" && $2 ~ /^[0-9]+$/ {print $2}' <<< "$effective") || return 2
+    fi
+    ports=$(sort -nu <<< "$ports")
+    [[ -n "$ports" ]] || return 2
+    while IFS= read -r port; do
+        firewall_valid_port "$port" || return 2
+    done <<< "$ports"
+    printf '%s\n' "$ports"
+}
+
+firewall_is_ssh_port() {
+    local port="$1" effective="" listen="" ports="" connection="" connection_port=""
+    firewall_valid_port "$port" || return 2
+    command -v sshd >/dev/null 2>&1 || return 2
+    effective=$(sshd -T 2>/dev/null) || return 2
+
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet ssh.socket 2>/dev/null; then
+        listen=$(systemctl show -p Listen --value ssh.socket 2>/dev/null) || return 2
+        [[ -n "$listen" ]] || return 2
+        ports=$(firewall_parse_ssh_ports "$effective" "$listen") || return 2
+    else
+        ports=$(firewall_parse_ssh_ports "$effective" "") || return 2
+    fi
+
+    connection=$(printenv SSH_CONNECTION 2>/dev/null || true)
+    if [[ -n "$connection" ]]; then
+        connection_port=$(awk 'NF == 4 {print $4}' <<< "$connection")
+        if [[ -n "$connection_port" ]]; then
+            firewall_valid_port "$connection_port" || return 2
+            ports=$(printf '%s\n%s\n' "$ports" "$connection_port" | sort -nu)
+        fi
+    fi
+    grep -Fxq -- "$port" <<< "$ports"
+}
+
+firewall_collect_ssh_ports() {
+    local effective="" socket_listen="" configured_ports="" connection="" connection_port=""
+    local live_ports="" port="" result=""
+
+    command -v sshd >/dev/null 2>&1 || return 1
+    effective=$(sshd -T 2>/dev/null) || return 1
+
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet ssh.socket 2>/dev/null; then
+        socket_listen=$(systemctl show -p Listen --value ssh.socket 2>/dev/null) || return 2
+        [[ -n "$socket_listen" ]] || return 2
+        configured_ports=$(firewall_parse_ssh_ports "$effective" "$socket_listen") || return 2
+    else
+        configured_ports=$(firewall_parse_ssh_ports "$effective" "") || return 2
+    fi
+
+    connection=$(printenv SSH_CONNECTION 2>/dev/null || true)
+    if [[ -n "$connection" ]]; then
+        connection_port=$(awk 'NF == 4 { print $4 }' <<< "$connection")
+        [[ -n "$connection_port" ]] || return 2
+        firewall_valid_port "$connection_port" || return 2
+    fi
+
+    command -v ss >/dev/null 2>&1 || return 3
+    live_ports=$(ss -H -ltn 2>/dev/null | awk '
+        $1 == "LISTEN" && NF >= 5 {
+            endpoint=$4
+            sub(/^.*:/, "", endpoint)
+            if (endpoint ~ /^[0-9]+$/) print endpoint
+        }
+    ' | sort -nu) || return 3
+
+    while IFS= read -r port; do
+        [[ -n "$port" ]] || continue
+        if grep -Fxq -- "$port" <<< "$live_ports"; then
+            result="${result:+$result
+}$port"
+        fi
+    done <<< "$configured_ports"
+
+    # An established SSH session is also evidence of the server-side port.
+    if [[ -n "$connection_port" ]] && ! grep -Fxq -- "$connection_port" <<< "$result"; then
+        result="${result:+$result
+}$connection_port"
+    fi
+
+    [[ -n "$result" ]] || return 3
+    printf '%s\n' "$result" | sort -nu
+}
+
+firewall_ufw_enable() {
+    local status_output="" status="" ports="" port="" present_rc=0
+    FIREWALL_UFW_SSH_RULES_ADDED=""
+
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 1
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 1
+    status=$(printf '%s\n' "$status_output" | head -n1)
+    if [[ "$status" == "Status: active" ]]; then
+        FIREWALL_UFW_STATE=active
+        return 0
+    fi
+    [[ "$status" == "Status: inactive" ]] || return 1
+
+    ports=$(firewall_collect_ssh_ports) || return 2
+
+    while IFS= read -r port; do
+        [[ -n "$port" ]] || continue
+        if firewall_ufw_rule_present "$port" tcp "$status_output"; then
+            continue
+        else
+            present_rc=$?
+            (( present_rc == 1 )) || return 3
+        fi
+        firewall_ufw_add_port "$port" tcp || return 3
+        FIREWALL_UFW_SSH_RULES_ADDED="${FIREWALL_UFW_SSH_RULES_ADDED:+$FIREWALL_UFW_SSH_RULES_ADDED }$port"
+    done <<< "$ports"
+
+    "$UFW_BIN" --force enable || return 4
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 5
+    status=$(printf '%s\n' "$status_output" | head -n1)
+    [[ "$status" == "Status: active" ]] || return 5
+
+    FIREWALL_UFW_STATE=active
+    return 0
+}
+
+firewall_ufw_disable() {
+    local status_output="" status=""
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 1
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 1
+    status=$(printf '%s\n' "$status_output" | head -n1)
+    if [[ "$status" == "Status: inactive" ]]; then
+        FIREWALL_UFW_STATE=inactive
+        return 0
+    fi
+    [[ "$status" == "Status: active" ]] || return 1
+
+    "$UFW_BIN" disable || return 2
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 3
+    status=$(printf '%s\n' "$status_output" | head -n1)
+    [[ "$status" == "Status: inactive" ]] || return 3
+
+    FIREWALL_UFW_STATE=inactive
+    return 0
+}
+
+firewall_ufw_delete_port() {
+    local port="$1" protocol="$2" status="" present_rc=0 ssh_rc=0
+    FIREWALL_RULE_REMOVED=no
+    FIREWALL_UFW_INACTIVE=no
+    firewall_valid_port "$port" || return 1
+    [[ "$protocol" == tcp || "$protocol" == udp ]] || return 1
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 2
+    status=$("$UFW_BIN" status numbered 2>/dev/null) || return 2
+    if grep -Fxq 'Status: inactive' <<< "$status"; then
+        FIREWALL_UFW_INACTIVE=yes
+    elif ! grep -Fxq 'Status: active' <<< "$status"; then
+        return 2
+    fi
+
+    if firewall_ufw_rule_present "$port" "$protocol" "$status"; then
+        :
+    else
+        present_rc=$?
+        (( present_rc == 1 )) && return 2
+        return 3
+    fi
+
+    if [[ "$protocol" == tcp ]]; then
+        if firewall_is_ssh_port "$port"; then
+            return 4
+        else
+            ssh_rc=$?
+            (( ssh_rc == 1 )) || return 5
+        fi
+    fi
+
+    # Delete by rule specification to remove the matching generic rule
+    # for both address families rather than deleting only one numbered row.
+    "$UFW_BIN" delete allow "$port/$protocol" || return 6
+    if firewall_ufw_rule_present "$port" "$protocol"; then
+        return 7
+    else
+        present_rc=$?
+        (( present_rc == 1 )) || return 8
+    fi
+    FIREWALL_RULE_REMOVED=yes
+    return 0
+}
+
+firewall_prompt_port_protocol() {
+    local port="" protocol_choice=""
+    read -r -p "$(ui firewall_port_prompt): " port || return 1
+    if ! firewall_valid_port "$port"; then
+        error "$(ui firewall_port_invalid)"
+        return 1
+    fi
+    read -r -p "$(ui firewall_protocol_prompt): " protocol_choice || return 1
+    case "$protocol_choice" in
+        1) FIREWALL_SELECTED_PROTOCOL=tcp ;;
+        2) FIREWALL_SELECTED_PROTOCOL=udp ;;
+        *) error "$(ui firewall_protocol_invalid)"; return 1 ;;
+    esac
+    FIREWALL_SELECTED_PORT=$((10#$port))
+}
+
+firewall_add_port_interactive() {
+    local confirm="" rc=0
+    if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
+        warning "$(ui firewall_not_installed)"
+        pause_menu
+        return
+    fi
+    firewall_prompt_port_protocol || { pause_menu; return; }
+    info "$(ui firewall_port_public_warning)"
+    read -r -p "$(ui firewall_confirm_add) " confirm || { pause_menu; return; }
+    if [[ "$confirm" != APPLY ]]; then
+        info "$(ui no_changes)"
+        pause_menu
+        return
+    fi
+
+    if firewall_ufw_add_port "$FIREWALL_SELECTED_PORT" "$FIREWALL_SELECTED_PROTOCOL"; then
+        if [[ "$FIREWALL_RULE_ALREADY_PRESENT" == yes ]]; then
+            info "$(ui firewall_rule_exists)"
+        elif [[ "$FIREWALL_RULE_ADDED" == yes ]]; then
+            success "$(ui firewall_rule_added)"
+            [[ "$FIREWALL_UFW_INACTIVE" == yes ]] && warning "$(ui firewall_inactive_rules_notice)"
+        else
+            info "$(ui firewall_no_change_needed)"
+        fi
+    else
+        rc=$?
+        error "$(ui firewall_port_operation_failed) (code $rc)"
+    fi
+    pause_menu
+}
+
+firewall_remove_port_interactive() {
+    local confirm="" rc=0
+    if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
+        warning "$(ui firewall_not_installed)"
+        pause_menu
+        return
+    fi
+    firewall_prompt_port_protocol || { pause_menu; return; }
+    if firewall_ufw_rule_present "$FIREWALL_SELECTED_PORT" "$FIREWALL_SELECTED_PROTOCOL"; then
+        :
+    else
+        rc=$?
+        if (( rc == 1 )); then info "$(ui firewall_rule_missing)"
+        else error "$(ui firewall_port_operation_failed)"; fi
+        pause_menu
+        return
+    fi
+    read -r -p "$(ui firewall_confirm_remove) " confirm || { pause_menu; return; }
+    if [[ "$confirm" != DELETE ]]; then
+        info "$(ui no_changes)"
+        pause_menu
+        return
+    fi
+
+    if firewall_ufw_delete_port "$FIREWALL_SELECTED_PORT" "$FIREWALL_SELECTED_PROTOCOL"; then
+        if [[ "$FIREWALL_RULE_REMOVED" == yes ]]; then
+            success "$(ui firewall_rule_removed)"
+            [[ "$FIREWALL_UFW_INACTIVE" == yes ]] && warning "$(ui firewall_inactive_rules_notice)"
+        else
+            warning "$(ui firewall_port_still_present)"
+        fi
+    else
+        rc=$?
+        case "$rc" in
+            2) info "$(ui firewall_rule_missing)" ;;
+            4) warning "$(ui firewall_ssh_protected)" ;;
+            5) warning "$(ui firewall_ssh_detection_failed)" ;;
+            7) warning "$(ui firewall_port_still_present)" ;;
+            *) error "$(ui firewall_port_operation_failed) (code $rc)" ;;
+        esac
+    fi
+    pause_menu
+}
+
+firewall_listener_scope() {
+    local address="${1:-}"
+
+    # ss marks loopback listeners with 127/8, ::1 or an interface zone such as %lo.
+    case "$address" in
+        localhost:*|127.*:*|*%lo:*|*%lo\]:*)
+            printf 'local'
+            return 0
+            ;;
+    esac
+    if [[ "$address" == "[::1]:"* || "$address" == "::1:"* || "$address" == "::ffff:127."* ]]; then
+        printf 'local'
+    elif [[ "$address" == 0.0.0.0:* || "$address" == \*:* || "$address" == "[::]:"* || "$address" == :::* ]]; then
+        printf 'all'
+    else
+        printf 'network'
+    fi
+}
+
+firewall_audit_listeners() {
+    audit_add_section "$(ui firewall_section_listeners)"
+    local protocol="" address="" process="" port="" scope="" details="" label=""
+    local listener_count=0
+
+    if ! command -v ss >/dev/null 2>&1; then
+        audit_add INFO "$(ui firewall_audit_listeners)" "$(ui firewall_audit_ss_missing)"
+        return
+    fi
+
+    # Keep the %ifname suffix supplied by ss; it identifies the bound interface.
+    while IFS=$'\t' read -r protocol address process; do
+        [[ -n "$protocol" && -n "$address" ]] || continue
+        port="${address##*:}"
+        scope=$(firewall_listener_scope "$address")
+        label="$(ui firewall_audit_listener) $protocol/$port — ${process:-unknown}"
+
+        case "$scope" in
+            local)
+                details="$(ui firewall_listener_local_detail): $address"
+                audit_add OK "$label" "$details"
+                ;;
+            all)
+                details="$(ui firewall_listener_all_detail): $address"
+                audit_add WARN "$label" "$details"
+                ;;
+            *)
+                details="$(ui firewall_listener_network_detail): $address"
+                audit_add WARN "$label" "$details"
+                ;;
+        esac
+        listener_count=$((listener_count + 1))
+    done < <(
+        ss -H -lntup 2>/dev/null | awk '
+            NF >= 5 {
+                protocol=toupper($1)
+                address=$5
+                process="-"
+                if (match($0, /users:\(\("[^"]+"/)) {
+                    process=substr($0, RSTART, RLENGTH)
+                    sub(/^.*users:\(\("/, "", process)
+                    sub(/"$/, "", process)
+                }
+                printf "%s\t%s\t%s\n", protocol, address, process
+            }
+        '
+    )
+
+    if (( listener_count == 0 )); then
+        audit_add INFO "$(ui firewall_audit_listeners)" "$(ui firewall_no_listeners)"
+    fi
+}
+
+firewall_audit_network() {
+    audit_add_section "$(ui firewall_section_network)"
+    local host="" address_rows="" device="" ipv4="" ipv6="" details=""
+    local route4_raw="" route6_raw="" route4="" route6="" dns_raw="" dns=""
+
+    host=$(hostnamectl --static 2>/dev/null || hostname 2>/dev/null || true)
+    [[ -n "$host" ]] || host=unknown
+    audit_add INFO "$(ui firewall_audit_host)" "$host"
+
+    if command -v ip >/dev/null 2>&1; then
+        address_rows=$(
+            {
+                ip -o -4 addr show up scope global 2>/dev/null || true
+                ip -o -6 addr show up scope global 2>/dev/null || true
+            } | awk '
+                {
+                    device=$2
+                    address=$4
+                    family=($3 == "inet" ? "IPv4" : "IPv6")
+                    if (!(device in seen)) {
+                        order[++count]=device
+                        seen[device]=1
+                    }
+                    if (family == "IPv4") {
+                        ipv4[device]=(ipv4[device] == "" ? address : ipv4[device] ", " address)
+                    } else {
+                        ipv6[device]=(ipv6[device] == "" ? address : ipv6[device] ", " address)
+                    }
+                }
+                END {
+                    for (i=1; i<=count; i++) {
+                        device=order[i]
+                        printf "%s\t%s\t%s\n", device, ipv4[device], ipv6[device]
+                    }
+                }
+            '
+        )
+        if [[ -n "$address_rows" ]]; then
+            while IFS=$'\t' read -r device ipv4 ipv6; do
+                if [[ -n "$ipv4" ]]; then
+                    audit_add INFO "$(ui firewall_audit_interface) $device IPv4" "$ipv4"
+                fi
+                if [[ -n "$ipv6" ]]; then
+                    audit_add INFO "$(ui firewall_audit_interface) $device IPv6" "$ipv6"
+                fi
+            done <<< "$address_rows"
+        else
+            audit_add WARN "$(ui firewall_audit_address_missing)" "$(ui effective_unknown)"
+        fi
+
+        route4_raw=$(ip -4 route show default 2>/dev/null | head -n1 || true)
+        route6_raw=$(ip -6 route show default 2>/dev/null | head -n1 || true)
+        if [[ -n "$route4_raw" ]]; then
+            route4=$(awk '{
+                gateway=""; device=""
+                for (i=1; i<=NF; i++) {
+                    if ($i == "via" && i < NF) gateway=$(i+1)
+                    if ($i == "dev" && i < NF) device=$(i+1)
+                }
+                if (gateway != "") printf "%s", gateway
+                if (device != "") {
+                    if (gateway != "") printf " (%s)", device
+                    else printf "dev %s", device
+                }
+            }' <<< "$route4_raw")
+            [[ -n "$route4" ]] && audit_add INFO "$(ui firewall_audit_gateway4)" "$route4"
+        fi
+        if [[ -n "$route6_raw" ]]; then
+            route6=$(awk '{
+                gateway=""; device=""
+                for (i=1; i<=NF; i++) {
+                    if ($i == "via" && i < NF) gateway=$(i+1)
+                    if ($i == "dev" && i < NF) device=$(i+1)
+                }
+                if (gateway != "") printf "%s", gateway
+                if (device != "") {
+                    if (gateway != "") printf " (%s)", device
+                    else printf "dev %s", device
+                }
+            }' <<< "$route6_raw")
+            [[ -n "$route6" ]] && audit_add INFO "$(ui firewall_audit_gateway6)" "$route6"
+        fi
+    else
+        audit_add WARN "$(ui firewall_audit_address_missing)" "$(ui firewall_no_network_tools)"
+    fi
+
+    if command -v resolvectl >/dev/null 2>&1; then
+        dns_raw=$(resolvectl dns 2>/dev/null || true)
+        dns=$(awk '
+            {
+                line=$0
+                sub(/^[^:]*:[[:space:]]*/, "", line)
+                count=split(line, servers, /[[:space:]]+/)
+                for (i=1; i<=count; i++) {
+                    sub(/#.*/, "", servers[i])
+                    if (servers[i] != "" && !seen[servers[i]]++) {
+                        result=(result == "" ? servers[i] : result ", " servers[i])
+                    }
+                }
+            }
+            END { print result }
+        ' <<< "$dns_raw")
+    fi
+    if [[ -z "$dns" && -r /etc/resolv.conf ]]; then
+        dns=$(awk '
+            $1 == "nameserver" && $2 != "" && !seen[$2]++ {
+                result=(result == "" ? $2 : result ", " $2)
+            }
+            END { print result }
+        ' /etc/resolv.conf)
+    fi
+    [[ -n "$dns" ]] || dns="$(ui effective_unknown)"
+    audit_add INFO "$(ui firewall_audit_dns)" "$dns"
+
+    firewall_audit_listeners
+}
+
+firewall_audit_ufw() {
+    audit_add_section "$(ui firewall_section_ufw)"
+    FIREWALL_UFW_STATE=unknown
+    local status_output="" status="" added_output="" line="" number="" rule_count=0
+
+    if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
+        audit_add WARN "$(ui firewall_ufw_status)" "$(ui firewall_not_installed)"
+        return
+    fi
+
+    # Keep one numbered status snapshot for state and active rule rendering.
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || {
+        audit_add WARN "$(ui firewall_ufw_status)" "$(ui firewall_port_operation_failed)"
+        return
+    }
+    status=$(printf '%s\n' "$status_output" | head -n1)
+
+    if [[ "$status" == "Status: active" ]]; then
+        FIREWALL_UFW_STATE=active
+        audit_add OK "$(ui firewall_ufw_status)" "$(ui firewall_ufw_active)"
+        while IFS= read -r line; do
+            if [[ "$line" =~ ^[[:space:]]*\[[[:space:]]*([0-9]+)\] ]]; then
+                number="${BASH_REMATCH[1]}"
+                line=$(sed -E 's/^[[:space:]]*\[[[:space:]]*[0-9]+\][[:space:]]*//' <<< "$line")
+                audit_add INFO "$(ui firewall_audit_ufw_rule) #$number" "$line"
+                rule_count=$((rule_count + 1))
+            fi
+        done <<< "$status_output"
+        if (( rule_count == 0 )); then
+            audit_add INFO "$(ui firewall_ufw_status)" "$(ui firewall_audit_no_rules)"
+        fi
+    elif [[ "$status" == "Status: inactive" ]]; then
+        FIREWALL_UFW_STATE=inactive
+        audit_add WARN "$(ui firewall_ufw_status)" "$(ui firewall_ufw_inactive_details)"
+        added_output=$("$UFW_BIN" show added 2>/dev/null) || {
+            audit_add WARN "$(ui firewall_audit_saved_rule)" "$(ui firewall_port_operation_failed)"
+            return
+        }
+        while IFS= read -r line; do
+            [[ "$line" == "ufw "* ]] || continue
+            rule_count=$((rule_count + 1))
+            audit_add INFO "$(ui firewall_audit_saved_rule) #$rule_count" "$line"
+        done <<< "$added_output"
+        if (( rule_count == 0 )); then
+            audit_add INFO "$(ui firewall_audit_saved_rule)" "$(ui firewall_audit_no_rules)"
+        fi
+    else
+        audit_add WARN "$(ui firewall_ufw_status)" "${status:-$(ui firewall_port_operation_failed)}"
+    fi
+}
+
+firewall_audit_ping() {
+    audit_add_section "$(ui firewall_section_ping)"
+    local state="" level=INFO details=""
+    if state=$(ufw_icmp_rule_state "$UFW_BEFORE_RULES"); then
+        if [[ "$state" == enabled ]]; then
+            details="$(ui firewall_ping_enabled)"
+        else
+            details="$(ui firewall_ping_disabled)"
+        fi
+    else
+        level=WARN
+        details="$(ui firewall_rule_ambiguous)"
+    fi
+    audit_add "$level" "$(ui firewall_ping_status)" "$details"
+}
+ufw_icmp_rule_state() {
+    local file="$1"
+    [[ -f "$file" && ! -L "$file" && -r "$file" ]] || return 2
+    awk '
+        function classify(line, fields, count, commented) {
+            sub(/^[[:space:]]*/, "", line)
+            commented=0
+            if (line ~ /^#[[:space:]]*/) {
+                sub(/^#[[:space:]]*/, "", line)
+                commented=1
+            }
+            count=split(line, fields, /[[:space:]]+/)
+            if (count < 8) return 0
+            if (fields[1] == "-A" && fields[2] == "ufw-before-input" &&
+                fields[3] == "-p" && fields[4] == "icmp" &&
+                fields[5] == "--icmp-type" && fields[6] == "echo-request" &&
+                fields[7] == "-j" && fields[8] == "ACCEPT") {
+                return commented ? 2 : 1
+            }
+            return 0
+        }
+        {
+            code=classify($0, fields)
+            if (code == 1) active++
+            else if (code == 2) commented++
+        }
+        END {
+            if (active == 1 && commented == 0) { print "enabled"; exit 0 }
+            if (active == 0 && commented == 1) { print "disabled"; exit 0 }
+            exit 2
+        }
+    ' "$file"
+}
+
+ufw_icmp_stage_candidate() {
+    local file="$1" desired="$2" output="$3" current=""
+    [[ "$desired" == "enabled" || "$desired" == "disabled" ]] || return 1
+    [[ "$file" != "$output" && ! -L "$output" ]] || return 1
+    current=$(ufw_icmp_rule_state "$file") || return 1
+    if [[ "$current" == "$desired" ]]; then
+        cp -- "$file" "$output"
+        return $?
+    fi
+    awk -v desired="$desired" '
+        function classify(line, fields, count, commented) {
+            sub(/^[[:space:]]*/, "", line)
+            commented=0
+            if (line ~ /^#[[:space:]]*/) {
+                sub(/^#[[:space:]]*/, "", line)
+                commented=1
+            }
+            count=split(line, fields, /[[:space:]]+/)
+            if (count < 8) return 0
+            if (fields[1] == "-A" && fields[2] == "ufw-before-input" &&
+                fields[3] == "-p" && fields[4] == "icmp" &&
+                fields[5] == "--icmp-type" && fields[6] == "echo-request" &&
+                fields[7] == "-j" && fields[8] == "ACCEPT") {
+                return commented ? 2 : 1
+            }
+            return 0
+        }
+        {
+            original=$0
+            normalized=original
+            sub(/^[[:space:]]*/, "", normalized)
+            code=classify(original, fields)
+            if (code > 0) {
+                matches++
+                if (desired == "disabled" && code == 1) {
+                    print "# " normalized
+                    changed++
+                    next
+                }
+                if (desired == "enabled" && code == 2) {
+                    sub(/^#[[:space:]]*/, "", normalized)
+                    print normalized
+                    changed++
+                    next
+                }
+            }
+            print original
+        }
+        END {
+            if (matches != 1 || changed != 1) exit 3
+        }
+    ' "$file" > "$output" || { rm -f -- "$output"; return 1; }
+    current=$(ufw_icmp_rule_state "$output") || { rm -f -- "$output"; return 1; }
+    [[ "$current" == "$desired" ]] || { rm -f -- "$output"; return 1; }
+}
+
+ufw_icmp_prepare_backup_dir() {
+    local backup_dir="$1" parent owner
+    [[ "$backup_dir" == /* && "$backup_dir" != "/" && ! -L "$backup_dir" ]] || return 1
+    parent=$(dirname -- "$backup_dir") || return 1
+    [[ -d "$parent" && ! -L "$parent" ]] || return 1
+    if [[ ! -e "$backup_dir" ]]; then
+        install -d -m 0700 -- "$backup_dir" || return 1
+    fi
+    [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || return 1
+    owner=$(stat -c '%u' -- "$backup_dir" 2>/dev/null) || return 1
+    [[ "$owner" == "$EUID" ]] || return 1
+    chmod 0700 -- "$backup_dir" || return 1
+    [[ "$(stat -c '%a' -- "$backup_dir" 2>/dev/null)" == "700" ]]
+}
+
+ufw_icmp_apply_state_locked() {
+    local desired="$1" file="$2" backup_dir="$3"
+    local current="" status="" config_dir=""
+    local timestamp="" backup="" sequence=0 tmp="" content="" before_fingerprint="" after_fingerprint=""
+    local restore_tmp=""
+    UFW_ICMP_CHANGED=no
+    UFW_ICMP_BACKUP_PATH=""
+    UFW_ICMP_RELOAD_SKIPPED=no
+    UFW_ICMP_ROLLBACK_RELOAD_OK=unknown
+
+    [[ "$desired" == "enabled" || "$desired" == "disabled" ]] || return 1
+    [[ -f "$file" && ! -L "$file" && -r "$file" && -w "$file" ]] || return 1
+    config_dir=$(dirname -- "$file") || return 1
+    [[ -d "$config_dir" && ! -L "$config_dir" ]] || return 1
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 1
+
+    current=$(ufw_icmp_rule_state "$file") || return 2
+    [[ "$current" != "$desired" ]] || return 0
+
+    status=$("$UFW_BIN" status 2>/dev/null) || return 1
+    if grep -Fxq 'Status: active' <<< "$status"; then
+        UFW_ICMP_RELOAD_SKIPPED=no
+    elif grep -Fxq 'Status: inactive' <<< "$status"; then
+        UFW_ICMP_RELOAD_SKIPPED=yes
+    else
+        return 1
+    fi
+
+    ufw_icmp_prepare_backup_dir "$backup_dir" || return 1
+    timestamp=$(date '+%Y-%m-%d_%H-%M-%S') || return 1
+    [[ "$timestamp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]] || return 1
+    while (( sequence < 1000 )); do
+        if (( sequence == 0 )); then
+            backup="$backup_dir/before.rules.backup.$timestamp"
+        else
+            backup="$backup_dir/before.rules.backup.$timestamp-$sequence"
+        fi
+        if ( set -o noclobber; : > "$backup" ) 2>/dev/null; then
+            break
+        fi
+        backup=""
+        ((sequence+=1))
+    done
+    [[ -n "$backup" ]] || return 1
+    if ! cp -- "$file" "$backup"; then
+        rm -f -- "$backup"
+        return 1
+    fi
+    chmod 0600 -- "$backup" || { rm -f -- "$backup"; return 1; }
+    UFW_ICMP_BACKUP_PATH="$backup"
+
+    before_fingerprint=$(cksum < "$file") || return 1
+    tmp=$(mktemp --tmpdir="$config_dir" '.before.rules.tmp.XXXXXX') || return 1
+    content="$tmp.content"
+    if ! ufw_icmp_stage_candidate "$file" "$desired" "$content"; then
+        rm -f -- "$tmp" "$content"
+        return 1
+    fi
+    if ! cp --attributes-only --preserve=all -- "$file" "$tmp" ||
+       ! cat -- "$content" > "$tmp"; then
+        rm -f -- "$tmp" "$content"
+        return 1
+    fi
+    rm -f -- "$content"
+    after_fingerprint=$(cksum < "$file") || { rm -f -- "$tmp"; return 1; }
+    if [[ "$before_fingerprint" != "$after_fingerprint" ]]; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+    if ! mv -f -- "$tmp" "$file"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+
+    if [[ "$UFW_ICMP_RELOAD_SKIPPED" == "no" ]]; then
+        if ! "$UFW_BIN" reload; then
+            restore_tmp=$(mktemp --tmpdir="$config_dir" '.before.rules.rollback.XXXXXX') || return 4
+            if cp --attributes-only --preserve=all -- "$file" "$restore_tmp" &&
+               cat -- "$backup" > "$restore_tmp" &&
+               mv -f -- "$restore_tmp" "$file"; then
+                if "$UFW_BIN" reload >/dev/null 2>&1; then
+                    UFW_ICMP_ROLLBACK_RELOAD_OK=yes
+                else
+                    UFW_ICMP_ROLLBACK_RELOAD_OK=no
+                fi
+            else
+                rm -f -- "$restore_tmp"
+                UFW_ICMP_ROLLBACK_RELOAD_OK=no
+                return 4
+            fi
+            return 3
+        fi
+    fi
+
+    UFW_ICMP_CHANGED=yes
+    return 0
+}
+
+ufw_icmp_apply_state() {
+    local file="$2" lock_file="" lock_fd="" rc=0
+    [[ -n "$file" && -f "$file" && ! -L "$file" ]] || return 1
+    lock_file="$file.lock"
+    [[ ! -L "$lock_file" ]] || return 1
+    command -v flock >/dev/null 2>&1 || return 1
+    exec {lock_fd}>>"$lock_file" || return 1
+    if ! flock -n "$lock_fd"; then
+        exec {lock_fd}>&-
+        return 1
+    fi
+
+    if ufw_icmp_apply_state_locked "$@"; then
+        rc=0
+    else
+        rc=$?
+    fi
+    flock -u "$lock_fd" || true
+    exec {lock_fd}>&-
+    return "$rc"
+}
+
+firewall_apply_icmp_interactive() {
+    local desired="$1" confirm=""
+    if [[ "$desired" == "enabled" ]]; then
+        info "$(ui firewall_ping_enable_hint)"
+    else
+        info "$(ui firewall_ping_disable_hint)"
+    fi
+    read -r -p "$(ui firewall_apply_prompt) " confirm || return
+    if [[ "$confirm" != "APPLY" ]]; then
+        info "$(ui no_changes)"
+        pause_menu
+        return
+    fi
+
+    if ufw_icmp_apply_state "$desired" "$UFW_BEFORE_RULES" "$UFW_BACKUP_DIR"; then
+        if [[ "$UFW_ICMP_CHANGED" == "yes" ]]; then
+            success "$(ui firewall_apply_success)"
+            info "$(ui firewall_backup_label): $UFW_ICMP_BACKUP_PATH"
+            if [[ "$UFW_ICMP_RELOAD_SKIPPED" == "yes" ]]; then
+                warning "$(ui firewall_reload_skipped)"
+            fi
+        else
+            info "$(ui firewall_no_change_needed)"
+        fi
+    else
+        local rc=$?
+        if (( rc == 3 )); then
+            error "$(ui firewall_reload_failed)"
+            if [[ "$UFW_ICMP_ROLLBACK_RELOAD_OK" == "yes" ]]; then
+                info "$(ui firewall_rollback_success)"
+            else
+                warning "$(ui firewall_rollback_check)"
+            fi
+            info "$(ui firewall_backup_label): $UFW_ICMP_BACKUP_PATH"
+        elif (( rc == 4 )); then
+            error "$(ui firewall_rollback_check)"
+            info "$(ui firewall_backup_label): $UFW_ICMP_BACKUP_PATH"
+        else
+            error "$(ui firewall_apply_failed)"
+            [[ -n "$UFW_ICMP_BACKUP_PATH" ]] && info "$(ui firewall_backup_label): $UFW_ICMP_BACKUP_PATH"
+        fi
+    fi
+    pause_menu
+}
+
+
+firewall_toggle_ping_interactive() {
+    local state=""
+    if ! state=$(ufw_icmp_rule_state "$UFW_BEFORE_RULES"); then
+        warning "$(ui firewall_rule_ambiguous)"
+        pause_menu
+        return
+    fi
+    if [[ "$state" == enabled ]]; then
+        firewall_apply_icmp_interactive disabled
+    else
+        firewall_apply_icmp_interactive enabled
+    fi
+}
+
+firewall_toggle_ufw_interactive() {
+    local status_output="" status="" ports="" confirm="" rc=0
+
+    if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
+        warning "$(ui firewall_not_installed)"
+        pause_menu
+        return
+    fi
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || {
+        error "$(ui firewall_port_operation_failed)"
+        pause_menu
+        return
+    }
+    status=$(printf '%s\n' "$status_output" | head -n1)
+
+    case "$status" in
+        "Status: active")
+            warning "$(ui firewall_ufw_disable_warning)"
+            read -r -p "$(ui firewall_ufw_confirm_disable) " confirm || return
+            if [[ "$confirm" != DISABLE ]]; then
+                info "$(ui no_changes)"
+                pause_menu
+                return
+            fi
+            if firewall_ufw_disable; then
+                success "$(ui firewall_ufw_disable_success)"
+            else
+                rc=$?
+                error "$(ui firewall_ufw_disable_failed) (code $rc)"
+            fi
+            ;;
+        "Status: inactive")
+            if ! ports=$(firewall_collect_ssh_ports); then
+                error "$(ui firewall_ufw_ssh_detection_failed)"
+                pause_menu
+                return
+            fi
+            info "$(ui firewall_ufw_ssh_ports): $(paste -sd ', ' <<< "$ports")"
+            warning "$(ui firewall_ufw_enable_warning)"
+            read -r -p "$(ui firewall_ufw_confirm_enable) " confirm || return
+            if [[ "$confirm" != ENABLE ]]; then
+                info "$(ui no_changes)"
+                pause_menu
+                return
+            fi
+            if firewall_ufw_enable; then
+                success "$(ui firewall_ufw_enable_success)"
+                if [[ -n "$FIREWALL_UFW_SSH_RULES_ADDED" ]]; then
+                    info "$(ui firewall_ufw_ssh_added): $FIREWALL_UFW_SSH_RULES_ADDED"
+                fi
+            else
+                rc=$?
+                case "$rc" in
+                    2) error "$(ui firewall_ufw_ssh_detection_failed)" ;;
+                    3) error "$(ui firewall_ufw_ssh_rule_failed)" ;;
+                    *) error "$(ui firewall_ufw_enable_failed) (code $rc)" ;;
+                esac
+                if [[ -n "$FIREWALL_UFW_SSH_RULES_ADDED" ]]; then
+                    warning "$(ui firewall_ufw_ssh_added): $FIREWALL_UFW_SSH_RULES_ADDED"
+                fi
+            fi
+            ;;
+        *)
+            warning "$(ui firewall_port_operation_failed)"
+            ;;
+    esac
+    pause_menu
+}
+
+firewall_settings_menu() {
+    local choice="" state=""
+    while true; do
+        show_header
+        screen_title firewall_title
+
+        audit_reset
+        firewall_audit_network
+        firewall_audit_ufw
+        firewall_audit_ping
+        audit_print
+
+        if state=$(ufw_icmp_rule_state "$UFW_BEFORE_RULES"); then
+            :
+        else
+            state=""
+        fi
+
+        printf '\n'
+        case "$FIREWALL_UFW_STATE" in
+            active) menu_item 1 firewall_disable_ufw ;;
+            inactive) menu_item 1 firewall_enable_ufw ;;
+        esac
+        menu_item 2 firewall_add_port
+        menu_item 3 firewall_remove_port
+        if [[ "$state" == enabled ]]; then
+            menu_item 4 firewall_disable_ping
+        elif [[ "$state" == disabled ]]; then
+            menu_item 4 firewall_enable_ping
+        fi
+        printf '\n'
+        separator
+        menu_item 0 back
+        read -r -p "$(ui select_option): " choice || return
+        case "$choice" in
+            1) firewall_toggle_ufw_interactive ;;
+            2) firewall_add_port_interactive ;;
+            3) firewall_remove_port_interactive ;;
+            4) firewall_toggle_ping_interactive ;;
+            0) return ;;
+            *) warning "$(ui invalid_choice)"; sleep 1 ;;
+        esac
+    done
+}
+audit_firewall() {
+    if ! command -v ufw >/dev/null 2>&1; then audit_add WARN "UFW firewall" "Not installed"; return; fi
+    local status
+    status=$(ufw status 2>/dev/null | head -n1)
+    if [[ "$status" == "Status: active" ]]; then
+        audit_add OK "UFW firewall" "Active"
+        local rules
+        rules=$(ufw status 2>/dev/null | sed -n '2,8p' | paste -sd '; ' -)
+        audit_add INFO "Firewall rules (sample)" "${rules:-No rules shown}"
+    else
+        audit_add WARN "UFW firewall" "${status:-Status unavailable}"
+    fi
+}
+
+audit_fail2ban() {
+    if ! command -v fail2ban-client >/dev/null 2>&1; then audit_add WARN "Fail2Ban" "Not installed"; return; fi
+    if ! systemctl is-active --quiet fail2ban; then audit_add WARN "Fail2Ban service" "Installed but inactive"; return; fi
+    audit_add OK "Fail2Ban service" "Active"
+    local jails
+    if jails=$(fail2ban-client status 2>/dev/null); then
+        jails=$(sed -n 's/.*Jail list:[[:space:]]*//p' <<< "$jails" | tr -d ' ')
+        if [[ -n "$jails" ]]; then
+            audit_add OK "Fail2Ban jails" "$jails"
+        else
+            audit_add WARN "Fail2Ban jails" "No jails listed"
+        fi
+    else
+        audit_add WARN "Fail2Ban status" "Could not read jail status"
+    fi
+}
+
+audit_swap() {
+    local total
+    total=$(awk '/SwapTotal:/ {print $2}' /proc/meminfo)
+    if (( ${total:-0} > 0 )) && swapon --show --noheadings 2>/dev/null | grep -q .; then
+        audit_add OK "Swap" "Active; total configured: ${total} KiB"
+    else
+        audit_add WARN "Swap" "No active swap detected"
+    fi
+}
+
+audit_updates() {
+    if command -v apt-get >/dev/null 2>&1; then
+        if [[ -f /var/lib/apt/lists/lock ]]; then audit_add INFO "Package updates" "APT metadata present; update check not run (read-only audit)" 
+        else audit_add INFO "Package updates" "APT detected; audit does not refresh package lists"; fi
+    else
+        audit_add INFO "Package updates" "APT not detected; skipped"
+    fi
+    if dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null | grep -q 'install ok installed'; then
+        audit_add OK "Automatic security updates" "unattended-upgrades installed"
+    else
+        audit_add WARN "Automatic security updates" "unattended-upgrades not installed"
+    fi
+}
+
+audit_sysctl() {
+    local key value
+    for key in net.ipv4.ip_forward net.ipv4.conf.all.accept_redirects net.ipv4.conf.all.send_redirects net.ipv4.conf.all.rp_filter; do
+        if value=$(sysctl -n "$key" 2>/dev/null); then
+            audit_add INFO "Sysctl: $key" "$value (value reported; suitability depends on use)"
+        else
+            audit_add WARN "Sysctl: $key" "Unable to read"
+        fi
+    done
+}
+
+audit_basic() {
+    show_header
+    printf '%b\n\n' "$CYAN$(ui system_audit_title)$NC"
+    audit_reset
+    audit_add INFO "OS" "${OS_NAME} ${OS_VERSION} (${OS_ID})"
+    audit_ssh
+    audit_ssh_host_keys
+    audit_firewall
+    audit_fail2ban
+    audit_swap
+    audit_updates
+    audit_sysctl
+    audit_print
+    log_action "Audit completed: ok=$AUDIT_OK warn=$AUDIT_WARN fail=$AUDIT_FAIL info=$AUDIT_INFO"
+    pause_menu
+}
+
+# Feature modules are placeholders until individually designed and implemented.
+# Selecting one currently makes no system changes.
+module_placeholder() {
+    local module_name=$1
+    show_header
+    info "Module '${module_name}' is not implemented yet. No changes were made."
+    log_action "Placeholder selected: ${module_name}"
+    pause_menu
+}
+
+main_menu() {
+    local choice
+    while true; do
+        show_header
+        screen_title main_title
+        menu_item 1 main_1
+        menu_item 2 main_2
+        menu_item 3 main_3
+        printf '\n'
+        separator
+        menu_item 0 main_0
+        read -r -p "$(ui select_option): " choice || exit 0
+        case "$choice" in
+            1) audit_basic ;;
+            2) ssh_configuration_menu ;;
+            3) firewall_settings_menu ;;
+            0) log_action 'Exited'; printf '\n'; success "$(ui exit_done)"; exit 0 ;;
+            *) warning "$(ui invalid_choice)"; sleep 1 ;;
+        esac
+    done
+}
+# Source-safe guard: tests can load functions without starting the interactive program.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    select_language
+    trap 'on_error $LINENO' ERR
+    trap on_interrupt INT TERM
+    check_root
+    PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    export PATH
+    check_os
+    initialize
+    main_menu
+fi
+\n'* && "$key_line" != *
+    local choice
+    while true; do
+        show_header
+        screen_title ssh_menu_title
+        menu_item 1 ssh_1
+        menu_item 2 ssh_2
+        menu_item 3 ssh_3
+        menu_item 4 ssh_4
+        menu_item 5 ssh_5
+        printf '\n'
+        separator
+        menu_item 0 back
+        read -r -p "$(ui select_option): " choice || return
+        case "$choice" in
+            1) ssh_audit_screen ;;
+            2) ssh_keys_audit_screen ;;
+            3) ssh_hostkeys_screen ;;
+            4) ssh_editor_interactive ;;
+            5) ssh_backup_configs ;;
+            0) return ;;
+            *) warning "$(ui invalid_choice)"; sleep 1 ;;
+        esac
+    done
+}
+
+
+firewall_valid_port() {
+    local port="$1"
+    [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1
+    (( 10#$port >= 1 && 10#$port <= 65535 ))
+}
+
+firewall_ufw_rule_present() {
+    local port="$1" protocol="$2" status_output="" added="" target=""
+    firewall_valid_port "$port" || return 1
+    [[ "$protocol" == tcp || "$protocol" == udp ]] || return 1
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 2
+    target="$port/$protocol"
+    if (( $# >= 3 )); then status_output="$3"; fi
+    if [[ -z "$status_output" ]]; then
+        status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 2
+    fi
+
+    if grep -Fxq 'Status: active' <<< "$status_output"; then
+        awk -v target="$target" '
+            {
+                line=tolower($0)
+                if (line !~ /^[[:space:]]*\[[[:space:]]*[0-9]+\]/) next
+                sub(/^.*\][[:space:]]*/, "", line)
+                count=split(line, fields, /[[:space:]]+/)
+                field_offset=1
+                if (fields[2] == "(v6)") field_offset=2
+                if (fields[1] == target &&
+                    fields[field_offset+1] == "allow" &&
+                    fields[field_offset+2] == "in" &&
+                    fields[field_offset+3] == "anywhere") {
+                    found=1
+                }
+            }
+            END { exit(found ? 0 : 1) }
+        ' <<< "$status_output"
+    elif grep -Fxq 'Status: inactive' <<< "$status_output"; then
+        added=$("$UFW_BIN" show added 2>/dev/null) || return 2
+        awk -v target="$target" '
+            {
+                line=tolower($0)
+                sub(/#.*/, "", line)
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+                count=split(line, fields, /[[:space:]]+/)
+                if (fields[1] == "ufw" && fields[2] == "allow" &&
+                    fields[3] == target &&
+                    (count == 3 || fields[4] == "comment")) {
+                    found=1
+                }
+            }
+            END { exit(found ? 0 : 1) }
+        ' <<< "$added"
+    else
+        return 2
+    fi
+}
+
+firewall_ufw_add_port() {
+    local port="$1" protocol="$2" status="" present_rc=0
+    FIREWALL_RULE_ADDED=no
+    FIREWALL_RULE_ALREADY_PRESENT=no
+    FIREWALL_UFW_INACTIVE=no
+    firewall_valid_port "$port" || return 1
+    [[ "$protocol" == tcp || "$protocol" == udp ]] || return 1
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 2
+    status=$("$UFW_BIN" status numbered 2>/dev/null) || return 2
+    if grep -Fxq 'Status: inactive' <<< "$status"; then
+        FIREWALL_UFW_INACTIVE=yes
+    elif ! grep -Fxq 'Status: active' <<< "$status"; then
+        return 2
+    fi
+
+    if firewall_ufw_rule_present "$port" "$protocol" "$status"; then
+        FIREWALL_RULE_ALREADY_PRESENT=yes
+        return 0
+    else
+        present_rc=$?
+        (( present_rc == 1 )) || return 2
+    fi
+
+    "$UFW_BIN" allow "$port/$protocol" || return 3
+    firewall_ufw_rule_present "$port" "$protocol" || return 4
+    FIREWALL_RULE_ADDED=yes
+    return 0
+}
+
+firewall_parse_ssh_ports() {
+    local effective="$1" socket_listen="$2" ports="" port=""
+    if [[ -n "$socket_listen" ]]; then
+        ports=$(awk '
+            {
+                for (i=1; i<NF; i++) {
+                    if ($(i+1) == "(Stream)") {
+                        value=$i
+                        sub(/^.*:/, "", value)
+                        if (value ~ /^[0-9]+$/) print value
+                        else invalid=1
+                    }
+                }
+            }
+            END { if (invalid) exit 2 }
+        ' <<< "$socket_listen") || return 2
+    else
+        ports=$(awk '$1 == "port" && $2 ~ /^[0-9]+$/ {print $2}' <<< "$effective") || return 2
+    fi
+    ports=$(sort -nu <<< "$ports")
+    [[ -n "$ports" ]] || return 2
+    while IFS= read -r port; do
+        firewall_valid_port "$port" || return 2
+    done <<< "$ports"
+    printf '%s\n' "$ports"
+}
+
+firewall_is_ssh_port() {
+    local port="$1" effective="" listen="" ports="" connection="" connection_port=""
+    firewall_valid_port "$port" || return 2
+    command -v sshd >/dev/null 2>&1 || return 2
+    effective=$(sshd -T 2>/dev/null) || return 2
+
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet ssh.socket 2>/dev/null; then
+        listen=$(systemctl show -p Listen --value ssh.socket 2>/dev/null) || return 2
+        [[ -n "$listen" ]] || return 2
+        ports=$(firewall_parse_ssh_ports "$effective" "$listen") || return 2
+    else
+        ports=$(firewall_parse_ssh_ports "$effective" "") || return 2
+    fi
+
+    connection=$(printenv SSH_CONNECTION 2>/dev/null || true)
+    if [[ -n "$connection" ]]; then
+        connection_port=$(awk 'NF == 4 {print $4}' <<< "$connection")
+        if [[ -n "$connection_port" ]]; then
+            firewall_valid_port "$connection_port" || return 2
+            ports=$(printf '%s\n%s\n' "$ports" "$connection_port" | sort -nu)
+        fi
+    fi
+    grep -Fxq -- "$port" <<< "$ports"
+}
+
+firewall_collect_ssh_ports() {
+    local effective="" socket_listen="" configured_ports="" connection="" connection_port=""
+    local live_ports="" port="" result=""
+
+    command -v sshd >/dev/null 2>&1 || return 1
+    effective=$(sshd -T 2>/dev/null) || return 1
+
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet ssh.socket 2>/dev/null; then
+        socket_listen=$(systemctl show -p Listen --value ssh.socket 2>/dev/null) || return 2
+        [[ -n "$socket_listen" ]] || return 2
+        configured_ports=$(firewall_parse_ssh_ports "$effective" "$socket_listen") || return 2
+    else
+        configured_ports=$(firewall_parse_ssh_ports "$effective" "") || return 2
+    fi
+
+    connection=$(printenv SSH_CONNECTION 2>/dev/null || true)
+    if [[ -n "$connection" ]]; then
+        connection_port=$(awk 'NF == 4 { print $4 }' <<< "$connection")
+        [[ -n "$connection_port" ]] || return 2
+        firewall_valid_port "$connection_port" || return 2
+    fi
+
+    command -v ss >/dev/null 2>&1 || return 3
+    live_ports=$(ss -H -ltn 2>/dev/null | awk '
+        $1 == "LISTEN" && NF >= 5 {
+            endpoint=$4
+            sub(/^.*:/, "", endpoint)
+            if (endpoint ~ /^[0-9]+$/) print endpoint
+        }
+    ' | sort -nu) || return 3
+
+    while IFS= read -r port; do
+        [[ -n "$port" ]] || continue
+        if grep -Fxq -- "$port" <<< "$live_ports"; then
+            result="${result:+$result
+}$port"
+        fi
+    done <<< "$configured_ports"
+
+    # An established SSH session is also evidence of the server-side port.
+    if [[ -n "$connection_port" ]] && ! grep -Fxq -- "$connection_port" <<< "$result"; then
+        result="${result:+$result
+}$connection_port"
+    fi
+
+    [[ -n "$result" ]] || return 3
+    printf '%s\n' "$result" | sort -nu
+}
+
+firewall_ufw_enable() {
+    local status_output="" status="" ports="" port="" present_rc=0
+    FIREWALL_UFW_SSH_RULES_ADDED=""
+
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 1
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 1
+    status=$(printf '%s\n' "$status_output" | head -n1)
+    if [[ "$status" == "Status: active" ]]; then
+        FIREWALL_UFW_STATE=active
+        return 0
+    fi
+    [[ "$status" == "Status: inactive" ]] || return 1
+
+    ports=$(firewall_collect_ssh_ports) || return 2
+
+    while IFS= read -r port; do
+        [[ -n "$port" ]] || continue
+        if firewall_ufw_rule_present "$port" tcp "$status_output"; then
+            continue
+        else
+            present_rc=$?
+            (( present_rc == 1 )) || return 3
+        fi
+        firewall_ufw_add_port "$port" tcp || return 3
+        FIREWALL_UFW_SSH_RULES_ADDED="${FIREWALL_UFW_SSH_RULES_ADDED:+$FIREWALL_UFW_SSH_RULES_ADDED }$port"
+    done <<< "$ports"
+
+    "$UFW_BIN" --force enable || return 4
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 5
+    status=$(printf '%s\n' "$status_output" | head -n1)
+    [[ "$status" == "Status: active" ]] || return 5
+
+    FIREWALL_UFW_STATE=active
+    return 0
+}
+
+firewall_ufw_disable() {
+    local status_output="" status=""
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 1
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 1
+    status=$(printf '%s\n' "$status_output" | head -n1)
+    if [[ "$status" == "Status: inactive" ]]; then
+        FIREWALL_UFW_STATE=inactive
+        return 0
+    fi
+    [[ "$status" == "Status: active" ]] || return 1
+
+    "$UFW_BIN" disable || return 2
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 3
+    status=$(printf '%s\n' "$status_output" | head -n1)
+    [[ "$status" == "Status: inactive" ]] || return 3
+
+    FIREWALL_UFW_STATE=inactive
+    return 0
+}
+
+firewall_ufw_delete_port() {
+    local port="$1" protocol="$2" status="" present_rc=0 ssh_rc=0
+    FIREWALL_RULE_REMOVED=no
+    FIREWALL_UFW_INACTIVE=no
+    firewall_valid_port "$port" || return 1
+    [[ "$protocol" == tcp || "$protocol" == udp ]] || return 1
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 2
+    status=$("$UFW_BIN" status numbered 2>/dev/null) || return 2
+    if grep -Fxq 'Status: inactive' <<< "$status"; then
+        FIREWALL_UFW_INACTIVE=yes
+    elif ! grep -Fxq 'Status: active' <<< "$status"; then
+        return 2
+    fi
+
+    if firewall_ufw_rule_present "$port" "$protocol" "$status"; then
+        :
+    else
+        present_rc=$?
+        (( present_rc == 1 )) && return 2
+        return 3
+    fi
+
+    if [[ "$protocol" == tcp ]]; then
+        if firewall_is_ssh_port "$port"; then
+            return 4
+        else
+            ssh_rc=$?
+            (( ssh_rc == 1 )) || return 5
+        fi
+    fi
+
+    # Delete by rule specification to remove the matching generic rule
+    # for both address families rather than deleting only one numbered row.
+    "$UFW_BIN" delete allow "$port/$protocol" || return 6
+    if firewall_ufw_rule_present "$port" "$protocol"; then
+        return 7
+    else
+        present_rc=$?
+        (( present_rc == 1 )) || return 8
+    fi
+    FIREWALL_RULE_REMOVED=yes
+    return 0
+}
+
+firewall_prompt_port_protocol() {
+    local port="" protocol_choice=""
+    read -r -p "$(ui firewall_port_prompt): " port || return 1
+    if ! firewall_valid_port "$port"; then
+        error "$(ui firewall_port_invalid)"
+        return 1
+    fi
+    read -r -p "$(ui firewall_protocol_prompt): " protocol_choice || return 1
+    case "$protocol_choice" in
+        1) FIREWALL_SELECTED_PROTOCOL=tcp ;;
+        2) FIREWALL_SELECTED_PROTOCOL=udp ;;
+        *) error "$(ui firewall_protocol_invalid)"; return 1 ;;
+    esac
+    FIREWALL_SELECTED_PORT=$((10#$port))
+}
+
+firewall_add_port_interactive() {
+    local confirm="" rc=0
+    if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
+        warning "$(ui firewall_not_installed)"
+        pause_menu
+        return
+    fi
+    firewall_prompt_port_protocol || { pause_menu; return; }
+    info "$(ui firewall_port_public_warning)"
+    read -r -p "$(ui firewall_confirm_add) " confirm || { pause_menu; return; }
+    if [[ "$confirm" != APPLY ]]; then
+        info "$(ui no_changes)"
+        pause_menu
+        return
+    fi
+
+    if firewall_ufw_add_port "$FIREWALL_SELECTED_PORT" "$FIREWALL_SELECTED_PROTOCOL"; then
+        if [[ "$FIREWALL_RULE_ALREADY_PRESENT" == yes ]]; then
+            info "$(ui firewall_rule_exists)"
+        elif [[ "$FIREWALL_RULE_ADDED" == yes ]]; then
+            success "$(ui firewall_rule_added)"
+            [[ "$FIREWALL_UFW_INACTIVE" == yes ]] && warning "$(ui firewall_inactive_rules_notice)"
+        else
+            info "$(ui firewall_no_change_needed)"
+        fi
+    else
+        rc=$?
+        error "$(ui firewall_port_operation_failed) (code $rc)"
+    fi
+    pause_menu
+}
+
+firewall_remove_port_interactive() {
+    local confirm="" rc=0
+    if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
+        warning "$(ui firewall_not_installed)"
+        pause_menu
+        return
+    fi
+    firewall_prompt_port_protocol || { pause_menu; return; }
+    if firewall_ufw_rule_present "$FIREWALL_SELECTED_PORT" "$FIREWALL_SELECTED_PROTOCOL"; then
+        :
+    else
+        rc=$?
+        if (( rc == 1 )); then info "$(ui firewall_rule_missing)"
+        else error "$(ui firewall_port_operation_failed)"; fi
+        pause_menu
+        return
+    fi
+    read -r -p "$(ui firewall_confirm_remove) " confirm || { pause_menu; return; }
+    if [[ "$confirm" != DELETE ]]; then
+        info "$(ui no_changes)"
+        pause_menu
+        return
+    fi
+
+    if firewall_ufw_delete_port "$FIREWALL_SELECTED_PORT" "$FIREWALL_SELECTED_PROTOCOL"; then
+        if [[ "$FIREWALL_RULE_REMOVED" == yes ]]; then
+            success "$(ui firewall_rule_removed)"
+            [[ "$FIREWALL_UFW_INACTIVE" == yes ]] && warning "$(ui firewall_inactive_rules_notice)"
+        else
+            warning "$(ui firewall_port_still_present)"
+        fi
+    else
+        rc=$?
+        case "$rc" in
+            2) info "$(ui firewall_rule_missing)" ;;
+            4) warning "$(ui firewall_ssh_protected)" ;;
+            5) warning "$(ui firewall_ssh_detection_failed)" ;;
+            7) warning "$(ui firewall_port_still_present)" ;;
+            *) error "$(ui firewall_port_operation_failed) (code $rc)" ;;
+        esac
+    fi
+    pause_menu
+}
+
+firewall_listener_scope() {
+    local address="${1:-}"
+
+    # ss marks loopback listeners with 127/8, ::1 or an interface zone such as %lo.
+    case "$address" in
+        localhost:*|127.*:*|*%lo:*|*%lo\]:*)
+            printf 'local'
+            return 0
+            ;;
+    esac
+    if [[ "$address" == "[::1]:"* || "$address" == "::1:"* || "$address" == "::ffff:127."* ]]; then
+        printf 'local'
+    elif [[ "$address" == 0.0.0.0:* || "$address" == \*:* || "$address" == "[::]:"* || "$address" == :::* ]]; then
+        printf 'all'
+    else
+        printf 'network'
+    fi
+}
+
+firewall_audit_listeners() {
+    audit_add_section "$(ui firewall_section_listeners)"
+    local protocol="" address="" process="" port="" scope="" details="" label=""
+    local listener_count=0
+
+    if ! command -v ss >/dev/null 2>&1; then
+        audit_add INFO "$(ui firewall_audit_listeners)" "$(ui firewall_audit_ss_missing)"
+        return
+    fi
+
+    # Keep the %ifname suffix supplied by ss; it identifies the bound interface.
+    while IFS=$'\t' read -r protocol address process; do
+        [[ -n "$protocol" && -n "$address" ]] || continue
+        port="${address##*:}"
+        scope=$(firewall_listener_scope "$address")
+        label="$(ui firewall_audit_listener) $protocol/$port — ${process:-unknown}"
+
+        case "$scope" in
+            local)
+                details="$(ui firewall_listener_local_detail): $address"
+                audit_add OK "$label" "$details"
+                ;;
+            all)
+                details="$(ui firewall_listener_all_detail): $address"
+                audit_add WARN "$label" "$details"
+                ;;
+            *)
+                details="$(ui firewall_listener_network_detail): $address"
+                audit_add WARN "$label" "$details"
+                ;;
+        esac
+        listener_count=$((listener_count + 1))
+    done < <(
+        ss -H -lntup 2>/dev/null | awk '
+            NF >= 5 {
+                protocol=toupper($1)
+                address=$5
+                process="-"
+                if (match($0, /users:\(\("[^"]+"/)) {
+                    process=substr($0, RSTART, RLENGTH)
+                    sub(/^.*users:\(\("/, "", process)
+                    sub(/"$/, "", process)
+                }
+                printf "%s\t%s\t%s\n", protocol, address, process
+            }
+        '
+    )
+
+    if (( listener_count == 0 )); then
+        audit_add INFO "$(ui firewall_audit_listeners)" "$(ui firewall_no_listeners)"
+    fi
+}
+
+firewall_audit_network() {
+    audit_add_section "$(ui firewall_section_network)"
+    local host="" address_rows="" device="" ipv4="" ipv6="" details=""
+    local route4_raw="" route6_raw="" route4="" route6="" dns_raw="" dns=""
+
+    host=$(hostnamectl --static 2>/dev/null || hostname 2>/dev/null || true)
+    [[ -n "$host" ]] || host=unknown
+    audit_add INFO "$(ui firewall_audit_host)" "$host"
+
+    if command -v ip >/dev/null 2>&1; then
+        address_rows=$(
+            {
+                ip -o -4 addr show up scope global 2>/dev/null || true
+                ip -o -6 addr show up scope global 2>/dev/null || true
+            } | awk '
+                {
+                    device=$2
+                    address=$4
+                    family=($3 == "inet" ? "IPv4" : "IPv6")
+                    if (!(device in seen)) {
+                        order[++count]=device
+                        seen[device]=1
+                    }
+                    if (family == "IPv4") {
+                        ipv4[device]=(ipv4[device] == "" ? address : ipv4[device] ", " address)
+                    } else {
+                        ipv6[device]=(ipv6[device] == "" ? address : ipv6[device] ", " address)
+                    }
+                }
+                END {
+                    for (i=1; i<=count; i++) {
+                        device=order[i]
+                        printf "%s\t%s\t%s\n", device, ipv4[device], ipv6[device]
+                    }
+                }
+            '
+        )
+        if [[ -n "$address_rows" ]]; then
+            while IFS=$'\t' read -r device ipv4 ipv6; do
+                if [[ -n "$ipv4" ]]; then
+                    audit_add INFO "$(ui firewall_audit_interface) $device IPv4" "$ipv4"
+                fi
+                if [[ -n "$ipv6" ]]; then
+                    audit_add INFO "$(ui firewall_audit_interface) $device IPv6" "$ipv6"
+                fi
+            done <<< "$address_rows"
+        else
+            audit_add WARN "$(ui firewall_audit_address_missing)" "$(ui effective_unknown)"
+        fi
+
+        route4_raw=$(ip -4 route show default 2>/dev/null | head -n1 || true)
+        route6_raw=$(ip -6 route show default 2>/dev/null | head -n1 || true)
+        if [[ -n "$route4_raw" ]]; then
+            route4=$(awk '{
+                gateway=""; device=""
+                for (i=1; i<=NF; i++) {
+                    if ($i == "via" && i < NF) gateway=$(i+1)
+                    if ($i == "dev" && i < NF) device=$(i+1)
+                }
+                if (gateway != "") printf "%s", gateway
+                if (device != "") {
+                    if (gateway != "") printf " (%s)", device
+                    else printf "dev %s", device
+                }
+            }' <<< "$route4_raw")
+            [[ -n "$route4" ]] && audit_add INFO "$(ui firewall_audit_gateway4)" "$route4"
+        fi
+        if [[ -n "$route6_raw" ]]; then
+            route6=$(awk '{
+                gateway=""; device=""
+                for (i=1; i<=NF; i++) {
+                    if ($i == "via" && i < NF) gateway=$(i+1)
+                    if ($i == "dev" && i < NF) device=$(i+1)
+                }
+                if (gateway != "") printf "%s", gateway
+                if (device != "") {
+                    if (gateway != "") printf " (%s)", device
+                    else printf "dev %s", device
+                }
+            }' <<< "$route6_raw")
+            [[ -n "$route6" ]] && audit_add INFO "$(ui firewall_audit_gateway6)" "$route6"
+        fi
+    else
+        audit_add WARN "$(ui firewall_audit_address_missing)" "$(ui firewall_no_network_tools)"
+    fi
+
+    if command -v resolvectl >/dev/null 2>&1; then
+        dns_raw=$(resolvectl dns 2>/dev/null || true)
+        dns=$(awk '
+            {
+                line=$0
+                sub(/^[^:]*:[[:space:]]*/, "", line)
+                count=split(line, servers, /[[:space:]]+/)
+                for (i=1; i<=count; i++) {
+                    sub(/#.*/, "", servers[i])
+                    if (servers[i] != "" && !seen[servers[i]]++) {
+                        result=(result == "" ? servers[i] : result ", " servers[i])
+                    }
+                }
+            }
+            END { print result }
+        ' <<< "$dns_raw")
+    fi
+    if [[ -z "$dns" && -r /etc/resolv.conf ]]; then
+        dns=$(awk '
+            $1 == "nameserver" && $2 != "" && !seen[$2]++ {
+                result=(result == "" ? $2 : result ", " $2)
+            }
+            END { print result }
+        ' /etc/resolv.conf)
+    fi
+    [[ -n "$dns" ]] || dns="$(ui effective_unknown)"
+    audit_add INFO "$(ui firewall_audit_dns)" "$dns"
+
+    firewall_audit_listeners
+}
+
+firewall_audit_ufw() {
+    audit_add_section "$(ui firewall_section_ufw)"
+    FIREWALL_UFW_STATE=unknown
+    local status_output="" status="" added_output="" line="" number="" rule_count=0
+
+    if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
+        audit_add WARN "$(ui firewall_ufw_status)" "$(ui firewall_not_installed)"
+        return
+    fi
+
+    # Keep one numbered status snapshot for state and active rule rendering.
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || {
+        audit_add WARN "$(ui firewall_ufw_status)" "$(ui firewall_port_operation_failed)"
+        return
+    }
+    status=$(printf '%s\n' "$status_output" | head -n1)
+
+    if [[ "$status" == "Status: active" ]]; then
+        FIREWALL_UFW_STATE=active
+        audit_add OK "$(ui firewall_ufw_status)" "$(ui firewall_ufw_active)"
+        while IFS= read -r line; do
+            if [[ "$line" =~ ^[[:space:]]*\[[[:space:]]*([0-9]+)\] ]]; then
+                number="${BASH_REMATCH[1]}"
+                line=$(sed -E 's/^[[:space:]]*\[[[:space:]]*[0-9]+\][[:space:]]*//' <<< "$line")
+                audit_add INFO "$(ui firewall_audit_ufw_rule) #$number" "$line"
+                rule_count=$((rule_count + 1))
+            fi
+        done <<< "$status_output"
+        if (( rule_count == 0 )); then
+            audit_add INFO "$(ui firewall_ufw_status)" "$(ui firewall_audit_no_rules)"
+        fi
+    elif [[ "$status" == "Status: inactive" ]]; then
+        FIREWALL_UFW_STATE=inactive
+        audit_add WARN "$(ui firewall_ufw_status)" "$(ui firewall_ufw_inactive_details)"
+        added_output=$("$UFW_BIN" show added 2>/dev/null) || {
+            audit_add WARN "$(ui firewall_audit_saved_rule)" "$(ui firewall_port_operation_failed)"
+            return
+        }
+        while IFS= read -r line; do
+            [[ "$line" == "ufw "* ]] || continue
+            rule_count=$((rule_count + 1))
+            audit_add INFO "$(ui firewall_audit_saved_rule) #$rule_count" "$line"
+        done <<< "$added_output"
+        if (( rule_count == 0 )); then
+            audit_add INFO "$(ui firewall_audit_saved_rule)" "$(ui firewall_audit_no_rules)"
+        fi
+    else
+        audit_add WARN "$(ui firewall_ufw_status)" "${status:-$(ui firewall_port_operation_failed)}"
+    fi
+}
+
+firewall_audit_ping() {
+    audit_add_section "$(ui firewall_section_ping)"
+    local state="" level=INFO details=""
+    if state=$(ufw_icmp_rule_state "$UFW_BEFORE_RULES"); then
+        if [[ "$state" == enabled ]]; then
+            details="$(ui firewall_ping_enabled)"
+        else
+            details="$(ui firewall_ping_disabled)"
+        fi
+    else
+        level=WARN
+        details="$(ui firewall_rule_ambiguous)"
+    fi
+    audit_add "$level" "$(ui firewall_ping_status)" "$details"
+}
+ufw_icmp_rule_state() {
+    local file="$1"
+    [[ -f "$file" && ! -L "$file" && -r "$file" ]] || return 2
+    awk '
+        function classify(line, fields, count, commented) {
+            sub(/^[[:space:]]*/, "", line)
+            commented=0
+            if (line ~ /^#[[:space:]]*/) {
+                sub(/^#[[:space:]]*/, "", line)
+                commented=1
+            }
+            count=split(line, fields, /[[:space:]]+/)
+            if (count < 8) return 0
+            if (fields[1] == "-A" && fields[2] == "ufw-before-input" &&
+                fields[3] == "-p" && fields[4] == "icmp" &&
+                fields[5] == "--icmp-type" && fields[6] == "echo-request" &&
+                fields[7] == "-j" && fields[8] == "ACCEPT") {
+                return commented ? 2 : 1
+            }
+            return 0
+        }
+        {
+            code=classify($0, fields)
+            if (code == 1) active++
+            else if (code == 2) commented++
+        }
+        END {
+            if (active == 1 && commented == 0) { print "enabled"; exit 0 }
+            if (active == 0 && commented == 1) { print "disabled"; exit 0 }
+            exit 2
+        }
+    ' "$file"
+}
+
+ufw_icmp_stage_candidate() {
+    local file="$1" desired="$2" output="$3" current=""
+    [[ "$desired" == "enabled" || "$desired" == "disabled" ]] || return 1
+    [[ "$file" != "$output" && ! -L "$output" ]] || return 1
+    current=$(ufw_icmp_rule_state "$file") || return 1
+    if [[ "$current" == "$desired" ]]; then
+        cp -- "$file" "$output"
+        return $?
+    fi
+    awk -v desired="$desired" '
+        function classify(line, fields, count, commented) {
+            sub(/^[[:space:]]*/, "", line)
+            commented=0
+            if (line ~ /^#[[:space:]]*/) {
+                sub(/^#[[:space:]]*/, "", line)
+                commented=1
+            }
+            count=split(line, fields, /[[:space:]]+/)
+            if (count < 8) return 0
+            if (fields[1] == "-A" && fields[2] == "ufw-before-input" &&
+                fields[3] == "-p" && fields[4] == "icmp" &&
+                fields[5] == "--icmp-type" && fields[6] == "echo-request" &&
+                fields[7] == "-j" && fields[8] == "ACCEPT") {
+                return commented ? 2 : 1
+            }
+            return 0
+        }
+        {
+            original=$0
+            normalized=original
+            sub(/^[[:space:]]*/, "", normalized)
+            code=classify(original, fields)
+            if (code > 0) {
+                matches++
+                if (desired == "disabled" && code == 1) {
+                    print "# " normalized
+                    changed++
+                    next
+                }
+                if (desired == "enabled" && code == 2) {
+                    sub(/^#[[:space:]]*/, "", normalized)
+                    print normalized
+                    changed++
+                    next
+                }
+            }
+            print original
+        }
+        END {
+            if (matches != 1 || changed != 1) exit 3
+        }
+    ' "$file" > "$output" || { rm -f -- "$output"; return 1; }
+    current=$(ufw_icmp_rule_state "$output") || { rm -f -- "$output"; return 1; }
+    [[ "$current" == "$desired" ]] || { rm -f -- "$output"; return 1; }
+}
+
+ufw_icmp_prepare_backup_dir() {
+    local backup_dir="$1" parent owner
+    [[ "$backup_dir" == /* && "$backup_dir" != "/" && ! -L "$backup_dir" ]] || return 1
+    parent=$(dirname -- "$backup_dir") || return 1
+    [[ -d "$parent" && ! -L "$parent" ]] || return 1
+    if [[ ! -e "$backup_dir" ]]; then
+        install -d -m 0700 -- "$backup_dir" || return 1
+    fi
+    [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || return 1
+    owner=$(stat -c '%u' -- "$backup_dir" 2>/dev/null) || return 1
+    [[ "$owner" == "$EUID" ]] || return 1
+    chmod 0700 -- "$backup_dir" || return 1
+    [[ "$(stat -c '%a' -- "$backup_dir" 2>/dev/null)" == "700" ]]
+}
+
+ufw_icmp_apply_state_locked() {
+    local desired="$1" file="$2" backup_dir="$3"
+    local current="" status="" config_dir=""
+    local timestamp="" backup="" sequence=0 tmp="" content="" before_fingerprint="" after_fingerprint=""
+    local restore_tmp=""
+    UFW_ICMP_CHANGED=no
+    UFW_ICMP_BACKUP_PATH=""
+    UFW_ICMP_RELOAD_SKIPPED=no
+    UFW_ICMP_ROLLBACK_RELOAD_OK=unknown
+
+    [[ "$desired" == "enabled" || "$desired" == "disabled" ]] || return 1
+    [[ -f "$file" && ! -L "$file" && -r "$file" && -w "$file" ]] || return 1
+    config_dir=$(dirname -- "$file") || return 1
+    [[ -d "$config_dir" && ! -L "$config_dir" ]] || return 1
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 1
+
+    current=$(ufw_icmp_rule_state "$file") || return 2
+    [[ "$current" != "$desired" ]] || return 0
+
+    status=$("$UFW_BIN" status 2>/dev/null) || return 1
+    if grep -Fxq 'Status: active' <<< "$status"; then
+        UFW_ICMP_RELOAD_SKIPPED=no
+    elif grep -Fxq 'Status: inactive' <<< "$status"; then
+        UFW_ICMP_RELOAD_SKIPPED=yes
+    else
+        return 1
+    fi
+
+    ufw_icmp_prepare_backup_dir "$backup_dir" || return 1
+    timestamp=$(date '+%Y-%m-%d_%H-%M-%S') || return 1
+    [[ "$timestamp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]] || return 1
+    while (( sequence < 1000 )); do
+        if (( sequence == 0 )); then
+            backup="$backup_dir/before.rules.backup.$timestamp"
+        else
+            backup="$backup_dir/before.rules.backup.$timestamp-$sequence"
+        fi
+        if ( set -o noclobber; : > "$backup" ) 2>/dev/null; then
+            break
+        fi
+        backup=""
+        ((sequence+=1))
+    done
+    [[ -n "$backup" ]] || return 1
+    if ! cp -- "$file" "$backup"; then
+        rm -f -- "$backup"
+        return 1
+    fi
+    chmod 0600 -- "$backup" || { rm -f -- "$backup"; return 1; }
+    UFW_ICMP_BACKUP_PATH="$backup"
+
+    before_fingerprint=$(cksum < "$file") || return 1
+    tmp=$(mktemp --tmpdir="$config_dir" '.before.rules.tmp.XXXXXX') || return 1
+    content="$tmp.content"
+    if ! ufw_icmp_stage_candidate "$file" "$desired" "$content"; then
+        rm -f -- "$tmp" "$content"
+        return 1
+    fi
+    if ! cp --attributes-only --preserve=all -- "$file" "$tmp" ||
+       ! cat -- "$content" > "$tmp"; then
+        rm -f -- "$tmp" "$content"
+        return 1
+    fi
+    rm -f -- "$content"
+    after_fingerprint=$(cksum < "$file") || { rm -f -- "$tmp"; return 1; }
+    if [[ "$before_fingerprint" != "$after_fingerprint" ]]; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+    if ! mv -f -- "$tmp" "$file"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+
+    if [[ "$UFW_ICMP_RELOAD_SKIPPED" == "no" ]]; then
+        if ! "$UFW_BIN" reload; then
+            restore_tmp=$(mktemp --tmpdir="$config_dir" '.before.rules.rollback.XXXXXX') || return 4
+            if cp --attributes-only --preserve=all -- "$file" "$restore_tmp" &&
+               cat -- "$backup" > "$restore_tmp" &&
+               mv -f -- "$restore_tmp" "$file"; then
+                if "$UFW_BIN" reload >/dev/null 2>&1; then
+                    UFW_ICMP_ROLLBACK_RELOAD_OK=yes
+                else
+                    UFW_ICMP_ROLLBACK_RELOAD_OK=no
+                fi
+            else
+                rm -f -- "$restore_tmp"
+                UFW_ICMP_ROLLBACK_RELOAD_OK=no
+                return 4
+            fi
+            return 3
+        fi
+    fi
+
+    UFW_ICMP_CHANGED=yes
+    return 0
+}
+
+ufw_icmp_apply_state() {
+    local file="$2" lock_file="" lock_fd="" rc=0
+    [[ -n "$file" && -f "$file" && ! -L "$file" ]] || return 1
+    lock_file="$file.lock"
+    [[ ! -L "$lock_file" ]] || return 1
+    command -v flock >/dev/null 2>&1 || return 1
+    exec {lock_fd}>>"$lock_file" || return 1
+    if ! flock -n "$lock_fd"; then
+        exec {lock_fd}>&-
+        return 1
+    fi
+
+    if ufw_icmp_apply_state_locked "$@"; then
+        rc=0
+    else
+        rc=$?
+    fi
+    flock -u "$lock_fd" || true
+    exec {lock_fd}>&-
+    return "$rc"
+}
+
+firewall_apply_icmp_interactive() {
+    local desired="$1" confirm=""
+    if [[ "$desired" == "enabled" ]]; then
+        info "$(ui firewall_ping_enable_hint)"
+    else
+        info "$(ui firewall_ping_disable_hint)"
+    fi
+    read -r -p "$(ui firewall_apply_prompt) " confirm || return
+    if [[ "$confirm" != "APPLY" ]]; then
+        info "$(ui no_changes)"
+        pause_menu
+        return
+    fi
+
+    if ufw_icmp_apply_state "$desired" "$UFW_BEFORE_RULES" "$UFW_BACKUP_DIR"; then
+        if [[ "$UFW_ICMP_CHANGED" == "yes" ]]; then
+            success "$(ui firewall_apply_success)"
+            info "$(ui firewall_backup_label): $UFW_ICMP_BACKUP_PATH"
+            if [[ "$UFW_ICMP_RELOAD_SKIPPED" == "yes" ]]; then
+                warning "$(ui firewall_reload_skipped)"
+            fi
+        else
+            info "$(ui firewall_no_change_needed)"
+        fi
+    else
+        local rc=$?
+        if (( rc == 3 )); then
+            error "$(ui firewall_reload_failed)"
+            if [[ "$UFW_ICMP_ROLLBACK_RELOAD_OK" == "yes" ]]; then
+                info "$(ui firewall_rollback_success)"
+            else
+                warning "$(ui firewall_rollback_check)"
+            fi
+            info "$(ui firewall_backup_label): $UFW_ICMP_BACKUP_PATH"
+        elif (( rc == 4 )); then
+            error "$(ui firewall_rollback_check)"
+            info "$(ui firewall_backup_label): $UFW_ICMP_BACKUP_PATH"
+        else
+            error "$(ui firewall_apply_failed)"
+            [[ -n "$UFW_ICMP_BACKUP_PATH" ]] && info "$(ui firewall_backup_label): $UFW_ICMP_BACKUP_PATH"
+        fi
+    fi
+    pause_menu
+}
+
+
+firewall_toggle_ping_interactive() {
+    local state=""
+    if ! state=$(ufw_icmp_rule_state "$UFW_BEFORE_RULES"); then
+        warning "$(ui firewall_rule_ambiguous)"
+        pause_menu
+        return
+    fi
+    if [[ "$state" == enabled ]]; then
+        firewall_apply_icmp_interactive disabled
+    else
+        firewall_apply_icmp_interactive enabled
+    fi
+}
+
+firewall_toggle_ufw_interactive() {
+    local status_output="" status="" ports="" confirm="" rc=0
+
+    if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
+        warning "$(ui firewall_not_installed)"
+        pause_menu
+        return
+    fi
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || {
+        error "$(ui firewall_port_operation_failed)"
+        pause_menu
+        return
+    }
+    status=$(printf '%s\n' "$status_output" | head -n1)
+
+    case "$status" in
+        "Status: active")
+            warning "$(ui firewall_ufw_disable_warning)"
+            read -r -p "$(ui firewall_ufw_confirm_disable) " confirm || return
+            if [[ "$confirm" != DISABLE ]]; then
+                info "$(ui no_changes)"
+                pause_menu
+                return
+            fi
+            if firewall_ufw_disable; then
+                success "$(ui firewall_ufw_disable_success)"
+            else
+                rc=$?
+                error "$(ui firewall_ufw_disable_failed) (code $rc)"
+            fi
+            ;;
+        "Status: inactive")
+            if ! ports=$(firewall_collect_ssh_ports); then
+                error "$(ui firewall_ufw_ssh_detection_failed)"
+                pause_menu
+                return
+            fi
+            info "$(ui firewall_ufw_ssh_ports): $(paste -sd ', ' <<< "$ports")"
+            warning "$(ui firewall_ufw_enable_warning)"
+            read -r -p "$(ui firewall_ufw_confirm_enable) " confirm || return
+            if [[ "$confirm" != ENABLE ]]; then
+                info "$(ui no_changes)"
+                pause_menu
+                return
+            fi
+            if firewall_ufw_enable; then
+                success "$(ui firewall_ufw_enable_success)"
+                if [[ -n "$FIREWALL_UFW_SSH_RULES_ADDED" ]]; then
+                    info "$(ui firewall_ufw_ssh_added): $FIREWALL_UFW_SSH_RULES_ADDED"
+                fi
+            else
+                rc=$?
+                case "$rc" in
+                    2) error "$(ui firewall_ufw_ssh_detection_failed)" ;;
+                    3) error "$(ui firewall_ufw_ssh_rule_failed)" ;;
+                    *) error "$(ui firewall_ufw_enable_failed) (code $rc)" ;;
+                esac
+                if [[ -n "$FIREWALL_UFW_SSH_RULES_ADDED" ]]; then
+                    warning "$(ui firewall_ufw_ssh_added): $FIREWALL_UFW_SSH_RULES_ADDED"
+                fi
+            fi
+            ;;
+        *)
+            warning "$(ui firewall_port_operation_failed)"
+            ;;
+    esac
+    pause_menu
+}
+
+firewall_settings_menu() {
+    local choice="" state=""
+    while true; do
+        show_header
+        screen_title firewall_title
+
+        audit_reset
+        firewall_audit_network
+        firewall_audit_ufw
+        firewall_audit_ping
+        audit_print
+
+        if state=$(ufw_icmp_rule_state "$UFW_BEFORE_RULES"); then
+            :
+        else
+            state=""
+        fi
+
+        printf '\n'
+        case "$FIREWALL_UFW_STATE" in
+            active) menu_item 1 firewall_disable_ufw ;;
+            inactive) menu_item 1 firewall_enable_ufw ;;
+        esac
+        menu_item 2 firewall_add_port
+        menu_item 3 firewall_remove_port
+        if [[ "$state" == enabled ]]; then
+            menu_item 4 firewall_disable_ping
+        elif [[ "$state" == disabled ]]; then
+            menu_item 4 firewall_enable_ping
+        fi
+        printf '\n'
+        separator
+        menu_item 0 back
+        read -r -p "$(ui select_option): " choice || return
+        case "$choice" in
+            1) firewall_toggle_ufw_interactive ;;
+            2) firewall_add_port_interactive ;;
+            3) firewall_remove_port_interactive ;;
+            4) firewall_toggle_ping_interactive ;;
+            0) return ;;
+            *) warning "$(ui invalid_choice)"; sleep 1 ;;
+        esac
+    done
+}
+audit_firewall() {
+    if ! command -v ufw >/dev/null 2>&1; then audit_add WARN "UFW firewall" "Not installed"; return; fi
+    local status
+    status=$(ufw status 2>/dev/null | head -n1)
+    if [[ "$status" == "Status: active" ]]; then
+        audit_add OK "UFW firewall" "Active"
+        local rules
+        rules=$(ufw status 2>/dev/null | sed -n '2,8p' | paste -sd '; ' -)
+        audit_add INFO "Firewall rules (sample)" "${rules:-No rules shown}"
+    else
+        audit_add WARN "UFW firewall" "${status:-Status unavailable}"
+    fi
+}
+
+audit_fail2ban() {
+    if ! command -v fail2ban-client >/dev/null 2>&1; then audit_add WARN "Fail2Ban" "Not installed"; return; fi
+    if ! systemctl is-active --quiet fail2ban; then audit_add WARN "Fail2Ban service" "Installed but inactive"; return; fi
+    audit_add OK "Fail2Ban service" "Active"
+    local jails
+    if jails=$(fail2ban-client status 2>/dev/null); then
+        jails=$(sed -n 's/.*Jail list:[[:space:]]*//p' <<< "$jails" | tr -d ' ')
+        if [[ -n "$jails" ]]; then
+            audit_add OK "Fail2Ban jails" "$jails"
+        else
+            audit_add WARN "Fail2Ban jails" "No jails listed"
+        fi
+    else
+        audit_add WARN "Fail2Ban status" "Could not read jail status"
+    fi
+}
+
+audit_swap() {
+    local total
+    total=$(awk '/SwapTotal:/ {print $2}' /proc/meminfo)
+    if (( ${total:-0} > 0 )) && swapon --show --noheadings 2>/dev/null | grep -q .; then
+        audit_add OK "Swap" "Active; total configured: ${total} KiB"
+    else
+        audit_add WARN "Swap" "No active swap detected"
+    fi
+}
+
+audit_updates() {
+    if command -v apt-get >/dev/null 2>&1; then
+        if [[ -f /var/lib/apt/lists/lock ]]; then audit_add INFO "Package updates" "APT metadata present; update check not run (read-only audit)" 
+        else audit_add INFO "Package updates" "APT detected; audit does not refresh package lists"; fi
+    else
+        audit_add INFO "Package updates" "APT not detected; skipped"
+    fi
+    if dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null | grep -q 'install ok installed'; then
+        audit_add OK "Automatic security updates" "unattended-upgrades installed"
+    else
+        audit_add WARN "Automatic security updates" "unattended-upgrades not installed"
+    fi
+}
+
+audit_sysctl() {
+    local key value
+    for key in net.ipv4.ip_forward net.ipv4.conf.all.accept_redirects net.ipv4.conf.all.send_redirects net.ipv4.conf.all.rp_filter; do
+        if value=$(sysctl -n "$key" 2>/dev/null); then
+            audit_add INFO "Sysctl: $key" "$value (value reported; suitability depends on use)"
+        else
+            audit_add WARN "Sysctl: $key" "Unable to read"
+        fi
+    done
+}
+
+audit_basic() {
+    show_header
+    printf '%b\n\n' "$CYAN$(ui system_audit_title)$NC"
+    audit_reset
+    audit_add INFO "OS" "${OS_NAME} ${OS_VERSION} (${OS_ID})"
+    audit_ssh
+    audit_ssh_host_keys
+    audit_firewall
+    audit_fail2ban
+    audit_swap
+    audit_updates
+    audit_sysctl
+    audit_print
+    log_action "Audit completed: ok=$AUDIT_OK warn=$AUDIT_WARN fail=$AUDIT_FAIL info=$AUDIT_INFO"
+    pause_menu
+}
+
+# Feature modules are placeholders until individually designed and implemented.
+# Selecting one currently makes no system changes.
+module_placeholder() {
+    local module_name=$1
+    show_header
+    info "Module '${module_name}' is not implemented yet. No changes were made."
+    log_action "Placeholder selected: ${module_name}"
+    pause_menu
+}
+
+main_menu() {
+    local choice
+    while true; do
+        show_header
+        screen_title main_title
+        menu_item 1 main_1
+        menu_item 2 main_2
+        menu_item 3 main_3
+        printf '\n'
+        separator
+        menu_item 0 main_0
+        read -r -p "$(ui select_option): " choice || exit 0
+        case "$choice" in
+            1) audit_basic ;;
+            2) ssh_configuration_menu ;;
+            3) firewall_settings_menu ;;
+            0) log_action 'Exited'; printf '\n'; success "$(ui exit_done)"; exit 0 ;;
+            *) warning "$(ui invalid_choice)"; sleep 1 ;;
+        esac
+    done
+}
+# Source-safe guard: tests can load functions without starting the interactive program.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    select_language
+    trap 'on_error $LINENO' ERR
+    trap on_interrupt INT TERM
+    check_root
+    PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    export PATH
+    check_os
+    initialize
+    main_menu
+fi
+\r'* ]] || return 1
+    command -v ssh-keygen >/dev/null 2>&1 || return 1
+
+    temp_file=$(mktemp "${TMPDIR:-/tmp}/ssh-user-key.XXXXXX") || return 1
+    chmod 0600 -- "$temp_file" || { rm -f -- "$temp_file"; return 1; }
+    printf '%s\n' "$key_line" > "$temp_file" || { rm -f -- "$temp_file"; return 1; }
+    if output=$(ssh-keygen -lf "$temp_file" 2>/dev/null); then
+        fingerprint=$(awk 'NR == 1 {print $2}' <<< "$output")
+    fi
+    rm -f -- "$temp_file"
+    [[ "$fingerprint" == SHA256:* || "$fingerprint" == MD5:* ]] || return 1
+    SSH_USER_KEY_FINGERPRINT="$fingerprint"
+    printf '%s\n' "$fingerprint"
+}
+
+ssh_user_file_has_fingerprint() {
+    local file="$1" wanted="$2" line="" fingerprint=""
+    [[ -f "$file" && ! -L "$file" ]] || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -n "$line" && "$line" != \#* ]] || continue
+        fingerprint=$(ssh_user_public_key_fingerprint "$line" 2>/dev/null) || continue
+        [[ "$fingerprint" == "$wanted" ]] && return 0
+    done < "$file"
+    return 1
+}
+
+ssh_user_backup_authorized_keys() {
+    local username="$1" source_file="$2" backup_dir="" backup_file=""
+    ssh_config_prepare_backup_dir "$SSH_BACKUP_DIR" || return 1
+    backup_dir="$SSH_BACKUP_DIR/authorized-keys"
+
+    [[ ! -L "$backup_dir" ]] || return 1
+    if [[ ! -e "$backup_dir" ]]; then
+        install -d -m 0700 -- "$backup_dir" || return 1
+    fi
+    [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || return 1
+    [[ "$(stat -c '%u' -- "$backup_dir" 2>/dev/null)" == "$EUID" ]] || return 1
+    chmod 0700 -- "$backup_dir" || return 1
+
+    backup_file=$(ssh_config_reserve_timestamped_path "$backup_dir" "${username}-authorized_keys-" ".bak") || return 1
+    if ! cp -- "$source_file" "$backup_file"; then
+        rm -f -- "$backup_file"
+        return 1
+    fi
+    chmod 0600 -- "$backup_file" || { rm -f -- "$backup_file"; return 1; }
+    chown "$EUID:$EGID" -- "$backup_file" 2>/dev/null || {
+        chown "$EUID" -- "$backup_file" || { rm -f -- "$backup_file"; return 1; }
+    }
+    SSH_USER_BACKUP_PATH="$backup_file"
+    log_action "authorized_keys backup created for $username: $backup_file"
+    return 0
+}
+
+# Return codes: 0 added, 2 duplicate, 3 invalid key, 4 account/path/backup/I/O failure.
+ssh_user_add_public_key() {
+    local username="$1" key_line="$2" fingerprint="" auth_file="" ssh_dir=""
+    local existing_line="" existing_fp="" temp_file="" last_byte=""
+    SSH_USER_BACKUP_PATH=""
+
+    ssh_user_public_key_fingerprint "$key_line" >/dev/null 2>&1 || return 3
+    fingerprint="$SSH_USER_KEY_FINGERPRINT"
+    ssh_user_resolve_authorized_keys "$username" create || return 4
+    auth_file="$SSH_USER_AUTHORIZED_KEYS"
+    ssh_dir="$SSH_USER_SSH_DIR"
+
+    if [[ -f "$auth_file" ]]; then
+        while IFS= read -r existing_line || [[ -n "$existing_line" ]]; do
+            [[ -n "$existing_line" && "$existing_line" != \#* ]] || continue
+            existing_fp=$(ssh_user_public_key_fingerprint "$existing_line" 2>/dev/null) || continue
+            [[ "$existing_fp" == "$fingerprint" ]] && return 2
+        done < "$auth_file"
+        ssh_user_backup_authorized_keys "$username" "$auth_file" || return 4
+    fi
+
+    temp_file=$(mktemp "$ssh_dir/.authorized_keys.tmp.XXXXXX") || return 4
+    if [[ -f "$auth_file" ]]; then
+        if ! cat -- "$auth_file" > "$temp_file"; then
+            rm -f -- "$temp_file"
+            return 4
+        fi
+        if [[ -s "$temp_file" ]]; then
+            last_byte=$(tail -c 1 -- "$temp_file" | od -An -t x1 | tr -d '[:space:]')
+            [[ "$last_byte" == 0a ]] || printf '\n' >> "$temp_file"
+        fi
+    fi
+
+    if ! printf '%s\n' "$key_line" >> "$temp_file"; then
+        rm -f -- "$temp_file"
+        return 4
+    fi
+    if ! chmod 0600 -- "$temp_file" || ! chown "$SSH_USER_UID:$SSH_USER_GID" -- "$temp_file"; then
+        rm -f -- "$temp_file"
+        return 4
+    fi
+    if ! ssh_user_file_has_fingerprint "$temp_file" "$fingerprint"; then
+        rm -f -- "$temp_file"
+        return 4
+    fi
+    if ! mv -f -- "$temp_file" "$auth_file"; then
+        rm -f -- "$temp_file"
+        return 4
+    fi
+
+    [[ "$(stat -c '%u' -- "$auth_file" 2>/dev/null)" == "$SSH_USER_UID" ]] || return 4
+    [[ "$(stat -c '%a' -- "$auth_file" 2>/dev/null)" == 600 ]] || return 4
+    log_action "public SSH key added for $username ($fingerprint)"
+    return 0
+}
+
+ssh_user_create_account() {
+    local username="$1"
+    ssh_user_name_valid "$username" || return 1
+    if getent passwd "$username" >/dev/null 2>&1; then return 2; fi
+    command -v adduser >/dev/null 2>&1 || return 3
+    adduser --gecos "" "$username" || return 3
+    ssh_user_lookup_account "$username" || return 4
+    log_action "user account created: $username"
+    return 0
+}
+
+ssh_user_add_sudo() {
+    local username="$1" groups=""
+    ssh_user_lookup_account "$username" || return 1
+    getent group sudo >/dev/null 2>&1 || return 3
+    groups=$(id -nG "$username" 2>/dev/null) || return 4
+    if [[ " $groups " == *" sudo "* ]]; then return 2; fi
+    usermod -aG sudo "$username" || return 4
+    groups=$(id -nG "$username" 2>/dev/null) || return 4
+    [[ " $groups " == *" sudo "* ]] || return 4
+    log_action "user added to sudo group: $username"
+    return 0
+}
+
+ssh_user_list_public_keys() {
+    local username="$1" line="" fingerprint="" index=0
+    ssh_user_resolve_authorized_keys "$username" read || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -n "$line" && "$line" != \#* ]] || continue
+        fingerprint=$(ssh_user_public_key_fingerprint "$line" 2>/dev/null) || continue
+        ((index+=1))
+        printf '[%d] %s\n' "$index" "$fingerprint"
+    done < "$SSH_USER_AUTHORIZED_KEYS"
+    (( index > 0 )) || return 2
+    return 0
+}
+
+ssh_user_import_public_key() {
+    local target_user="$1" source_user="$2" key_index="$3"
+    local line="" fingerprint="" index=0 selected=""
+    [[ "$key_index" =~ ^[1-9][0-9]{0,3}$ ]] || return 3
+    ssh_user_resolve_authorized_keys "$source_user" read || return 4
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -n "$line" && "$line" != \#* ]] || continue
+        fingerprint=$(ssh_user_public_key_fingerprint "$line" 2>/dev/null) || continue
+        ((index+=1))
+        if (( index == key_index )); then
+            selected="$line"
+            break
+        fi
+    done < "$SSH_USER_AUTHORIZED_KEYS"
+    [[ -n "$selected" ]] || return 3
+    ssh_user_add_public_key "$target_user" "$selected"
+}
+
+ssh_user_create_interactive() {
+    local username="" answer="" rc=0
+    read -r -p "$(ui ssh_user_name_prompt): " username || return
+    if ssh_user_create_account "$username"; then
+        success "$(ui ssh_user_created)"
+        read -r -p "$(ui ssh_user_create_sudo_prompt) " answer || answer=n
+        if [[ "$answer" =~ ^[Yy]$ ]]; then
+            if ssh_user_add_sudo "$username"; then
+                success "$(ui ssh_user_sudo_added)"
+            else
+                warning "$(ui ssh_user_sudo_failed)"
+            fi
+        fi
+    else
+        rc=$?
+        case "$rc" in
+            1) error "$(ui ssh_user_invalid)" ;;
+            2) warning "$(ui ssh_user_exists)" ;;
+            *) error "$(ui ssh_user_create_failed)" ;;
+        esac
+    fi
+    pause_menu
+}
+
+ssh_user_sudo_interactive() {
+    local username="" rc=0
+    read -r -p "$(ui ssh_user_name_prompt): " username || return
+    if ssh_user_add_sudo "$username"; then
+        success "$(ui ssh_user_sudo_added)"
+    else
+        rc=$?
+        case "$rc" in
+            1) error "$(ui ssh_user_not_found)" ;;
+            2) info "$(ui ssh_user_sudo_exists)" ;;
+            3) error "$(ui ssh_user_sudo_group_missing)" ;;
+            *) error "$(ui ssh_user_sudo_failed)" ;;
+        esac
+    fi
+    pause_menu
+}
+
+ssh_user_add_key_interactive() {
+    local username="" key_line="" rc=0
+    read -r -p "$(ui ssh_user_name_prompt): " username || return
+    read -r -p "$(ui ssh_user_key_prompt): " key_line || return
+    if ssh_user_add_public_key "$username" "$key_line"; then
+        success "$(ui ssh_user_key_added)"
+        [[ -n "$SSH_USER_BACKUP_PATH" ]] && info "$(ui ssh_user_key_backup_label): $SSH_USER_BACKUP_PATH"
+    else
+        rc=$?
+        case "$rc" in
+            2) info "$(ui ssh_user_key_duplicate)" ;;
+            3) error "$(ui ssh_user_key_invalid)" ;;
+            *) error "$(ui ssh_user_key_operation_failed)" ;;
+        esac
+    fi
+    pause_menu
+}
+
+ssh_user_import_key_interactive() {
+    local target_user="" source_user="" key_index="" rc=0
+    read -r -p "$(ui ssh_user_name_prompt) (target): " target_user || return
+    read -r -p "$(ui ssh_user_source_prompt): " source_user || return
+
+    if ! ssh_user_list_public_keys "$source_user"; then
+        error "$(ui ssh_user_key_source_missing)"
+        pause_menu
+        return
+    fi
+    read -r -p "$(ui ssh_user_key_index_prompt): " key_index || return
+    if ssh_user_import_public_key "$target_user" "$source_user" "$key_index"; then
+        success "$(ui ssh_user_key_imported)"
+        [[ -n "$SSH_USER_BACKUP_PATH" ]] && info "$(ui ssh_user_key_backup_label): $SSH_USER_BACKUP_PATH"
+    else
+        rc=$?
+        case "$rc" in
+            2) info "$(ui ssh_user_key_duplicate)" ;;
+            3) error "$(ui ssh_user_key_index_invalid)" ;;
+            4) error "$(ui ssh_user_key_source_missing)" ;;
+            *) error "$(ui ssh_user_key_operation_failed)" ;;
+        esac
+    fi
+    pause_menu
+}
+
+ssh_user_management_menu() {
+    local choice=""
+    while true; do
+        show_header
+        screen_title ssh_users_title
+        menu_item 1 ssh_user_menu_1
+        menu_item 2 ssh_user_menu_2
+        menu_item 3 ssh_user_menu_3
+        menu_item 4 ssh_user_menu_4
+        menu_item 5 ssh_user_menu_5
+        printf '\n'
+        separator
+        menu_item 0 back
+        read -r -p "$(ui select_option): " choice || return
+        case "$choice" in
+            1) ssh_user_create_interactive ;;
+            2) ssh_user_sudo_interactive ;;
+            3) ssh_user_add_key_interactive ;;
+            4) ssh_user_import_key_interactive ;;
+            5) ssh_keys_audit_screen ;;
+            0) return ;;
+            *) warning "$(ui invalid_choice)"; sleep 1 ;;
+        esac
+    done
+}
+
+ssh_configuration_menu() {
+    local choice
+    while true; do
+        show_header
+        screen_title ssh_menu_title
+        menu_item 1 ssh_1
+        menu_item 2 ssh_2
+        menu_item 3 ssh_3
+        menu_item 4 ssh_4
+        menu_item 5 ssh_5
+        menu_item 6 ssh_6
+        printf '\n'
+        separator
+        menu_item 0 back
+        read -r -p "$(ui select_option): " choice || return
+        case "$choice" in
+            1) ssh_audit_screen ;;
+            2) ssh_keys_audit_screen ;;
+            3) ssh_hostkeys_screen ;;
+            4) ssh_editor_interactive ;;
+            5) ssh_backup_configs ;;
+            6) ssh_user_management_menu ;;
             0) return ;;
             *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
