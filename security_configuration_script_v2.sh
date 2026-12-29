@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.26
+# Version: 2.0.0-dev.27
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.26"
+SCRIPT_VERSION="2.0.0-dev.27"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -3678,8 +3678,9 @@ ssh_user_file_has_fingerprint() {
 }
 
 ssh_user_backup_authorized_keys() {
-    local username="$1" source_file="$2" backup_dir="" backup_file=""
+    local username="$1" source_file="$2" backup_dir="" backup_file="" backup_gid=""
     ssh_config_prepare_backup_dir "$SSH_BACKUP_DIR" || return 1
+    backup_gid=$(id -g) || return 1
     backup_dir="$SSH_BACKUP_DIR/authorized-keys"
     [[ ! -L "$backup_dir" ]] || return 1
     if [[ ! -e "$backup_dir" ]]; then
@@ -3694,7 +3695,7 @@ ssh_user_backup_authorized_keys() {
         return 1
     fi
     chmod 0600 -- "$backup_file" || { rm -f -- "$backup_file"; return 1; }
-    chown "$EUID:$EGID" -- "$backup_file" 2>/dev/null || {
+    chown "$EUID:$backup_gid" -- "$backup_file" 2>/dev/null || {
         chown "$EUID" -- "$backup_file" || { rm -f -- "$backup_file"; return 1; }
     }
     SSH_USER_BACKUP_PATH="$backup_file"

@@ -2299,20 +2299,17 @@ ssh_user_test_groups="$ssh_user_test_root/groups"
 : > "$ssh_user_test_passwd"
 printf 'sudo:x:27:\nusers:x:100:\n' > "$ssh_user_test_groups"
 
+test_uid=$(id -u)
+test_gid=$(id -g)
 for test_user in alice source; do
-    test_uid=1101
-    [[ "$test_user" == source ]] && test_uid=1102
     test_home="$ssh_user_test_homes/$test_user"
     mkdir -p "$test_home"
-    chown "$test_uid:$test_uid" "$test_home"
-    printf '%s:x:%s:%s::%s:/bin/bash\n' "$test_user" "$test_uid" "$test_uid" "$test_home" >> "$ssh_user_test_passwd"
+    printf '%s:x:%s:%s::%s:/bin/bash\n' "$test_user" "$test_uid" "$test_gid" "$test_home" >> "$ssh_user_test_passwd"
     printf '%s:users\n' "$test_user" >> "$ssh_user_test_root/user-groups"
 done
 mkdir -p "$ssh_user_test_homes/source/.ssh"
-chown 1102:1102 "$ssh_user_test_homes/source/.ssh"
 chmod 0700 "$ssh_user_test_homes/source/.ssh"
 printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyOne first-key\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyTwo second-key\n' > "$ssh_user_test_homes/source/.ssh/authorized_keys"
-chown 1102:1102 "$ssh_user_test_homes/source/.ssh/authorized_keys"
 chmod 0600 "$ssh_user_test_homes/source/.ssh/authorized_keys"
 
 cat > "$ssh_user_test_bin/getent" <<'GETENT_USER_TEST_STUB'
@@ -2334,7 +2331,7 @@ GETENT_USER_TEST_STUB
 cat > "$ssh_user_test_bin/sshd" <<'SSHD_USER_TEST_STUB'
 #!/usr/bin/env bash
 [[ "$1" == -T && "$2" == -C ]] || exit 2
-printf 'authorizedkeysfile %s\n' "\${SSH_USER_TEST_AUTHORIZED_KEYS:-.ssh/authorized_keys .ssh/authorized_keys2}"
+printf 'authorizedkeysfile %s\n' "${SSH_USER_TEST_AUTHORIZED_KEYS:-.ssh/authorized_keys .ssh/authorized_keys2}"
 SSHD_USER_TEST_STUB
 cat > "$ssh_user_test_bin/ssh-keygen" <<'SSH_KEYGEN_USER_TEST_STUB'
 #!/usr/bin/env bash
@@ -2342,16 +2339,16 @@ cat > "$ssh_user_test_bin/ssh-keygen" <<'SSH_KEYGEN_USER_TEST_STUB'
 line=$(cat "$2")
 read -r -a fields <<< "$line"
 type_index=-1
-for i in "\${!fields[@]}"; do
-    case "\${fields[$i]}" in
+for i in "${!fields[@]}"; do
+    case "${fields[$i]}" in
         ssh-*|ecdsa-sha2-*|sk-ssh-*|sk-ecdsa-*)
             type_index=$i
             break
             ;;
     esac
 done
-(( type_index >= 0 && type_index + 1 < \${#fields[@]} )) || exit 1
-blob="\${fields[$((type_index + 1))]}"
+(( type_index >= 0 && type_index + 1 < ${#fields[@]} )) || exit 1
+blob="${fields[$((type_index + 1))]}"
 [[ "$blob" == AAAAC3* ]] || exit 1
 fingerprint=$(printf '%s' "$blob" | sha256sum | awk '{print substr($1,1,24)}')
 printf '256 SHA256:%s test (ED25519)\n' "$fingerprint"
@@ -2363,10 +2360,10 @@ cat > "$ssh_user_test_bin/adduser" <<'ADDUSER_USER_TEST_STUB'
 username="$3"
 if awk -F: -v name="$username" '$1 == name {found=1} END {exit(found ? 0 : 1)}' "$SSH_USER_TEST_PASSWD"; then exit 1; fi
 uid="$SSH_USER_TEST_NEXT_UID"
+gid="$SSH_USER_TEST_NEXT_GID"
 home="$SSH_USER_TEST_HOME_ROOT/$username"
 mkdir -p "$home"
-chown "$uid:$uid" "$home"
-printf '%s:x:%s:%s::%s:/bin/bash\n' "$username" "$uid" "$uid" "$home" >> "$SSH_USER_TEST_PASSWD"
+printf '%s:x:%s:%s::%s:/bin/bash\n' "$username" "$uid" "$gid" "$home" >> "$SSH_USER_TEST_PASSWD"
 printf '%s:users\n' "$username" >> "$SSH_USER_TEST_USER_GROUPS"
 ADDUSER_USER_TEST_STUB
 cat > "$ssh_user_test_bin/usermod" <<'USERMOD_USER_TEST_STUB'
@@ -2389,7 +2386,8 @@ export SSH_USER_TEST_PASSWD="$ssh_user_test_passwd"
 export SSH_USER_TEST_GROUPS="$ssh_user_test_groups"
 export SSH_USER_TEST_USER_GROUPS="$ssh_user_test_root/user-groups"
 export SSH_USER_TEST_HOME_ROOT="$ssh_user_test_homes"
-export SSH_USER_TEST_NEXT_UID=1103
+export SSH_USER_TEST_NEXT_UID="$test_uid"
+export SSH_USER_TEST_NEXT_GID="$test_gid"
 export SSH_USER_ADDUSER_FAIL=no
 export SSH_USER_USERMOD_FAIL=no
 SSH_BACKUP_DIR="$ssh_user_test_root/backups"
@@ -2406,11 +2404,11 @@ assert_status 1 "user lookup rejects a missing account" ssh_user_lookup_account 
 assert_status 0 "user account creation succeeds through adduser" ssh_user_create_account bob
 assert_true "new user receives a home directory" test -d "$ssh_user_test_homes/bob"
 assert_status 2 "duplicate user creation is refused" ssh_user_create_account bob
-export SSH_USER_TEST_NEXT_UID=1104
+export SSH_USER_TEST_NEXT_UID="$test_uid"
 export SSH_USER_ADDUSER_FAIL=yes
 assert_status 3 "adduser failure is propagated" ssh_user_create_account charlie
 export SSH_USER_ADDUSER_FAIL=no
-export SSH_USER_TEST_NEXT_UID=1103
+export SSH_USER_TEST_NEXT_UID="$test_uid"
 
 assert_status 0 "sudo group membership can be granted" ssh_user_add_sudo alice
 assert_true "sudo membership is verified after usermod" grep -Fxq 'alice:users sudo' "$SSH_USER_TEST_USER_GROUPS"
@@ -2432,7 +2430,7 @@ key_two='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyTwo second-key'
 assert_status 0 "manual public key add succeeds" ssh_user_add_public_key alice "$key_one"
 assert_true "manual add creates .ssh with mode 700" test "$(stat -c '%a' "$ssh_user_test_homes/alice/.ssh")" = 700
 assert_true "manual add creates authorized_keys with mode 600" test "$(stat -c '%a' "$ssh_user_test_homes/alice/.ssh/authorized_keys")" = 600
-assert_true "authorized_keys is owned by target user" test "$(stat -c '%u:%g' "$ssh_user_test_homes/alice/.ssh/authorized_keys")" = 1101:1101
+assert_true "authorized_keys is owned by target user" test "$(stat -c '%u:%g' "$ssh_user_test_homes/alice/.ssh/authorized_keys")" = "$test_uid:$test_gid"
 assert_status 2 "same key is detected as duplicate even if its comment changes" ssh_user_add_public_key alice "$key_one_renamed"
 assert_status 3 "invalid public key is rejected" ssh_user_add_public_key alice 'not-a-public-key'
 assert_true "invalid key leaves authorized_keys unchanged" test "$(wc -l < "$ssh_user_test_homes/alice/.ssh/authorized_keys")" -eq 1
@@ -2448,22 +2446,20 @@ assert_status 4 "import refuses a source user without authorized_keys" ssh_user_
 # Unsafe .ssh and authorized_keys symlinks must never be followed.
 unsafe_home="$ssh_user_test_homes/unsafe"
 mkdir -p "$unsafe_home" "$ssh_user_test_root/outside"
-chown 1105:1105 "$unsafe_home"
-printf 'unsafe:x:1105:1105::%s:/bin/bash\n' "$unsafe_home" >> "$ssh_user_test_passwd"
+printf 'unsafe:x:%s:%s::%s:/bin/bash\n' "$test_uid" "$test_gid" "$unsafe_home" >> "$ssh_user_test_passwd"
 ln -s "$ssh_user_test_root/outside" "$unsafe_home/.ssh"
 assert_status 5 "a symlinked .ssh directory is rejected" ssh_user_resolve_authorized_keys unsafe create
 
 link_home="$ssh_user_test_homes/linkuser"
 mkdir -p "$link_home/.ssh"
-chown 1106:1106 "$link_home" "$link_home/.ssh"
-printf 'linkuser:x:1106:1106::%s:/bin/bash\n' "$link_home" >> "$ssh_user_test_passwd"
+printf 'linkuser:x:%s:%s::%s:/bin/bash\n' "$test_uid" "$test_gid" "$link_home" >> "$ssh_user_test_passwd"
 ln -s "$ssh_user_test_root/outside/keys" "$link_home/.ssh/authorized_keys"
 assert_status 5 "a symlinked authorized_keys file is rejected" ssh_user_resolve_authorized_keys linkuser create
 
 PATH="$SSH_USER_SAVED_PATH"
 SSH_BACKUP_DIR="$SSH_USER_SAVED_BACKUP_DIR"
 unset SSH_USER_TEST_PASSWD SSH_USER_TEST_GROUPS SSH_USER_TEST_USER_GROUPS SSH_USER_TEST_HOME_ROOT
-unset SSH_USER_TEST_NEXT_UID SSH_USER_ADDUSER_FAIL SSH_USER_USERMOD_FAIL SSH_USER_TEST_AUTHORIZED_KEYS
+unset SSH_USER_TEST_NEXT_UID SSH_USER_TEST_NEXT_GID SSH_USER_ADDUSER_FAIL SSH_USER_USERMOD_FAIL SSH_USER_TEST_AUTHORIZED_KEYS
 
 # Interactive Firewall module: port validation, UFW rules, and SSH safety.
 assert_true "port validator accepts port 1" firewall_valid_port 1
