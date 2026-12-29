@@ -2420,6 +2420,10 @@ export SSH_USER_USERMOD_FAIL=no
 
 assert_true "authorized_keys resolver supports the OpenSSH default file" ssh_user_resolve_authorized_keys alice create
 assert_true "authorized_keys resolver returns the default target path" test "$SSH_USER_AUTHORIZED_KEYS" = "$ssh_user_test_homes/alice/.ssh/authorized_keys"
+mv -- "$ssh_user_test_homes/source/.ssh/authorized_keys" "$ssh_user_test_homes/source/.ssh/authorized_keys2"
+assert_true "read mode falls back to the second configured standard key file" ssh_user_resolve_authorized_keys source read
+assert_true "read mode resolves the existing authorized_keys2 path" test "$SSH_USER_AUTHORIZED_KEYS" = "$ssh_user_test_homes/source/.ssh/authorized_keys2"
+mv -- "$ssh_user_test_homes/source/.ssh/authorized_keys2" "$ssh_user_test_homes/source/.ssh/authorized_keys"
 export SSH_USER_TEST_AUTHORIZED_KEYS='.ssh/custom_keys'
 assert_status 4 "custom authorized keys paths are refused safely" ssh_user_resolve_authorized_keys alice create
 export SSH_USER_TEST_AUTHORIZED_KEYS='.ssh/authorized_keys .ssh/authorized_keys2'

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.27
+# Version: 2.0.0-dev.28
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.27"
+SCRIPT_VERSION="2.0.0-dev.28"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -3625,11 +3625,19 @@ ssh_user_resolve_authorized_keys() {
         expanded="${expanded//%U/$uid}"
         [[ "$expanded" == /* ]] || expanded="$SSH_USER_HOME/$expanded"
         if [[ "$expanded" == "$ssh_dir/authorized_keys" || "$expanded" == "$ssh_dir/authorized_keys2" ]]; then
+            # In read-only mode, use the next configured standard file if this
+            # one is absent. Existing symlinks are selected and rejected below.
+            if [[ "$mode" == read && ! -e "$expanded" && ! -L "$expanded" ]]; then
+                continue
+            fi
             auth_file="$expanded"
             break
         fi
     done
-    [[ -n "$auth_file" ]] || return 4
+    if [[ -z "$auth_file" ]]; then
+        [[ "$mode" == read ]] && return 6
+        return 4
+    fi
 
     if [[ ! -e "$ssh_dir" ]]; then
         [[ "$mode" == create ]] || return 6
