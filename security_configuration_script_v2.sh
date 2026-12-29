@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.23
+# Version: 2.0.0-dev.24
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.23"
+SCRIPT_VERSION="2.0.0-dev.24"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -3729,7 +3729,6 @@ firewall_ufw_enable() {
     [[ "$status" == "Status: inactive" ]] || return 1
 
     ports=$(firewall_collect_ssh_ports) || return 2
-    FIREWALL_UFW_SSH_PORTS="$ports"
 
     while IFS= read -r port; do
         [[ -n "$port" ]] || continue
