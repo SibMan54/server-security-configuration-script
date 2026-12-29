@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.22
+# Version: 2.0.0-dev.23
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.22"
+SCRIPT_VERSION="2.0.0-dev.23"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -3717,8 +3717,6 @@ firewall_collect_ssh_ports() {
 
 firewall_ufw_enable() {
     local status_output="" status="" ports="" port="" present_rc=0
-    FIREWALL_UFW_CHANGED=no
-    FIREWALL_UFW_SSH_PORTS=""
     FIREWALL_UFW_SSH_RULES_ADDED=""
 
     command -v "$UFW_BIN" >/dev/null 2>&1 || return 1
@@ -3750,14 +3748,12 @@ firewall_ufw_enable() {
     status=$(printf '%s\n' "$status_output" | head -n1)
     [[ "$status" == "Status: active" ]] || return 5
 
-    FIREWALL_UFW_CHANGED=yes
     FIREWALL_UFW_STATE=active
     return 0
 }
 
 firewall_ufw_disable() {
     local status_output="" status=""
-    FIREWALL_UFW_CHANGED=no
     command -v "$UFW_BIN" >/dev/null 2>&1 || return 1
     status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 1
     status=$(printf '%s\n' "$status_output" | head -n1)
@@ -3772,7 +3768,6 @@ firewall_ufw_disable() {
     status=$(printf '%s\n' "$status_output" | head -n1)
     [[ "$status" == "Status: inactive" ]] || return 3
 
-    FIREWALL_UFW_CHANGED=yes
     FIREWALL_UFW_STATE=inactive
     return 0
 }
