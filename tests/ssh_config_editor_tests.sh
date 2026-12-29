@@ -2660,7 +2660,7 @@ case "$1" in
             if [[ "$unit" == apt-daily.timer ]]; then time='*-*-* 02:30:00'
             elif [[ "$unit" == apt-daily-upgrade.timer ]]; then time='*-*-* 02:50:00'
             else time=''; fi
-            printf 'TimersCalendar={ OnCalendar=%s; next_elapse=2026-12-30 02:30:00; }; RandomizedDelayUSec=0\nAccuracyUSec=1min\nPersistent=yes\n' "$time"
+            printf 'TimersCalendar={ OnCalendar=%s; next_elapse=2026-12-30 02:30:00; };\nRandomizedDelayUSec=0\nAccuracyUSec=1min\nPersistent=yes\n' "$time"
         fi
         ;;
     unmask)
@@ -2832,7 +2832,15 @@ assert_contains "xPROMSx APT origin pattern remains untouched" 'Unattended-Upgra
 assert_contains "xPROMSx automatic-reboot-with-users policy remains untouched" 'Automatic-Reboot-WithUsers "true";' "$apt_updates_test_config/99zz-3x-ui-auto-nginx"
 assert_true "APT schedule summary reads the actual xPROMSx list timer" grep -Fq '02:30:00' <(apt_updates_timer_details apt-daily.timer)
 assert_true "APT schedule summary reads the actual xPROMSx upgrade timer" grep -Fq '02:50:00' <(apt_updates_timer_details apt-daily-upgrade.timer)
+assert_true "APT schedule summary reports the randomized delay" grep -Fq 'RandomizedDelaySec: 0' <(apt_updates_timer_details apt-daily-upgrade.timer)
+assert_true "APT schedule summary reports timer accuracy" grep -Fq 'AccuracySec: 1min' <(apt_updates_timer_details apt-daily-upgrade.timer)
+assert_true "APT schedule summary reports persistent catch-up" grep -Fq 'Persistent: yes' <(apt_updates_timer_details apt-daily-upgrade.timer)
 assert_true "APT time-zone summary reads VPS timezone" test "$(apt_updates_timezone)" = Europe/Amsterdam
+apt_updates_screen="$apt_updates_test_root/status-screen.txt"
+apt_updates_show_status > "$apt_updates_screen"
+assert_contains "APT updates status uses the shared audit table header" "$(ui audit_status)" "$apt_updates_screen"
+assert_contains "APT updates status includes the reboot section" "$(ui updates_section_reboot)" "$apt_updates_screen"
+assert_contains "APT updates status includes the schedule and VPS timezone" "Europe/Amsterdam" "$apt_updates_screen"
 
 PATH="$APT_UPDATES_SAVED_PATH"
 APT_UPDATES_TEST_MODE=no
@@ -3131,7 +3139,7 @@ assert_true "SSH root prompt displays yes as an allowed option" grep -Fq 'editor
 assert_true "user deletion supports keep-home and remove-home modes" grep -Fq 'userdel --remove "$username"' "$SCRIPT"
 assert_true "main menu fourth option opens automatic security updates" grep -Fq '4) apt_updates_menu ;;' "$SCRIPT"
 assert_true "main menu contains automatic update item 4" grep -Fq 'menu_item 4 main_4' "$SCRIPT"
-assert_true "automatic update module uses a marker-owned drop-in" grep -Fq 'APT_UPDATES_MANAGED_FILENAME="99server-security-script-auto-upgrades.conf"' "$SCRIPT"
+assert_true "automatic update module uses a marker-owned drop-in" grep -Fq 'APT_UPDATES_MANAGED_FILENAME="99zzz-server-security-script-auto-upgrades.conf"' "$SCRIPT"
 assert_false "automatic update module never enables automatic reboot" grep -Eq 'Automatic-Reboot[[:space:]]+"true"' "$SCRIPT"
 assert_true "automatic update module uses a later-priority managed drop-in" grep -Fq 'APT_UPDATES_MANAGED_FILENAME="99zzz-server-security-script-auto-upgrades.conf"' "$SCRIPT"
 assert_true "automatic updates menu has an independent reboot toggle" grep -Fq '3) apt_updates_toggle_reboot_interactive ;;' "$SCRIPT"
