@@ -5567,15 +5567,6 @@ apt_updates_timer_details() {
         "$calendars" "$random_delay" "$accuracy" "$persistent"
 }
 
-apt_updates_timezone() {
-    local timezone=""
-    if command -v timedatectl >/dev/null 2>&1; then
-        timezone=$(timedatectl show -p Timezone --value 2>/dev/null || true)
-    fi
-    if [[ -z "$timezone" && -r /etc/timezone ]]; then read -r timezone < /etc/timezone || true; fi
-    printf '%s\n' "${timezone:-unknown}"
-}
-
 apt_updates_snapshot_timer_states() {
     local timer enabled active
     APT_UPDATES_TIMER_ENABLED=()
@@ -5596,10 +5587,12 @@ apt_updates_snapshot_timer_states() {
 }
 
 apt_updates_unmask_apt_units() {
-    local unit state attempt
+    local unit state retry
     APT_UPDATES_MASKED_STATES=()
     for unit in "${APT_UPDATES_TIMER_UNITS[@]}" "${APT_UPDATES_WORKER_UNITS[@]}"; do
-        for attempt in 1 2; do
+        retry=0
+        while (( retry < 2 )); do
+            retry=$((retry + 1))
             state=$(systemctl is-enabled "$unit" 2>/dev/null || true)
             case "$state" in
                 masked)
