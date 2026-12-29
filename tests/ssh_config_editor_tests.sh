@@ -35,6 +35,11 @@ assert_not_contains() {
  if grep -Fq -- "$expected" "$file"; then printf 'FAIL: %s\n' "$name"; ((fail+=1)); else printf 'PASS: %s\n' "$name"; ((pass+=1)); fi
 }
 assert_true "test backup directory is private" test "$(stat -c '%a' "$SSH_BACKUP_DIR")" = 700
+assert_true "PermitRootLogin accepts yes" ssh_config_editor_validate_value PermitRootLogin yes
+assert_true "PermitRootLogin accepts no" ssh_config_editor_validate_value PermitRootLogin no
+assert_true "PermitRootLogin accepts prohibit-password" ssh_config_editor_validate_value PermitRootLogin prohibit-password
+assert_false "PermitRootLogin rejects unsupported values" ssh_config_editor_validate_value PermitRootLogin enabled
+
 
 
 cfg="$TEST_ROOT/sshd_config"
@@ -1039,6 +1044,13 @@ DROPIN_MATRIX_ID
         run_dropin_matrix_setting "$dropin_matrix_config" PermitRootLogin no no yes
     assert_true "drop-in PermitRootLogin=no is effective" \
         ssh_config_validate_openssh_setting "$dropin_matrix_config" PermitRootLogin no
+    assert_false "drop-in PermitRootLogin=yes requires alternate-admin confirmation" \
+        run_dropin_matrix_setting "$dropin_matrix_config" PermitRootLogin yes no no
+    assert_true "drop-in PermitRootLogin=yes transaction succeeds with verified alternate admin" \
+        run_dropin_matrix_setting "$dropin_matrix_config" PermitRootLogin yes no yes
+    assert_true "drop-in PermitRootLogin=yes is effective after transaction" \
+        ssh_config_validate_openssh_setting "$dropin_matrix_config" PermitRootLogin yes
+
 
     assert_true "drop-in PasswordAuthentication=no transaction succeeds" \
         run_dropin_matrix_setting "$dropin_matrix_config" PasswordAuthentication no yes
@@ -1261,6 +1273,12 @@ GUARD_ID
     assert_false "root login disable requires alternate-admin confirmation" run_ssh_guard "$guard_bin:$PATH" "$root_candidate" PermitRootLogin no yes no yes sshd nobody
     assert_true "root login disable allowed after alternate-admin confirmation and account check" run_ssh_guard "$guard_bin:$PATH" "$root_candidate" PermitRootLogin no yes yes yes sshd nobody
     assert_false "root login disable rejects nonexistent alternate admin" run_ssh_guard "$guard_bin:$PATH" "$root_candidate" PermitRootLogin no yes yes yes sshd ssh-editor-no-such-user
+    root_yes_candidate="$openssh_root/root-yes.conf"
+    cp -a -- "$openssh_root/valid.conf" "$root_yes_candidate"
+    printf 'PermitRootLogin yes\n' >> "$root_yes_candidate"
+    assert_false "root login yes requires alternate-admin confirmation" run_ssh_guard "$guard_bin:$PATH" "$root_yes_candidate" PermitRootLogin yes no no yes sshd nobody
+    assert_true "root login yes is allowed after alternate-admin confirmation" run_ssh_guard "$guard_bin:$PATH" "$root_yes_candidate" PermitRootLogin yes no yes yes sshd nobody
+    assert_false "root login yes rejects a nonexistent alternate admin" run_ssh_guard "$guard_bin:$PATH" "$root_yes_candidate" PermitRootLogin yes no yes yes sshd ssh-editor-no-such-user
 
     port_candidate="$openssh_root/port.conf"
     cat > "$port_candidate" <<OPENSSH_PORT
@@ -2816,9 +2834,13 @@ assert_true "disabled ping state offers an enable action at item 4" grep -Fq 'me
 
 assert_true "SSH menu offers the user and key management module" grep -Fq 'menu_item 6 ssh_6' "$SCRIPT"
 assert_true "SSH menu routes item 6 to user/key management" grep -Fq '6) ssh_user_management_menu ;;' "$SCRIPT"
-assert_true "user/key submenu contains create, sudo, add, import and audit actions" grep -Fq '5) ssh_keys_audit_screen ;;' "$SCRIPT"
-assert_true "user/key submenu includes a delete-user entry" grep -Fq 'menu_item 6 ssh_user_menu_6' "$SCRIPT"
-assert_true "user/key submenu routes delete-user action" grep -Fq '6) ssh_user_delete_interactive ;;' "$SCRIPT"
+assert_true "user/key submenu contains import at item 5" grep -Fq '5) ssh_user_import_key_interactive ;;' "$SCRIPT"
+assert_true "user/key submenu routes view-keys to item 6" grep -Fq '6) ssh_keys_audit_screen ;;' "$SCRIPT"
+assert_true "user/key submenu routes delete-user to item 2" grep -Fq '2) ssh_user_delete_interactive ;;' "$SCRIPT"
+assert_true "user/key submenu places create at item 1" grep -Fq '1) ssh_user_create_interactive ;;' "$SCRIPT"
+assert_true "user/key submenu places sudo at item 3" grep -Fq '3) ssh_user_sudo_interactive ;;' "$SCRIPT"
+assert_true "user/key submenu places manual key at item 4" grep -Fq '4) ssh_user_add_key_interactive ;;' "$SCRIPT"
+assert_true "SSH root prompt displays yes as an allowed option" grep -Fq 'editor_value_root) printf '\''Значение (yes / no / prohibit-password)'\'' ;;' "$SCRIPT"
 assert_true "user deletion supports keep-home and remove-home modes" grep -Fq 'userdel --remove "$username"' "$SCRIPT"
 assert_true "main menu third option opens Firewall" grep -Fq '3) firewall_settings_menu ;;' "$SCRIPT"
 assert_false "main menu no longer offers runtime language switching" grep -Fq '3) select_language ;;' "$SCRIPT"

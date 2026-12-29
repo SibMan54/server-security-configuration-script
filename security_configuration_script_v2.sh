@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.29
+# Version: 2.0.0-dev.30
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.29"
+SCRIPT_VERSION="2.0.0-dev.30"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -308,7 +308,7 @@ ui() {
         ru:editor_port_disabled) printf 'Изменение порта SSH заблокировано проверками безопасности.' ;;
         ru:editor_candidate_failed) printf 'Не удалось подготовить или проверить кандидат. Исходная конфигурация не изменена.' ;;
         ru:editor_source_ambiguous) printf 'Не удалось однозначно определить источник параметра. Изменения не внесены.' ;;
-        ru:editor_value_root) printf 'Значение (no / prohibit-password)' ;;
+        ru:editor_value_root) printf 'Значение (yes / no / prohibit-password)' ;;
         ru:editor_value_yesno) printf 'Значение (yes / no)' ;;
         ru:editor_value_tries) printf 'Количество попыток (1–10)' ;;
         ru:editor_value_grace) printf 'Время в секундах (1–600)' ;;
@@ -446,7 +446,7 @@ ui() {
         en:editor_port_disabled) printf 'SSH port change was blocked by the safety checks.' ;;
         en:editor_candidate_failed) printf 'Could not stage or validate the candidate. The original configuration was not changed.' ;;
         en:editor_source_ambiguous) printf 'Could not uniquely determine the directive source. No changes were made.' ;;
-        en:editor_value_root) printf 'Value (no / prohibit-password)' ;;
+        en:editor_value_root) printf 'Value (yes / no / prohibit-password)' ;;
         en:editor_value_yesno) printf 'Value (yes / no)' ;;
         en:editor_value_tries) printf 'Authentication attempts (1–10)' ;;
         en:editor_value_grace) printf 'Time in seconds (1–600)' ;;
@@ -2334,7 +2334,7 @@ ssh_config_editor_safety_guard() {
             [[ "${password_auth,,}" == yes ]] || return 1
             ;;
         permitemptypasswords:yes) return 1 ;;
-        permitrootlogin:no|permitrootlogin:prohibit-password)
+        permitrootlogin:yes|permitrootlogin:no|permitrootlogin:prohibit-password)
             [[ "$admin_confirmed" == yes && -n "$admin_user" ]] || return 1
             admin_uid=$(id -u -- "$admin_user" 2>/dev/null) || return 1
             [[ "$admin_uid" =~ ^[0-9]+$ && "$admin_uid" != 0 ]] || return 1
@@ -2613,7 +2613,7 @@ ssh_config_editor_directive_supported() {
 ssh_config_editor_validate_value() {
     local directive="${1,,}" value="${2,,}" number
     case "$directive:$value" in
-        permitrootlogin:no|permitrootlogin:prohibit-password) return 0 ;;
+        permitrootlogin:yes|permitrootlogin:no|permitrootlogin:prohibit-password) return 0 ;;
         passwordauthentication:yes|passwordauthentication:no| \
         pubkeyauthentication:yes|pubkeyauthentication:no| \
         permitemptypasswords:no|x11forwarding:yes|x11forwarding:no) return 0 ;;
@@ -3453,7 +3453,7 @@ ssh_editor_interactive() {
             [[ "$answer" == YES ]] || { warning "$(ui editor_not_confirmed)"; pause_menu; return; }
             key_ok=yes
             ;;
-        permitrootlogin:no|permitrootlogin:prohibit-password)
+        permitrootlogin:yes|permitrootlogin:no|permitrootlogin:prohibit-password)
             read -r -p "$(ui editor_admin_name) " admin_user || return
             [[ -n "$admin_user" ]] || { warning "$(ui editor_no_admin)"; pause_menu; return; }
             read -r -p "$(ui editor_admin_confirm_short) " answer || return
@@ -4176,22 +4176,22 @@ ssh_user_management_menu() {
         show_header
         screen_title ssh_users_title
         menu_item 1 ssh_user_menu_1
-        menu_item 2 ssh_user_menu_2
-        menu_item 3 ssh_user_menu_3
-        menu_item 4 ssh_user_menu_4
-        menu_item 5 ssh_user_menu_5
-        menu_item 6 ssh_user_menu_6
+        menu_item 2 ssh_user_menu_6
+        menu_item 3 ssh_user_menu_2
+        menu_item 4 ssh_user_menu_3
+        menu_item 5 ssh_user_menu_4
+        menu_item 6 ssh_user_menu_5
         printf '\n'
         separator
         menu_item 0 back
         read -r -p "$(ui select_option): " choice || return
         case "$choice" in
             1) ssh_user_create_interactive ;;
-            2) ssh_user_sudo_interactive ;;
-            3) ssh_user_add_key_interactive ;;
-            4) ssh_user_import_key_interactive ;;
-            5) ssh_keys_audit_screen ;;
-            6) ssh_user_delete_interactive ;;
+            2) ssh_user_delete_interactive ;;
+            3) ssh_user_sudo_interactive ;;
+            4) ssh_user_add_key_interactive ;;
+            5) ssh_user_import_key_interactive ;;
+            6) ssh_keys_audit_screen ;;
             0) return ;;
             *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
