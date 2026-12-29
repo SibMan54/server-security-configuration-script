@@ -2390,11 +2390,21 @@ printf 'Link 2 (eth0): 8.8.8.8\n'
 RESOLVECTL_TEST_STUB
 cat > "$ufw_port_test_root/bin/ss" <<'SS_TEST_STUB'
 #!/usr/bin/env bash
-printf 'tcp LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("nginx",pid=123,fd=4))\n'
-printf 'udp UNCONN 0 0 *:443 *:* users:(("xray",pid=456,fd=7))\n'
-printf 'udp UNCONN 0 0 127.0.0.53%%lo:53 0.0.0.0:* users:(("systemd-resolve",pid=789,fd=8))\n'
-if [[ "$SS_NO_SSH" != yes ]]; then
-    printf 'tcp LISTEN 0 128 0.0.0.0:%s 0.0.0.0:* users:(("sshd",pid=222,fd=3))\n' "$SSH_TEST_PORT"
+if [[ " $* " == *" -ltn "* ]]; then
+    # Match the real ss -H -ltn output: no protocol field, Local Address:Port is $4.
+    printf 'LISTEN 0 4096 0.0.0.0:443 0.0.0.0:*\n'
+    if [[ "$SS_NO_SSH" != yes ]]; then
+        printf 'LISTEN 0 128 0.0.0.0:%s 0.0.0.0:*\n' "$SSH_TEST_PORT"
+        printf 'LISTEN 0 128 [::]:%s [::]:*\n' "$SSH_TEST_PORT"
+    fi
+else
+    # Match the real ss -H -lntup output: netid is present for mixed TCP/UDP.
+    printf 'tcp LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("nginx",pid=123,fd=4))\n'
+    printf 'udp UNCONN 0 0 *:443 *:* users:(("xray",pid=456,fd=7))\n'
+    printf 'udp UNCONN 0 0 127.0.0.53%%lo:53 0.0.0.0:* users:(("systemd-resolve",pid=789,fd=8))\n'
+    if [[ "$SS_NO_SSH" != yes ]]; then
+        printf 'tcp LISTEN 0 128 0.0.0.0:%s 0.0.0.0:* users:(("sshd",pid=222,fd=3))\n' "$SSH_TEST_PORT"
+    fi
 fi
 SS_TEST_STUB
 cat > "$ufw_port_test_root/bin/sshd" <<'SSHD_PORT_TEST_STUB'
@@ -2457,7 +2467,8 @@ assert_false "removed UDP rule is no longer present" firewall_ufw_rule_present 8
 assert_true "successful removal is reported" test "$FIREWALL_RULE_REMOVED" = yes
 assert_status 2 "non-existent allow rule cannot be removed" firewall_ufw_delete_port 65000 tcp
 
-assert_true "SSH preflight includes the actual configured listening port" test "$(firewall_collect_ssh_ports)" = 2225
+assert_true "SSH preflight parses ss -H -ltn IPv4 listening output" test "$(firewall_collect_ssh_ports)" = 2225
+assert_true "SSH preflight accepts an IPv6 listener on the same port" grep -Fxq 2225 <<< "$(firewall_collect_ssh_ports)"
 export SSH_SOCKET_ACTIVE=yes
 export SSH_SOCKET_LISTEN='[::]:2225 (Stream)'
 assert_true "SSH preflight uses the active systemd socket listener" test "$(firewall_collect_ssh_ports)" = 2225
@@ -2545,12 +2556,15 @@ assert_not_contains "listener audit omits process identifiers" "pid=" "$network_
 assert_not_contains "network audit omits a separate loopback interface row" "Интерфейс lo" "$network_output"
 assert_not_contains "network audit omits unknown placeholders for present addresses" "UNKNOWN" "$network_output"
 assert_contains "Firewall screen invokes shared audit renderer" "audit_print" "$SCRIPT"
-assert_true "Firewall screen has a dynamic disable action for active UFW" grep -Fq 'menu_item 4 firewall_disable_ufw' "$SCRIPT"
-assert_true "Firewall screen has a dynamic enable action for inactive UFW" grep -Fq 'menu_item 4 firewall_enable_ufw' "$SCRIPT"
-assert_true "Firewall screen routes menu item 4 to UFW toggle" grep -Fq '4) firewall_toggle_ufw_interactive ;;' "$SCRIPT"
+assert_true "Firewall menu puts the dynamic UFW action first when active" grep -Fq 'menu_item 1 firewall_disable_ufw' "$SCRIPT"
+assert_true "Firewall menu puts the dynamic UFW action first when inactive" grep -Fq 'menu_item 1 firewall_enable_ufw' "$SCRIPT"
+assert_true "Firewall menu routes item 1 to UFW toggle" grep -Fq '1) firewall_toggle_ufw_interactive ;;' "$SCRIPT"
+assert_true "Firewall menu routes item 2 to add-port action" grep -Fq '2) firewall_add_port_interactive ;;' "$SCRIPT"
+assert_true "Firewall menu routes item 3 to remove-port action" grep -Fq '3) firewall_remove_port_interactive ;;' "$SCRIPT"
+assert_true "Firewall menu routes item 4 to ping toggle" grep -Fq '4) firewall_toggle_ping_interactive ;;' "$SCRIPT"
 
-assert_true "enabled ping state offers a disable action" grep -Fq 'menu_item 3 firewall_disable_ping' "$SCRIPT"
-assert_true "disabled ping state offers an enable action" grep -Fq 'menu_item 3 firewall_enable_ping' "$SCRIPT"
+assert_true "enabled ping state offers a disable action at item 4" grep -Fq 'menu_item 4 firewall_disable_ping' "$SCRIPT"
+assert_true "disabled ping state offers an enable action at item 4" grep -Fq 'menu_item 4 firewall_enable_ping' "$SCRIPT"
 
 assert_true "main menu third option opens Firewall" grep -Fq '3) firewall_settings_menu ;;' "$SCRIPT"
 assert_false "main menu no longer offers runtime language switching" grep -Fq '3) select_language ;;' "$SCRIPT"

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.24
+# Version: 2.0.0-dev.25
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.24"
+SCRIPT_VERSION="2.0.0-dev.25"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -3690,8 +3690,8 @@ firewall_collect_ssh_ports() {
 
     command -v ss >/dev/null 2>&1 || return 3
     live_ports=$(ss -H -ltn 2>/dev/null | awk '
-        NF >= 4 {
-            endpoint=$5
+        $1 == "LISTEN" && NF >= 5 {
+            endpoint=$4
             sub(/^.*:/, "", endpoint)
             if (endpoint ~ /^[0-9]+$/) print endpoint
         }
@@ -4535,26 +4535,26 @@ firewall_settings_menu() {
         fi
 
         printf '\n'
-        menu_item 1 firewall_add_port
-        menu_item 2 firewall_remove_port
-        if [[ "$state" == enabled ]]; then
-            menu_item 3 firewall_disable_ping
-        elif [[ "$state" == disabled ]]; then
-            menu_item 3 firewall_enable_ping
-        fi
         case "$FIREWALL_UFW_STATE" in
-            active) menu_item 4 firewall_disable_ufw ;;
-            inactive) menu_item 4 firewall_enable_ufw ;;
+            active) menu_item 1 firewall_disable_ufw ;;
+            inactive) menu_item 1 firewall_enable_ufw ;;
         esac
+        menu_item 2 firewall_add_port
+        menu_item 3 firewall_remove_port
+        if [[ "$state" == enabled ]]; then
+            menu_item 4 firewall_disable_ping
+        elif [[ "$state" == disabled ]]; then
+            menu_item 4 firewall_enable_ping
+        fi
         printf '\n'
         separator
         menu_item 0 back
         read -r -p "$(ui select_option): " choice || return
         case "$choice" in
-            1) firewall_add_port_interactive ;;
-            2) firewall_remove_port_interactive ;;
-            3) firewall_toggle_ping_interactive ;;
-            4) firewall_toggle_ufw_interactive ;;
+            1) firewall_toggle_ufw_interactive ;;
+            2) firewall_add_port_interactive ;;
+            3) firewall_remove_port_interactive ;;
+            4) firewall_toggle_ping_interactive ;;
             0) return ;;
             *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
