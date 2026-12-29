@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.31
+# Version: 2.0.0-dev.32
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.31"
+SCRIPT_VERSION="2.0.0-dev.32"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -30,9 +30,15 @@ ui() {
         ru:main_3) printf 'Firewall и сетевые настройки' ;;
         ru:main_4) printf 'Автоматические обновления безопасности' ;;
         ru:updates_title) printf 'АВТОМАТИЧЕСКИЕ ОБНОВЛЕНИЯ БЕЗОПАСНОСТИ' ;;
+        ru:updates_section_apt) printf 'ПОЛИТИКА APT' ;;
+        ru:updates_section_timers) printf 'РАСПИСАНИЕ ОБНОВЛЕНИЙ APT' ;;
+        ru:updates_section_reboot) printf 'АВТОМАТИЧЕСКАЯ ПЕРЕЗАГРУЗКА' ;;
         ru:updates_menu_1) printf 'Включить автоматические обновления безопасности' ;;
         ru:updates_menu_2) printf 'Отключить автоматические обновления' ;;
         ru:updates_menu_3) printf 'Проверить обновления (только dry-run)' ;;
+        ru:updates_menu_reboot_enable) printf 'Включить автоматическую перезагрузку после обновлений' ;;
+        ru:updates_menu_reboot_disable) printf 'Отключить автоматическую перезагрузку после обновлений' ;;
+        ru:updates_menu_4) printf 'Проверить обновления (только dry-run)' ;;
         ru:updates_package_installed) printf 'Пакет unattended-upgrades установлен' ;;
         ru:updates_package_missing) printf 'Пакет unattended-upgrades не установлен' ;;
         ru:updates_package_install_failed) printf 'Не удалось установить unattended-upgrades.' ;;
@@ -45,10 +51,16 @@ ui() {
         ru:updates_reboot_enabled) printf 'Включена в текущей конфигурации. Это не изменено скриптом.' ;;
         ru:updates_reboot_disabled) printf 'Выключена или не задана (стандартное значение Ubuntu — false).' ;;
         ru:updates_origins_note) printf 'Источники обновлений оставлены по умолчанию в 50unattended-upgrades; сторонние репозитории автоматически не добавляются.' ;;
-        ru:updates_enable_warning) printf 'Будут включены ежедневное обновление списков APT и автоматическая установка обновлений из разрешённых источников дистрибутива. Перезагрузка сервера автоматически не включается.' ;;
-        ru:updates_disable_warning) printf 'Будут выключены ежедневное обновление списков APT и автоматическая установка обновлений. Установленные пакеты и ручное управление APT не затрагиваются.' ;;
+        ru:updates_enable_warning) printf 'Будут включены ежедневное обновление списков APT и автоматическая установка обновлений из уже настроенных источников. Существующее расписание APT будет сохранено. Настройка автоматической перезагрузки не изменится.' ;;
+        ru:updates_disable_warning) printf 'Будут выключены ежедневные задания APT и автоматическая установка обновлений. Установленные пакеты и ручное управление APT не затрагиваются. Настройка автоматической перезагрузки останется независимой.' ;;
         ru:updates_confirm_enable) printf 'Для включения введите ENABLE:' ;;
         ru:updates_confirm_disable) printf 'Для отключения введите DISABLE:' ;;
+        ru:updates_reboot_enable_warning) printf 'ВНИМАНИЕ: если после обновлений потребуется перезагрузка, VPS будет перезапущен по заданному времени даже при активных SSH/VPN-подключениях. Все текущие соединения прервутся.' ;;
+        ru:updates_reboot_disable_warning) printf 'Автоматическая перезагрузка после unattended-upgrades будет отключена. Установка обновлений и расписание APT продолжат работать.' ;;
+        ru:updates_confirm_reboot_enable) printf 'Для включения введите ENABLE-REBOOT:' ;;
+        ru:updates_confirm_reboot_disable) printf 'Для отключения введите DISABLE-REBOOT:' ;;
+        ru:updates_reboot_enable_success) printf 'Автоматическая перезагрузка включена. Расписание и поведение при активных пользователях проверены.' ;;
+        ru:updates_reboot_disable_success) printf 'Автоматическая перезагрузка отключена. Автоматические обновления не затронуты.' ;;
         ru:updates_enable_success) printf 'Автоматические обновления включены и проверены.' ;;
         ru:updates_disable_success) printf 'Автоматические обновления отключены и проверены.' ;;
         ru:updates_enable_failed) printf 'Не удалось безопасно включить автоматические обновления.' ;;
@@ -381,9 +393,15 @@ ui() {
         en:main_3) printf 'Firewall and network settings' ;;
         en:main_4) printf 'Automatic security updates' ;;
         en:updates_title) printf 'AUTOMATIC SECURITY UPDATES' ;;
+        en:updates_section_apt) printf 'APT UPDATE POLICY' ;;
+        en:updates_section_timers) printf 'APT UPDATE SCHEDULE' ;;
+        en:updates_section_reboot) printf 'AUTOMATIC REBOOT' ;;
         en:updates_menu_1) printf 'Enable automatic security updates' ;;
         en:updates_menu_2) printf 'Disable automatic updates' ;;
         en:updates_menu_3) printf 'Check updates (dry-run only)' ;;
+        en:updates_menu_reboot_enable) printf 'Enable automatic reboot after updates' ;;
+        en:updates_menu_reboot_disable) printf 'Disable automatic reboot after updates' ;;
+        en:updates_menu_4) printf 'Check updates (dry-run only)' ;;
         en:updates_package_installed) printf 'unattended-upgrades package is installed' ;;
         en:updates_package_missing) printf 'unattended-upgrades package is not installed' ;;
         en:updates_package_install_failed) printf 'Could not install unattended-upgrades.' ;;
@@ -396,10 +414,16 @@ ui() {
         en:updates_reboot_enabled) printf 'Enabled in the current configuration. The script did not change it.' ;;
         en:updates_reboot_disabled) printf 'Disabled or unset (Ubuntu default is false).' ;;
         en:updates_origins_note) printf 'Update origins are inherited from 50unattended-upgrades; third-party repositories are not added automatically.' ;;
-        en:updates_enable_warning) printf 'Daily APT list refresh and unattended installation from the distribution-configured allowed origins will be enabled. Automatic reboot will not be enabled.' ;;
-        en:updates_disable_warning) printf 'Daily APT list refresh and automatic package installation will be disabled. Installed packages and manual APT use are not affected.' ;;
+        en:updates_enable_warning) printf 'Daily APT package-list refresh and unattended installation from the already configured allowed origins will be enabled. Existing APT schedules will be preserved. The automatic-reboot policy will not change.' ;;
+        en:updates_disable_warning) printf 'Daily APT timers and automatic package installation will be disabled. Installed packages and manual APT use are not affected. The independent automatic-reboot preference will be retained.' ;;
         en:updates_confirm_enable) printf 'Type ENABLE to continue:' ;;
         en:updates_confirm_disable) printf 'Type DISABLE to continue:' ;;
+        en:updates_reboot_enable_warning) printf 'WARNING: if an update requires a reboot, the VPS will restart at the configured time even when SSH/VPN users are active. All current connections will be interrupted.' ;;
+        en:updates_reboot_disable_warning) printf 'Automatic reboot after unattended-upgrades will be disabled. Automatic updates and their APT schedule will continue.' ;;
+        en:updates_confirm_reboot_enable) printf 'Type ENABLE-REBOOT to continue:' ;;
+        en:updates_confirm_reboot_disable) printf 'Type DISABLE-REBOOT to continue:' ;;
+        en:updates_reboot_enable_success) printf 'Automatic reboot is enabled. Its schedule and logged-in-user behavior were verified.' ;;
+        en:updates_reboot_disable_success) printf 'Automatic reboot is disabled. Automatic updates are not affected.' ;;
         en:updates_enable_success) printf 'Automatic updates are enabled and verified.' ;;
         en:updates_disable_success) printf 'Automatic updates are disabled and verified.' ;;
         en:updates_enable_failed) printf 'Could not safely enable automatic updates.' ;;
@@ -977,6 +1001,25 @@ audit_localize_text() {
         "Fail2Ban jails") printf 'Фильтры Fail2Ban' ;;
         "Package updates") printf 'Обновления пакетов' ;;
         "Automatic security updates") printf 'Автоматические обновления безопасности' ;;
+        "Automatic updates package") printf 'Пакет автоматических обновлений' ;;
+        "APT package-list timer") printf 'Таймер обновления списков APT' ;;
+        "APT security-upgrade timer") printf 'Таймер установки обновлений APT' ;;
+        "APT timer schedule") printf 'Расписание systemd-таймера' ;;
+        "APT periodic policy") printf 'Политика автоматических обновлений' ;;
+        "Automatic reboot") printf 'Автоматическая перезагрузка' ;;
+        "Reboot time") printf 'Время перезагрузки' ;;
+        "Reboot with logged-in users") printf 'Перезагрузка при активных пользователях' ;;
+        "VPS time zone") printf 'Часовой пояс VPS' ;;
+        "Update origins") printf 'Источники обновлений' ;;
+        "enabled/active") printf 'включён/активен' ;;
+        "disabled/inactive") printf 'отключён/не активен' ;;
+        "enabled") printf 'включён' ;;
+        "disabled") printf 'отключён' ;;
+        "Yes; active sessions may be interrupted") printf 'Да; активные сеансы могут быть прерваны' ;;
+        "No; active sessions are considered") printf 'Нет; активные сеансы учитываются' ;;
+        "Not configured") printf 'Не настроено' ;;
+        "Unknown") printf 'Неизвестно' ;;
+
         "Sysctl: "*) printf 'Параметр Sysctl: %s' "${value#Sysctl: }" ;;
         "Active (ssh)") printf 'Активна (ssh)' ;;
         "Active") printf 'Активен' ;;
@@ -5369,17 +5412,26 @@ audit_swap() {
     fi
 }
 
-# Automatic APT security updates.
-# Only this script-owned drop-in is managed. Distro-owned package configuration
-# and Allowed-Origins remain untouched; automatic reboot is never enabled here.
-APT_UPDATES_MANAGED_FILENAME="99server-security-script-auto-upgrades.conf"
+# Automatic APT security updates, compatible with xPROMSx/3x-ui-auto-nginx.
+# xPROMSx owns 99zz-3x-ui-auto-nginx and its timer drop-ins. This file sorts
+# after that APT policy and overrides only explicit user choices.
+APT_UPDATES_MANAGED_FILENAME="99zzz-server-security-script-auto-upgrades.conf"
 APT_UPDATES_MANAGED_MARKER="// Managed by Server Security Configuration Script. Do not edit by hand."
 APT_UPDATES_TEST_MODE=no
+APT_UPDATES_TIMER_UNITS=(apt-daily.timer apt-daily-upgrade.timer)
+APT_UPDATES_WORKER_UNITS=(apt-daily.service apt-daily-upgrade.service unattended-upgrades.service)
 APT_UPDATES_LAST_BACKUP=""
 APT_UPDATES_LAST_TARGET=""
 APT_UPDATES_PREVIOUS_EXISTS=no
+APT_UPDATES_PREVIOUS_ENABLE=""
 APT_UPDATES_PREVIOUS_LISTS=""
 APT_UPDATES_PREVIOUS_UPGRADES=""
+APT_UPDATES_PREVIOUS_REBOOT=""
+APT_UPDATES_PREVIOUS_WITH_USERS=""
+APT_UPDATES_PREVIOUS_REBOOT_TIME=""
+APT_UPDATES_TIMER_ENABLED=()
+APT_UPDATES_TIMER_ACTIVE=()
+APT_UPDATES_MASKED_STATES=()
 
 apt_updates_config_directory() {
     if [[ "$APT_UPDATES_TEST_MODE" == yes ]]; then printf '%s\n' "$APT_UPDATES_TEST_CONFIG_DIR"
@@ -5427,7 +5479,6 @@ apt_updates_locks_clear() {
         fi
         return 0
     fi
-
     command -v pgrep >/dev/null 2>&1 || return 2
     for process in apt apt-get dpkg unattended-upgrade; do
         if pgrep -x "$process" >/dev/null 2>&1; then return 1; else rc=$?; fi
@@ -5447,11 +5498,43 @@ apt_updates_read_config_value() {
     if [[ -n "$value" ]]; then printf '%s\n' "$value"; else printf '%s\n' "$fallback"; fi
 }
 
-apt_updates_config_value_is() {
-    local expected="$1" lists="" upgrades=""
+apt_updates_capture_policy() {
+    APT_UPDATES_PREVIOUS_ENABLE=$(apt_updates_read_config_value APT::Periodic::Enable unset) || return 1
+    APT_UPDATES_PREVIOUS_LISTS=$(apt_updates_read_config_value APT::Periodic::Update-Package-Lists unset) || return 1
+    APT_UPDATES_PREVIOUS_UPGRADES=$(apt_updates_read_config_value APT::Periodic::Unattended-Upgrade unset) || return 1
+    APT_UPDATES_PREVIOUS_REBOOT=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot unset) || return 1
+    APT_UPDATES_PREVIOUS_WITH_USERS=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-WithUsers unset) || return 1
+    APT_UPDATES_PREVIOUS_REBOOT_TIME=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-Time unset) || return 1
+}
+
+apt_updates_periodic_config_is() {
+    local expected="$1" enable lists upgrades
+    enable=$(apt_updates_read_config_value APT::Periodic::Enable unset) || return 1
     lists=$(apt_updates_read_config_value APT::Periodic::Update-Package-Lists unset) || return 1
     upgrades=$(apt_updates_read_config_value APT::Periodic::Unattended-Upgrade unset) || return 1
-    [[ "$lists" == "$expected" && "$upgrades" == "$expected" ]]
+    [[ "$enable" == "$expected" && "$lists" == "$expected" && "$upgrades" == "$expected" ]]
+}
+
+apt_updates_reboot_config_is() {
+    local expected="$1" current
+    current=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot unset) || return 1
+    [[ "$current" == "$expected" ]]
+}
+
+apt_updates_policy_matches_previous() {
+    local enable lists upgrades reboot with_users reboot_time
+    enable=$(apt_updates_read_config_value APT::Periodic::Enable unset) || return 1
+    lists=$(apt_updates_read_config_value APT::Periodic::Update-Package-Lists unset) || return 1
+    upgrades=$(apt_updates_read_config_value APT::Periodic::Unattended-Upgrade unset) || return 1
+    reboot=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot unset) || return 1
+    with_users=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-WithUsers unset) || return 1
+    reboot_time=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-Time unset) || return 1
+    [[ "$enable" == "$APT_UPDATES_PREVIOUS_ENABLE" &&
+       "$lists" == "$APT_UPDATES_PREVIOUS_LISTS" &&
+       "$upgrades" == "$APT_UPDATES_PREVIOUS_UPGRADES" &&
+       "$reboot" == "$APT_UPDATES_PREVIOUS_REBOOT" &&
+       "$with_users" == "$APT_UPDATES_PREVIOUS_WITH_USERS" &&
+       "$reboot_time" == "$APT_UPDATES_PREVIOUS_REBOOT_TIME" ]]
 }
 
 apt_updates_timer_state() {
@@ -5459,38 +5542,174 @@ apt_updates_timer_state() {
     command -v systemctl >/dev/null 2>&1 || { printf 'unavailable'; return 1; }
     enabled=$(systemctl is-enabled "$timer" 2>/dev/null || true)
     active=$(systemctl is-active "$timer" 2>/dev/null || true)
-    [[ -n "$enabled" ]] || enabled=disabled
-    [[ -n "$active" ]] || active=inactive
+    [[ -n "$enabled" ]] || enabled=unknown
+    [[ -n "$active" ]] || active=unknown
     printf '%s/%s' "$enabled" "$active"
 }
 
-apt_updates_check_timers_available() {
-    local timer state
+apt_updates_timer_details() {
+    local timer="$1" raw calendars random_delay accuracy persistent
+    command -v systemctl >/dev/null 2>&1 || { printf 'Not configured'; return 1; }
+    raw=$(LC_ALL=C systemctl show "$timer" -p TimersCalendar -p RandomizedDelayUSec -p AccuracyUSec -p Persistent 2>/dev/null) || {
+        printf 'Not configured'
+        return 1
+    }
+    calendars=$(grep -oE 'OnCalendar=[^;}]*' <<< "$raw" | sed 's/^OnCalendar=//' | paste -sd ', ' -)
+    [[ -n "$calendars" ]] || calendars=$(sed -n 's/^TimersCalendar=//p' <<< "$raw" | tr '{};' ' ' | xargs 2>/dev/null)
+    [[ -n "$calendars" ]] || calendars='Not configured'
+    random_delay=$(sed -n 's/^RandomizedDelayUSec=//p' <<< "$raw" | tail -n1)
+    accuracy=$(sed -n 's/^AccuracyUSec=//p' <<< "$raw" | tail -n1)
+    persistent=$(sed -n 's/^Persistent=//p' <<< "$raw" | tail -n1)
+    [[ -n "$random_delay" ]] || random_delay=unknown
+    [[ -n "$accuracy" ]] || accuracy=unknown
+    [[ -n "$persistent" ]] || persistent=unknown
+    printf 'OnCalendar: %s; RandomizedDelaySec: %s; AccuracySec: %s; Persistent: %s' \
+        "$calendars" "$random_delay" "$accuracy" "$persistent"
+}
+
+apt_updates_timezone() {
+    local timezone=""
+    if command -v timedatectl >/dev/null 2>&1; then
+        timezone=$(timedatectl show -p Timezone --value 2>/dev/null || true)
+    fi
+    if [[ -z "$timezone" && -r /etc/timezone ]]; then read -r timezone < /etc/timezone || true; fi
+    printf '%s\n' "${timezone:-unknown}"
+}
+
+apt_updates_snapshot_timer_states() {
+    local timer enabled active
+    APT_UPDATES_TIMER_ENABLED=()
+    APT_UPDATES_TIMER_ACTIVE=()
     command -v systemctl >/dev/null 2>&1 || return 1
-    for timer in apt-daily.timer apt-daily-upgrade.timer; do
+    for timer in "${APT_UPDATES_TIMER_UNITS[@]}"; do
         systemctl cat "$timer" >/dev/null 2>&1 || return 1
-        state=$(systemctl is-enabled "$timer" 2>/dev/null || true)
-        [[ -n "$state" ]] || state=disabled
-        case "$state" in
-            masked|masked-runtime) return 2 ;;
-            enabled|enabled-runtime|disabled|static|indirect) ;;
-            *) return 1 ;;
-        esac
+        enabled=$(systemctl is-enabled "$timer" 2>/dev/null || true)
+        active=$(systemctl is-active "$timer" 2>/dev/null || true)
+        [[ -n "$enabled" ]] || enabled=unknown
+        [[ -n "$active" ]] || active=unknown
+        case "$enabled" in enabled|enabled-runtime|disabled|masked|masked-runtime|static|indirect) ;; *) return 1 ;; esac
+        case "$active" in active|inactive|failed) ;; *) return 1 ;; esac
+        APT_UPDATES_TIMER_ENABLED+=("$enabled")
+        APT_UPDATES_TIMER_ACTIVE+=("$active")
     done
     return 0
 }
 
+apt_updates_unmask_apt_units() {
+    local unit state attempt
+    APT_UPDATES_MASKED_STATES=()
+    for unit in "${APT_UPDATES_TIMER_UNITS[@]}" "${APT_UPDATES_WORKER_UNITS[@]}"; do
+        for attempt in 1 2; do
+            state=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+            case "$state" in
+                masked)
+                    systemctl unmask "$unit" || return 1
+                    APT_UPDATES_MASKED_STATES+=("$unit|masked")
+                    ;;
+                masked-runtime)
+                    systemctl unmask --runtime "$unit" || return 1
+                    APT_UPDATES_MASKED_STATES+=("$unit|masked-runtime")
+                    ;;
+                enabled|enabled-runtime|disabled|static|indirect|not-found|"") break ;;
+                *) return 1 ;;
+            esac
+        done
+        state=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+        [[ "$state" != masked && "$state" != masked-runtime ]] || return 1
+    done
+    return 0
+}
+
+apt_updates_restore_masks() {
+    local i item unit mask state failed=no
+    for ((i=${#APT_UPDATES_MASKED_STATES[@]}-1; i>=0; i--)); do
+        item="${APT_UPDATES_MASKED_STATES[i]}"
+        unit="${item%%|*}"
+        mask="${item#*|}"
+        case "$mask" in
+            masked) systemctl mask "$unit" || failed=yes ;;
+            masked-runtime) systemctl mask --runtime "$unit" || failed=yes ;;
+            *) failed=yes ;;
+        esac
+    done
+    local -A original_mask_by_unit=()
+    for item in "${APT_UPDATES_MASKED_STATES[@]}"; do
+        unit="${item%%|*}"
+        mask="${item#*|}"
+        [[ -n "${original_mask_by_unit[$unit]+x}" ]] || original_mask_by_unit["$unit"]="$mask"
+    done
+    for unit in "${!original_mask_by_unit[@]}"; do
+        state=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+        [[ "$state" == "${original_mask_by_unit[$unit]}" ]] || failed=yes
+    done
+    [[ "$failed" == no ]]
+}
+
 apt_updates_enable_timers() {
-    local timer enabled active
-    apt_updates_check_timers_available || return $?
-    systemctl enable --now apt-daily.timer apt-daily-upgrade.timer || return 1
-    for timer in apt-daily.timer apt-daily-upgrade.timer; do
+    local timer unit enabled active load_state
+    systemctl enable --now "${APT_UPDATES_TIMER_UNITS[@]}" || return 1
+    for timer in "${APT_UPDATES_TIMER_UNITS[@]}"; do
         enabled=$(systemctl is-enabled "$timer" 2>/dev/null) || return 1
         active=$(systemctl is-active "$timer" 2>/dev/null) || return 1
         [[ "$enabled" == enabled || "$enabled" == enabled-runtime ]] || return 1
         [[ "$active" == active ]] || return 1
     done
+    for unit in "${APT_UPDATES_WORKER_UNITS[@]}"; do
+        load_state=$(systemctl show "$unit" -p LoadState --value 2>/dev/null) || return 1
+        [[ "$load_state" == loaded ]] || return 1
+        enabled=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+        [[ "$enabled" != masked && "$enabled" != masked-runtime ]] || return 1
+    done
     return 0
+}
+
+apt_updates_disable_timers() {
+    local timer enabled active
+    for timer in "${APT_UPDATES_TIMER_UNITS[@]}"; do
+        enabled=$(systemctl is-enabled "$timer" 2>/dev/null || true)
+        case "$enabled" in masked|masked-runtime) continue ;; enabled|enabled-runtime|disabled|static|indirect) ;; *) return 1 ;; esac
+        systemctl disable --now "$timer" || return 1
+        active=$(systemctl is-active "$timer" 2>/dev/null || true)
+        [[ "$active" == inactive ]] || return 1
+        enabled=$(systemctl is-enabled "$timer" 2>/dev/null || true)
+        [[ "$enabled" == disabled || "$enabled" == static || "$enabled" == masked || "$enabled" == masked-runtime ]] || return 1
+    done
+    return 0
+}
+
+apt_updates_restore_timer_states() {
+    local i timer old_enabled old_active enabled active failed=no
+    for ((i=0; i<${#APT_UPDATES_TIMER_UNITS[@]}; i++)); do
+        timer="${APT_UPDATES_TIMER_UNITS[i]}"
+        old_enabled="${APT_UPDATES_TIMER_ENABLED[i]}"
+        old_active="${APT_UPDATES_TIMER_ACTIVE[i]}"
+        case "$old_enabled" in
+            masked|masked-runtime) continue ;;
+            enabled) systemctl enable "$timer" || failed=yes ;;
+            enabled-runtime)
+                systemctl disable "$timer" >/dev/null 2>&1 || true
+                systemctl enable --runtime "$timer" || failed=yes
+                ;;
+            disabled) systemctl disable "$timer" >/dev/null 2>&1 || true ;;
+            static|indirect) ;;
+            *) failed=yes ;;
+        esac
+        if [[ "$old_active" == active ]]; then systemctl start "$timer" || failed=yes
+        else systemctl stop "$timer" >/dev/null 2>&1 || true
+        fi
+    done
+    for ((i=0; i<${#APT_UPDATES_TIMER_UNITS[@]}; i++)); do
+        timer="${APT_UPDATES_TIMER_UNITS[i]}"
+        old_enabled="${APT_UPDATES_TIMER_ENABLED[i]}"
+        old_active="${APT_UPDATES_TIMER_ACTIVE[i]}"
+        enabled=$(systemctl is-enabled "$timer" 2>/dev/null || true)
+        active=$(systemctl is-active "$timer" 2>/dev/null || true)
+        if [[ "$old_enabled" != masked && "$old_enabled" != masked-runtime &&
+              "$old_enabled" != static && "$old_enabled" != indirect && "$enabled" != "$old_enabled" ]]; then failed=yes; fi
+        if [[ "$old_active" == active && "$active" != active ]]; then failed=yes; fi
+        if [[ "$old_active" != active && "$active" == active ]]; then failed=yes; fi
+    done
+    [[ "$failed" == no ]]
 }
 
 apt_updates_prepare_backup_directory() {
@@ -5519,19 +5738,17 @@ apt_updates_create_backup() {
     backup_dir=$(apt_updates_backup_directory) || return 1
     apt_updates_prepare_backup_directory "$backup_dir" || return 1
     backup_gid=$(stat -c '%g' -- "$backup_dir" 2>/dev/null) || return 1
-    backup_file=$(ssh_config_reserve_timestamped_path "$backup_dir" "99server-security-script-auto-upgrades-" ".bak") || return 1
+    backup_file=$(ssh_config_reserve_timestamped_path "$backup_dir" "99zzz-server-security-script-auto-upgrades-" ".bak") || return 1
     if ! cp -a -- "$source" "$backup_file"; then rm -f -- "$backup_file"; return 1; fi
     chmod 0600 -- "$backup_file" || { rm -f -- "$backup_file"; return 1; }
     chown "$EUID:$backup_gid" -- "$backup_file" 2>/dev/null || {
         chown "$EUID" -- "$backup_file" || { rm -f -- "$backup_file"; return 1; }
     }
     APT_UPDATES_LAST_BACKUP="$backup_file"
-    return 0
 }
 
 apt_updates_restore_policy() {
     local target="$1" previous_exists="$2" backup="$3" config_dir="" tmp=""
-    local lists="" upgrades=""
     config_dir=$(apt_updates_config_directory) || return 1
     if [[ "$previous_exists" == yes ]]; then
         [[ -f "$backup" && ! -L "$backup" ]] || return 1
@@ -5541,19 +5758,58 @@ apt_updates_restore_policy() {
     else
         rm -f -- "$target" || return 1
     fi
-    lists=$(apt_updates_read_config_value APT::Periodic::Update-Package-Lists unset) || return 1
-    upgrades=$(apt_updates_read_config_value APT::Periodic::Unattended-Upgrade unset) || return 1
-    [[ "$lists" == "$APT_UPDATES_PREVIOUS_LISTS" && "$upgrades" == "$APT_UPDATES_PREVIOUS_UPGRADES" ]]
+    apt_updates_policy_matches_previous
 }
 
-# Return codes: 1=unsafe/invalid, 2=unmanaged collision, 3=backup failed, 4=validation failed.
+# update_mode: enable|disable|keep; reboot_mode: enable|disable|keep.
 apt_updates_write_policy() {
-    local enabled="$1" config_dir="" target="" dir_owner="" dir_gid="" dir_mode=""
-    local target_owner="" target_mode="" target_links="" tmp="" old_lists="" old_upgrades="" previous_exists=no
+    local update_mode="$1" reboot_mode="$2" config_dir="" target="" dir_owner="" dir_gid="" dir_mode=""
+    local target_owner="" target_mode="" target_links="" tmp="" previous_exists=no value
+    local expected_enable="" expected_lists="" expected_upgrades="" expected_reboot="" expected_with_users="" expected_reboot_time=""
     APT_UPDATES_LAST_BACKUP=""
     APT_UPDATES_LAST_TARGET=""
     APT_UPDATES_PREVIOUS_EXISTS=no
-    [[ "$enabled" == 0 || "$enabled" == 1 ]] || return 1
+    apt_updates_capture_policy || return 1
+
+    case "$update_mode" in
+        enable) expected_enable=1; expected_lists=1; expected_upgrades=1 ;;
+        disable) expected_enable=0; expected_lists=0; expected_upgrades=0 ;;
+        keep)
+            expected_enable="$APT_UPDATES_PREVIOUS_ENABLE"
+            expected_lists="$APT_UPDATES_PREVIOUS_LISTS"
+            expected_upgrades="$APT_UPDATES_PREVIOUS_UPGRADES"
+            ;;
+        *) return 1 ;;
+    esac
+    case "$reboot_mode" in
+        enable)
+            expected_reboot=true
+            expected_with_users=true
+            expected_reboot_time="$APT_UPDATES_PREVIOUS_REBOOT_TIME"
+            if [[ "$expected_reboot_time" == unset || "$expected_reboot_time" == now ]]; then expected_reboot_time=04:38; fi
+            ;;
+        disable)
+            expected_reboot=false
+            expected_with_users="$APT_UPDATES_PREVIOUS_WITH_USERS"
+            expected_reboot_time="$APT_UPDATES_PREVIOUS_REBOOT_TIME"
+            ;;
+        keep)
+            expected_reboot="$APT_UPDATES_PREVIOUS_REBOOT"
+            expected_with_users="$APT_UPDATES_PREVIOUS_WITH_USERS"
+            expected_reboot_time="$APT_UPDATES_PREVIOUS_REBOOT_TIME"
+            ;;
+        *) return 1 ;;
+    esac
+    for value in "$expected_enable" "$expected_lists" "$expected_upgrades"; do
+        [[ "$value" == unset || "$value" == 0 || "$value" == 1 ]] || return 1
+    done
+    for value in "$expected_reboot" "$expected_with_users"; do
+        [[ "$value" == unset || "$value" == true || "$value" == false ]] || return 1
+    done
+    if [[ "$expected_reboot_time" != unset ]]; then
+        [[ "$expected_reboot_time" == now || "$expected_reboot_time" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ || "$expected_reboot_time" =~ ^\+[0-9]+$ ]] || return 1
+    fi
+
     command -v apt-config >/dev/null 2>&1 || return 1
     config_dir=$(apt_updates_config_directory) || return 1
     [[ -d "$config_dir" && ! -L "$config_dir" ]] || return 1
@@ -5567,11 +5823,6 @@ apt_updates_write_policy() {
 
     target="$config_dir/$APT_UPDATES_MANAGED_FILENAME"
     [[ ! -L "$target" ]] || return 1
-    old_lists=$(apt_updates_read_config_value APT::Periodic::Update-Package-Lists unset) || return 1
-    old_upgrades=$(apt_updates_read_config_value APT::Periodic::Unattended-Upgrade unset) || return 1
-    APT_UPDATES_PREVIOUS_LISTS="$old_lists"
-    APT_UPDATES_PREVIOUS_UPGRADES="$old_upgrades"
-
     if [[ -e "$target" ]]; then
         [[ -f "$target" ]] || return 1
         grep -Fqx -- "$APT_UPDATES_MANAGED_MARKER" "$target" || return 2
@@ -5589,77 +5840,123 @@ apt_updates_write_policy() {
     tmp=$(mktemp "$config_dir/.$APT_UPDATES_MANAGED_FILENAME.tmp.XXXXXX") || return 1
     if ! {
         printf '%s\n' "$APT_UPDATES_MANAGED_MARKER"
-        printf 'APT::Periodic::Update-Package-Lists "%s";\n' "$enabled"
-        printf 'APT::Periodic::Unattended-Upgrade "%s";\n' "$enabled"
+        printf '%s\n' '// This drop-in intentionally sorts after xPROMSx 99zz-3x-ui-auto-nginx.'
+        [[ "$expected_enable" == unset ]] || printf 'APT::Periodic::Enable "%s";\n' "$expected_enable"
+        [[ "$expected_lists" == unset ]] || printf 'APT::Periodic::Update-Package-Lists "%s";\n' "$expected_lists"
+        [[ "$expected_upgrades" == unset ]] || printf 'APT::Periodic::Unattended-Upgrade "%s";\n' "$expected_upgrades"
+        [[ "$expected_reboot" == unset ]] || printf 'Unattended-Upgrade::Automatic-Reboot "%s";\n' "$expected_reboot"
+        [[ "$expected_with_users" == unset ]] || printf 'Unattended-Upgrade::Automatic-Reboot-WithUsers "%s";\n' "$expected_with_users"
+        [[ "$expected_reboot_time" == unset ]] || printf 'Unattended-Upgrade::Automatic-Reboot-Time "%s";\n' "$expected_reboot_time"
     } > "$tmp"; then rm -f -- "$tmp"; return 1; fi
-    if ! chmod 0644 -- "$tmp" ||
-       ! chown "$EUID:$dir_gid" -- "$tmp" ||
-       ! mv -fT -- "$tmp" "$target"; then
+    if ! chmod 0644 -- "$tmp" || ! chown "$EUID:$dir_gid" -- "$tmp" || ! mv -fT -- "$tmp" "$target"; then
         rm -f -- "$tmp"
         return 1
     fi
-
     APT_UPDATES_LAST_TARGET="$target"
     APT_UPDATES_PREVIOUS_EXISTS="$previous_exists"
-    if ! apt_updates_config_value_is "$enabled"; then
+    if ! apt_updates_policy_expectations_match "$expected_enable" "$expected_lists" "$expected_upgrades" \
+        "$expected_reboot" "$expected_with_users" "$expected_reboot_time"; then
         apt_updates_restore_policy "$target" "$previous_exists" "$APT_UPDATES_LAST_BACKUP" || true
         return 4
     fi
     return 0
 }
 
+apt_updates_policy_expectations_match() {
+    local expected_enable="$1" expected_lists="$2" expected_upgrades="$3"
+    local expected_reboot="$4" expected_with_users="$5" expected_reboot_time="$6"
+    local enable lists upgrades reboot with_users reboot_time
+    enable=$(apt_updates_read_config_value APT::Periodic::Enable unset) || return 1
+    lists=$(apt_updates_read_config_value APT::Periodic::Update-Package-Lists unset) || return 1
+    upgrades=$(apt_updates_read_config_value APT::Periodic::Unattended-Upgrade unset) || return 1
+    reboot=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot unset) || return 1
+    with_users=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-WithUsers unset) || return 1
+    reboot_time=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-Time unset) || return 1
+    [[ "$enable" == "$expected_enable" && "$lists" == "$expected_lists" &&
+       "$upgrades" == "$expected_upgrades" && "$reboot" == "$expected_reboot" &&
+       "$with_users" == "$expected_with_users" && "$reboot_time" == "$expected_reboot_time" ]]
+}
+
 apt_updates_install_package() {
     local rc=0
     apt_updates_package_installed && return 0
     command -v apt-get >/dev/null 2>&1 || return 3
-    apt_updates_locks_clear
-    rc=$?
+    apt_updates_locks_clear; rc=$?
     (( rc == 0 )) || return "$((rc == 1 ? 2 : 3))"
     apt-get update || return 4
-    apt_updates_locks_clear
-    rc=$?
+    apt_updates_locks_clear; rc=$?
     (( rc == 0 )) || return "$((rc == 1 ? 2 : 3))"
     apt-get install -y --no-install-recommends unattended-upgrades || return 5
     apt_updates_package_installed || return 6
     return 0
 }
 
+apt_updates_rollback_timer_change() {
+    local target="$1" previous_exists="$2" backup="$3" failed=no
+    if [[ -n "$target" ]]; then apt_updates_restore_policy "$target" "$previous_exists" "$backup" || failed=yes; fi
+    apt_updates_restore_timer_states || failed=yes
+    apt_updates_restore_masks || failed=yes
+    [[ "$failed" == no ]]
+}
+
 apt_updates_enable() {
-    local rc=0 rollback_ok=yes
+    local rc=0
     apt_updates_require_root || return 1
-    apt_updates_locks_clear
-    rc=$?
+    apt_updates_locks_clear; rc=$?
     case "$rc" in 0) ;; 1) return 2 ;; *) return 3 ;; esac
-    apt_updates_check_timers_available
-    rc=$?
-    case "$rc" in 0) ;; 2) return 4 ;; *) return 5 ;; esac
-    if apt_updates_install_package; then :; else
+    if apt_updates_install_package; then :; else rc=$?; return "$((10 + rc))"; fi
+    apt_updates_snapshot_timer_states || return 4
+    apt_updates_unmask_apt_units || {
+        apt_updates_restore_timer_states || true
+        apt_updates_restore_masks || true
+        return 5
+    }
+    if apt_updates_write_policy enable keep; then :; else
         rc=$?
-        return "$((10 + rc))"
-    fi
-    if apt_updates_write_policy 1; then :; else
-        rc=$?
+        apt_updates_restore_timer_states || true
+        apt_updates_restore_masks || true
         return "$((20 + rc))"
     fi
     if ! apt_updates_enable_timers; then
-        apt_updates_restore_policy "$APT_UPDATES_LAST_TARGET" "$APT_UPDATES_PREVIOUS_EXISTS" "$APT_UPDATES_LAST_BACKUP" || rollback_ok=no
-        [[ "$rollback_ok" == yes ]] || return 31
+        apt_updates_rollback_timer_change "$APT_UPDATES_LAST_TARGET" "$APT_UPDATES_PREVIOUS_EXISTS" "$APT_UPDATES_LAST_BACKUP" || return 31
         return 30
     fi
-    if ! apt_updates_config_value_is 1; then
-        apt_updates_restore_policy "$APT_UPDATES_LAST_TARGET" "$APT_UPDATES_PREVIOUS_EXISTS" "$APT_UPDATES_LAST_BACKUP" || true
+    if ! apt_updates_periodic_config_is 1; then
+        apt_updates_rollback_timer_change "$APT_UPDATES_LAST_TARGET" "$APT_UPDATES_PREVIOUS_EXISTS" "$APT_UPDATES_LAST_BACKUP" || return 31
         return 32
     fi
     return 0
 }
 
 apt_updates_disable() {
-    local rc=0
+    local rc=0 rollback_failed=no
     apt_updates_require_root || return 1
-    apt_updates_locks_clear
-    rc=$?
+    apt_updates_locks_clear; rc=$?
     case "$rc" in 0) ;; 1) return 2 ;; *) return 3 ;; esac
-    if apt_updates_write_policy 0; then return 0; else
+    apt_updates_snapshot_timer_states || return 4
+    if apt_updates_write_policy disable keep; then :; else
+        rc=$?
+        return "$((10 + rc))"
+    fi
+    if ! apt_updates_disable_timers || ! apt_updates_periodic_config_is 0; then
+        apt_updates_restore_policy "$APT_UPDATES_LAST_TARGET" "$APT_UPDATES_PREVIOUS_EXISTS" "$APT_UPDATES_LAST_BACKUP" || rollback_failed=yes
+        apt_updates_restore_timer_states || rollback_failed=yes
+        [[ "$rollback_failed" == no ]] || return 31
+        return 30
+    fi
+    return 0
+}
+
+apt_updates_set_reboot() {
+    local mode="$1" rc=0 expected
+    apt_updates_require_root || return 1
+    case "$mode" in enable|disable) ;; *) return 1 ;; esac
+    apt_updates_locks_clear; rc=$?
+    case "$rc" in 0) ;; 1) return 2 ;; *) return 3 ;; esac
+    if apt_updates_write_policy keep "$mode"; then
+        [[ "$mode" == enable ]] && expected=true || expected=false
+        apt_updates_reboot_config_is "$expected"
+    else
         rc=$?
         return "$((10 + rc))"
     fi
@@ -5670,32 +5967,67 @@ apt_updates_dry_run() {
     apt_updates_require_root || return 1
     apt_updates_package_installed || return 2
     command -v unattended-upgrade >/dev/null 2>&1 || return 2
-    apt_updates_locks_clear
-    rc=$?
+    apt_updates_locks_clear; rc=$?
     case "$rc" in 0) ;; 1) return 3 ;; *) return 4 ;; esac
     unattended-upgrade --dry-run -v
 }
 
-apt_updates_show_status() {
-    local lists="unset" upgrades="unset" reboot="false" timer1="" timer2=""
-    if apt_updates_package_installed; then success "$(ui updates_package_installed)"
-    else warning "$(ui updates_package_missing)"
-    fi
+apt_updates_timezone() {
+    local timezone=""
+    if command -v timedatectl >/dev/null 2>&1; then timezone=$(timedatectl show -p Timezone --value 2>/dev/null || true); fi
+    if [[ -z "$timezone" && -r /etc/timezone ]]; then read -r timezone < /etc/timezone || true; fi
+    printf '%s\n' "${timezone:-unknown}"
+}
+
+apt_updates_add_audit_rows() {
+    local enable="unset" lists="unset" upgrades="unset" reboot="false"
+    local reboot_time="now" with_users="true" timezone="" timer_state="" timer_details=""
+    local i timer label
+    if apt_updates_package_installed; then audit_add OK "Automatic updates package" "unattended-upgrades installed"
+    else audit_add WARN "Automatic updates package" "unattended-upgrades not installed"; fi
+    enable=$(apt_updates_read_config_value APT::Periodic::Enable unset 2>/dev/null || printf 'unset')
     lists=$(apt_updates_read_config_value APT::Periodic::Update-Package-Lists unset 2>/dev/null || printf 'unset')
-    info "$(ui updates_lists_state): $lists"
     upgrades=$(apt_updates_read_config_value APT::Periodic::Unattended-Upgrade unset 2>/dev/null || printf 'unset')
-    if [[ "$upgrades" == 0 ]]; then warning "$(ui updates_upgrade_state): $upgrades"
-    else info "$(ui updates_upgrade_state): $upgrades"
+    if [[ "$enable" == 0 || "$lists" == 0 || "$upgrades" == 0 ]]; then
+        audit_add WARN "APT periodic policy" "Enable=$enable; Update-Package-Lists=$lists; Unattended-Upgrade=$upgrades"
+    elif [[ "$lists" == 1 && "$upgrades" == 1 ]]; then
+        audit_add OK "APT periodic policy" "Enable=$enable; Update-Package-Lists=$lists; Unattended-Upgrade=$upgrades"
+    else
+        audit_add INFO "APT periodic policy" "Enable=$enable; Update-Package-Lists=$lists; Unattended-Upgrade=$upgrades"
     fi
-    timer1=$(apt_updates_timer_state apt-daily.timer 2>/dev/null || printf 'unavailable')
-    timer2=$(apt_updates_timer_state apt-daily-upgrade.timer 2>/dev/null || printf 'unavailable')
-    info "$(ui updates_timer_state) apt-daily.timer: $timer1"
-    info "$(ui updates_timer_state) apt-daily-upgrade.timer: $timer2"
+
+    audit_add_section "$(ui updates_section_timers)"
+    for i in "${!APT_UPDATES_TIMER_UNITS[@]}"; do
+        timer="${APT_UPDATES_TIMER_UNITS[i]}"
+        if [[ "$timer" == apt-daily.timer ]]; then label="APT package-list timer"; else label="APT security-upgrade timer"; fi
+        timer_state=$(apt_updates_timer_state "$timer" 2>/dev/null || printf 'unknown/unknown')
+        if [[ "$timer_state" == enabled/active ]]; then audit_add OK "$label" "$timer_state"
+        else audit_add WARN "$label" "$timer_state"; fi
+        timer_details=$(apt_updates_timer_details "$timer" 2>/dev/null || printf 'Not configured')
+        audit_add INFO "APT timer schedule" "$timer: $timer_details"
+    done
+
+    audit_add_section "$(ui updates_section_reboot)"
     reboot=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot false 2>/dev/null || printf 'unknown')
-    if [[ "$reboot" == true ]]; then warning "$(ui updates_reboot_state): $(ui updates_reboot_enabled)"
-    else info "$(ui updates_reboot_state): $(ui updates_reboot_disabled)"
-    fi
-    info "$(ui updates_origins_note)"
+    reboot_time=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-Time now 2>/dev/null || printf 'unknown')
+    with_users=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-WithUsers true 2>/dev/null || printf 'unknown')
+    timezone=$(apt_updates_timezone)
+    if [[ "$reboot" == true ]]; then audit_add WARN "Automatic reboot" "Enabled"
+    elif [[ "$reboot" == false ]]; then audit_add OK "Automatic reboot" "Disabled"
+    else audit_add WARN "Automatic reboot" "Unknown"; fi
+    audit_add INFO "Reboot time" "$reboot_time (VPS local time)"
+    if [[ "$with_users" == true ]]; then audit_add WARN "Reboot with logged-in users" "Yes; active sessions may be interrupted"
+    elif [[ "$with_users" == false ]]; then audit_add INFO "Reboot with logged-in users" "No; active sessions are considered"
+    else audit_add INFO "Reboot with logged-in users" "$with_users"; fi
+    audit_add INFO "VPS time zone" "$timezone"
+    audit_add INFO "Update origins" "Existing distro and xPROMSx Allowed-Origins/Origins-Pattern are preserved"
+}
+
+apt_updates_show_status() {
+    audit_reset
+    audit_add_section "$(ui updates_section_apt)"
+    apt_updates_add_audit_rows
+    audit_print
 }
 
 apt_updates_enable_interactive() {
@@ -5711,8 +6043,8 @@ apt_updates_enable_interactive() {
         case "$rc" in
             2|12) error "$(ui updates_lock_busy)" ;;
             3|13) error "$(ui updates_lock_check_failed)" ;;
-            4) error "$(ui updates_timer_masked)" ;;
-            5|30) error "$(ui updates_timer_failed)" ;;
+            4|5) error "$(ui updates_timer_masked)" ;;
+            30) error "$(ui updates_timer_failed)" ;;
             31|32) error "$(ui updates_config_verify_failed)" ;;
             14|15|16) error "$(ui updates_package_install_failed)" ;;
             21) error "$(ui updates_config_unsafe)" ;;
@@ -5739,13 +6071,41 @@ apt_updates_disable_interactive() {
         case "$rc" in
             2) error "$(ui updates_lock_busy)" ;;
             3) error "$(ui updates_lock_check_failed)" ;;
-            11) error "$(ui updates_config_unsafe)" ;;
-            12) error "$(ui updates_config_unmanaged)" ;;
-            13) error "$(ui updates_enable_failed)" ;;
-            14) error "$(ui updates_config_verify_failed)" ;;
+            4) error "$(ui updates_timer_masked)" ;;
+            30) error "$(ui updates_timer_failed)" ;;
+            31) error "$(ui updates_config_verify_failed)" ;;
             *) error "$(ui updates_disable_failed) (code $rc)" ;;
         esac
         [[ -n "$APT_UPDATES_LAST_BACKUP" ]] && info "$(ui updates_backup_label): $APT_UPDATES_LAST_BACKUP"
+    fi
+    pause_menu
+}
+
+apt_updates_toggle_reboot_interactive() {
+    local current="" mode="" confirm="" rc=0
+    current=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot false 2>/dev/null || printf 'false')
+    if [[ "$current" == true ]]; then
+        mode=disable
+        warning "$(ui updates_reboot_disable_warning)"
+        read -r -p "$(ui updates_confirm_reboot_disable) " confirm || return
+        [[ "$confirm" == DISABLE-REBOOT ]] || { info "$(ui no_changes)"; pause_menu; return; }
+    else
+        mode=enable
+        warning "$(ui updates_reboot_enable_warning)"
+        read -r -p "$(ui updates_confirm_reboot_enable) " confirm || return
+        [[ "$confirm" == ENABLE-REBOOT ]] || { info "$(ui no_changes)"; pause_menu; return; }
+    fi
+    if apt_updates_set_reboot "$mode"; then
+        if [[ "$mode" == enable ]]; then success "$(ui updates_reboot_enable_success)"
+        else success "$(ui updates_reboot_disable_success)"; fi
+        [[ -n "$APT_UPDATES_LAST_BACKUP" ]] && info "$(ui updates_backup_label): $APT_UPDATES_LAST_BACKUP"
+    else
+        rc=$?
+        case "$rc" in
+            2) error "$(ui updates_lock_busy)" ;;
+            3) error "$(ui updates_lock_check_failed)" ;;
+            *) error "$(ui updates_enable_failed) (code $rc)" ;;
+        esac
     fi
     pause_menu
 }
@@ -5758,27 +6118,25 @@ apt_updates_dry_run_interactive() {
         if apt_updates_dry_run; then success "$(ui updates_dryrun_success)"
         else
             rc=$?
-            case "$rc" in
-                3) error "$(ui updates_lock_busy)" ;;
-                4) error "$(ui updates_lock_check_failed)" ;;
-                *) error "$(ui updates_dryrun_failed) (code $rc)" ;;
-            esac
+            case "$rc" in 3) error "$(ui updates_lock_busy)" ;; 4) error "$(ui updates_lock_check_failed)" ;; *) error "$(ui updates_dryrun_failed) (code $rc)" ;; esac
         fi
     fi
     pause_menu
 }
 
 apt_updates_menu() {
-    local choice=""
+    local choice="" reboot_state="false"
     while true; do
         show_header
         screen_title updates_title
-        printf '\n'
         apt_updates_show_status
+        reboot_state=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot false 2>/dev/null || printf 'false')
         printf '\n'
         menu_item 1 updates_menu_1
         menu_item 2 updates_menu_2
-        menu_item 3 updates_menu_3
+        if [[ "$reboot_state" == true ]]; then menu_item 3 updates_menu_reboot_disable
+        else menu_item 3 updates_menu_reboot_enable; fi
+        menu_item 4 updates_menu_4
         printf '\n'
         separator
         menu_item 0 back
@@ -5786,7 +6144,8 @@ apt_updates_menu() {
         case "$choice" in
             1) apt_updates_enable_interactive ;;
             2) apt_updates_disable_interactive ;;
-            3) apt_updates_dry_run_interactive ;;
+            3) apt_updates_toggle_reboot_interactive ;;
+            4) apt_updates_dry_run_interactive ;;
             0) return ;;
             *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
@@ -5794,38 +6153,7 @@ apt_updates_menu() {
 }
 
 audit_updates() {
-    local lists="unset" upgrades="unset" reboot="false" timer_state="unknown"
-    if command -v apt-get >/dev/null 2>&1; then
-        audit_add INFO "Package updates" "APT detected; audit does not refresh package lists"
-    else
-        audit_add INFO "Package updates" "APT not detected; skipped"
-    fi
-    if apt_updates_package_installed; then
-        audit_add OK "Automatic updates package" "unattended-upgrades installed"
-    else
-        audit_add WARN "Automatic updates package" "unattended-upgrades not installed"
-    fi
-    lists=$(apt_updates_read_config_value APT::Periodic::Update-Package-Lists unset 2>/dev/null || printf 'unset')
-    upgrades=$(apt_updates_read_config_value APT::Periodic::Unattended-Upgrade unset 2>/dev/null || printf 'unset')
-    if [[ "$lists" == 0 || "$upgrades" == 0 ]]; then
-        audit_add WARN "Automatic security updates" "APT periodic settings: lists=$lists unattended-upgrade=$upgrades"
-    elif [[ "$lists" == 1 && "$upgrades" == 1 ]]; then
-        audit_add OK "Automatic security updates" "Daily package-list refresh and unattended installation are enabled"
-    else
-        audit_add INFO "Automatic security updates" "APT periodic settings: lists=$lists unattended-upgrade=$upgrades"
-    fi
-    if command -v systemctl >/dev/null 2>&1; then
-        timer_state=$(apt_updates_timer_state apt-daily-upgrade.timer 2>/dev/null || printf unavailable)
-        audit_add INFO "APT upgrade timer" "$timer_state"
-    else
-        audit_add INFO "APT upgrade timer" "systemctl unavailable"
-    fi
-    reboot=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot false 2>/dev/null || printf unknown)
-    if [[ "$reboot" == true ]]; then
-        audit_add WARN "Automatic reboot" "Enabled in current APT configuration; script does not change it"
-    else
-        audit_add INFO "Automatic reboot" "Not enabled by this script (current value: $reboot)"
-    fi
+    apt_updates_add_audit_rows
 }
 
 audit_sysctl() {

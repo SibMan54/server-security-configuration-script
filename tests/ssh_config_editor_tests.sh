@@ -2554,7 +2554,7 @@ SSH_BACKUP_DIR="$SSH_USER_SAVED_BACKUP_DIR"
 unset SSH_USER_TEST_PASSWD SSH_USER_TEST_GROUPS SSH_USER_TEST_USER_GROUPS SSH_USER_TEST_HOME_ROOT
 unset SSH_USER_TEST_NEXT_UID SSH_USER_TEST_NEXT_GID SSH_USER_ADDUSER_FAIL SSH_USER_USERMOD_FAIL SSH_USER_USERDEL_FAIL SSH_USER_TEST_AUTHORIZED_KEYS SSH_USER_TEST_MODE SSH_USER_TEST_UID_MIN SSH_USER_TEST_SKIP_PROCESS_CHECK
 
-# Automatic APT security updates: isolated command stubs and private test paths.
+# Automatic APT security updates: xPROMSx-compatible policy and timer regression tests.
 apt_updates_test_root="$TEST_ROOT/apt-updates"
 apt_updates_test_bin="$apt_updates_test_root/bin"
 apt_updates_test_config="$apt_updates_test_root/etc/apt/apt.conf.d"
@@ -2563,11 +2563,21 @@ apt_updates_test_locks="$apt_updates_test_root/locks"
 apt_updates_test_state="$apt_updates_test_root/systemd-state"
 mkdir -p "$apt_updates_test_bin" "$apt_updates_test_config" "$apt_updates_test_backup" "$apt_updates_test_locks" "$apt_updates_test_state"
 chmod 0700 "$apt_updates_test_root" "$apt_updates_test_root/etc" "$apt_updates_test_root/etc/apt" "$apt_updates_test_config" "$apt_updates_test_root/var" "$apt_updates_test_root/var/backups" "$apt_updates_test_backup" "$apt_updates_test_locks" "$apt_updates_test_state"
-printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\nUnattended-Upgrade::Automatic-Reboot "false";\n' > "$apt_updates_test_config/20auto-upgrades.conf"
-printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\nUnattended-Upgrade::Automatic-Reboot "false";\nUnattended-Upgrade::Allowed-Origins { "Ubuntu:noble-security"; };\n' > "$apt_updates_test_config/50unattended-upgrades"
+
+# Lower-priority Ubuntu defaults, plus the real xPROMSx-managed APT policy.
+printf 'APT::Periodic::Enable "1";\nAPT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > "$apt_updates_test_config/20auto-upgrades.conf"
+printf 'APT::Periodic::Enable "1";\nAPT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\nUnattended-Upgrade::Automatic-Reboot "true";\nUnattended-Upgrade::Automatic-Reboot-WithUsers "true";\nUnattended-Upgrade::Automatic-Reboot-Time "04:38";\nUnattended-Upgrade::Origins-Pattern { "origin=Ubuntu,archive=\${distro_codename}-security"; };\n' > "$apt_updates_test_config/99zz-3x-ui-auto-nginx"
+xprom_policy_before=$(sha256sum "$apt_updates_test_config/99zz-3x-ui-auto-nginx")
+
 for lock_name in dpkg.lock-frontend dpkg.lock apt-lists.lock apt-archives.lock; do : > "$apt_updates_test_locks/$lock_name"; done
 touch "$apt_updates_test_root/package.installed"
-printf 'apt-daily.timer disabled inactive\napt-daily-upgrade.timer disabled inactive\n' > "$apt_updates_test_state/timers"
+cat > "$apt_updates_test_state/units" <<'APT_UNITS_STATE'
+apt-daily.timer disabled inactive
+apt-daily-upgrade.timer disabled inactive
+apt-daily.service static inactive
+apt-daily-upgrade.service static inactive
+unattended-upgrades.service static inactive
+APT_UNITS_STATE
 
 cat > "$apt_updates_test_bin/dpkg-query" <<'DPKG_QUERY_UPDATES_TEST'
 #!/usr/bin/env bash
@@ -2605,35 +2615,104 @@ cat > "$apt_updates_test_bin/fuser" <<'FUSER_UPDATES_TEST'
 exit 1
 FUSER_UPDATES_TEST
 
+cat > "$apt_updates_test_bin/timedatectl" <<'TIMEDATECTL_UPDATES_TEST'
+#!/usr/bin/env bash
+[[ "$*" == 'show -p Timezone --value' ]] || exit 2
+printf 'Europe/Amsterdam\n'
+TIMEDATECTL_UPDATES_TEST
+
 cat > "$apt_updates_test_bin/systemctl" <<'SYSTEMCTL_UPDATES_TEST'
 #!/usr/bin/env bash
-state_file="$APT_UPDATES_TEST_SYSTEMD_STATE/timers"
-[[ -f "$state_file" ]] || : > "$state_file"
+state_file="$APT_UPDATES_TEST_SYSTEMD_STATE/units"
+[[ -f "$state_file" ]] || exit 2
+known_unit() { awk -v unit="$1" '$1 == unit {found=1} END {exit !found}' "$state_file"; }
+get_field() { awk -v unit="$1" -v column="$2" '$1 == unit {print $column}' "$state_file"; }
+set_fields() {
+    unit="$1" new_enabled="$2" new_active="$3"
+    awk -v unit="$unit" -v enabled="$new_enabled" -v active="$new_active" '
+        $1 == unit {$2=enabled; $3=active}
+        {print $1, $2, $3}
+    ' "$state_file" > "$state_file.tmp" && mv -f "$state_file.tmp" "$state_file"
+}
 case "$1" in
     cat)
-        case "$2" in
-            apt-daily.timer|apt-daily-upgrade.timer) printf '[Timer]\n' ;;
-            *) exit 1 ;;
-        esac
+        known_unit "$2" || exit 1
+        printf '[Unit]\n'
         ;;
     is-enabled)
-        value=$(awk -v timer="$2" '$1 == timer {print $2}' "$state_file")
-        [[ -n "$value" ]] || value=disabled
+        known_unit "$2" || { printf 'not-found\n'; exit 1; }
+        value=$(get_field "$2" 2)
         printf '%s\n' "$value"
-        [[ "$value" == enabled || "$value" == enabled-runtime || "$value" == masked || "$value" == masked-runtime ]]
+        [[ "$value" != not-found ]]
         ;;
     is-active)
-        value=$(awk -v timer="$2" '$1 == timer {print $3}' "$state_file")
-        [[ -n "$value" ]] || value=inactive
+        known_unit "$2" || { printf 'unknown\n'; exit 1; }
+        value=$(get_field "$2" 3)
         printf '%s\n' "$value"
         [[ "$value" == active ]]
         ;;
-    enable)
-        [[ "$2" == --now ]] || exit 2
-        [[ "$APT_UPDATES_TEST_SYSTEMCTL_FAIL" != yes ]] || exit 1
-        printf 'apt-daily.timer enabled active\napt-daily-upgrade.timer enabled active\n' > "$state_file"
+    show)
+        unit="$2"
+        known_unit "$unit" || exit 1
+        if [[ " $* " == *" LoadState "* ]]; then
+            printf 'loaded\n'
+        else
+            if [[ "$unit" == apt-daily.timer ]]; then time='*-*-* 02:30:00'
+            elif [[ "$unit" == apt-daily-upgrade.timer ]]; then time='*-*-* 02:50:00'
+            else time=''; fi
+            printf 'TimersCalendar={ OnCalendar=%s; next_elapse=2026-12-30 02:30:00; }; RandomizedDelayUSec=0\nAccuracyUSec=1min\nPersistent=yes\n' "$time"
+        fi
         ;;
-    *) exit 2 ;;
+    unmask)
+        if [[ "$2" == --runtime ]]; then unit="$3"; else unit="$2"; fi
+        known_unit "$unit" || exit 1
+        value=$(get_field "$unit" 2)
+        case "$value" in
+            masked) [[ "$2" == --runtime ]] && exit 1 ;;
+            masked-runtime) [[ "$2" != --runtime ]] && exit 1 ;;
+            *) exit 0 ;;
+        esac
+        if [[ "$unit" == *.timer ]]; then enabled=disabled; else enabled=static; fi
+        set_fields "$unit" "$enabled" inactive
+        ;;
+    mask)
+        if [[ "$2" == --runtime ]]; then unit="$3"; mode=masked-runtime; else unit="$2"; mode=masked; fi
+        known_unit "$unit" || exit 1
+        set_fields "$unit" "$mode" inactive
+        ;;
+    enable)
+        if [[ "$2" == --now ]]; then
+            [[ "$APT_UPDATES_TEST_SYSTEMCTL_FAIL" != yes ]] || exit 1
+            set_fields apt-daily.timer enabled active
+            set_fields apt-daily-upgrade.timer enabled active
+        else
+            unit="$2"
+            known_unit "$unit" || exit 1
+            set_fields "$unit" enabled "$(get_field "$unit" 3)"
+        fi
+        ;;
+    disable)
+        if [[ "$2" == --now ]]; then
+            unit="$3"
+            [[ "$APT_UPDATES_TEST_SYSTEMCTL_FAIL_DISABLE" != yes ]] || exit 1
+            set_fields "$unit" disabled inactive
+        else
+            unit="$2"
+            known_unit "$unit" || exit 1
+            set_fields "$unit" disabled "$(get_field "$unit" 3)"
+        fi
+        ;;
+    start)
+        known_unit "$2" || exit 1
+        set_fields "$2" "$(get_field "$2" 2)" active
+        ;;
+    stop)
+        known_unit "$2" || exit 1
+        set_fields "$2" "$(get_field "$2" 2)" inactive
+        ;;
+    *)
+        exit 2
+        ;;
 esac
 SYSTEMCTL_UPDATES_TEST
 
@@ -2658,63 +2737,87 @@ APT_UPDATES_TEST_DRYRUN_LOG="$apt_updates_test_root/dry-run.log"
 APT_UPDATES_TEST_LOCK_BUSY=no
 APT_UPDATES_TEST_APTGET_FAIL=no
 APT_UPDATES_TEST_SYSTEMCTL_FAIL=no
+APT_UPDATES_TEST_SYSTEMCTL_FAIL_DISABLE=no
 APT_UPDATES_TEST_DRYRUN_FAIL=no
 export APT_UPDATES_TEST_CONFIG_DIR APT_UPDATES_TEST_PACKAGE_FILE APT_UPDATES_TEST_SYSTEMD_STATE
 export APT_UPDATES_TEST_APTGET_LOG APT_UPDATES_TEST_DRYRUN_LOG APT_UPDATES_TEST_LOCK_BUSY
-export APT_UPDATES_TEST_APTGET_FAIL APT_UPDATES_TEST_SYSTEMCTL_FAIL APT_UPDATES_TEST_DRYRUN_FAIL
+export APT_UPDATES_TEST_APTGET_FAIL APT_UPDATES_TEST_SYSTEMCTL_FAIL APT_UPDATES_TEST_SYSTEMCTL_FAIL_DISABLE APT_UPDATES_TEST_DRYRUN_FAIL
 
 assert_true "APT update package detection recognizes installed package" apt_updates_package_installed
-assert_true "APT update config reader sees daily list refresh" test "$(apt_updates_read_config_value APT::Periodic::Update-Package-Lists unset)" = 1
-assert_true "APT update config reader sees daily unattended-upgrade" test "$(apt_updates_read_config_value APT::Periodic::Unattended-Upgrade unset)" = 1
-assert_true "APT update config reader sees automatic reboot disabled" test "$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot unknown)" = false
+assert_true "APT update config reader reads xPROMSx periodic enable" test "$(apt_updates_read_config_value APT::Periodic::Enable unset)" = 1
+assert_true "APT update config reader reads xPROMSx daily list setting" test "$(apt_updates_read_config_value APT::Periodic::Update-Package-Lists unset)" = 1
+assert_true "APT update config reader reads xPROMSx unattended upgrade setting" test "$(apt_updates_read_config_value APT::Periodic::Unattended-Upgrade unset)" = 1
+assert_true "APT update config reader reads xPROMSx automatic reboot" test "$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot unset)" = true
+assert_true "APT update config reader reads xPROMSx reboot time" test "$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-Time unset)" = 04:38
 assert_true "APT update lock preflight accepts unused lock files" apt_updates_locks_clear
 APT_UPDATES_TEST_LOCK_BUSY=yes
 assert_status 1 "APT update lock preflight blocks a busy package manager" apt_updates_locks_clear
 assert_status 2 "APT update disable is blocked while package manager is busy" apt_updates_disable
 APT_UPDATES_TEST_LOCK_BUSY=no
 
-assert_status 0 "APT update enable writes managed policy and enables timers" apt_updates_enable
+# Enabling updates must override the later xPROMSx APT policy without changing it.
+assert_status 0 "APT update enable writes later-priority policy and activates timers" apt_updates_enable
+assert_true "APT policy uses a drop-in after xPROMSx 99zz configuration" test "$APT_UPDATES_MANAGED_FILENAME" = 99zzz-server-security-script-auto-upgrades.conf
 assert_true "APT update policy has its ownership marker" grep -Fqx "$APT_UPDATES_MANAGED_MARKER" "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
+assert_true "APT update enable sets APT::Periodic::Enable to daily" grep -Fqx 'APT::Periodic::Enable "1";' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
 assert_true "APT update enable sets package lists to daily" grep -Fqx 'APT::Periodic::Update-Package-Lists "1";' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
 assert_true "APT update enable sets unattended installation daily" grep -Fqx 'APT::Periodic::Unattended-Upgrade "1";' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
-assert_false "APT update enable does not configure automatic reboot" grep -Eq 'Automatic-Reboot[[:space:]]+"true"' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
-assert_true "APT update enable verifies both timers active" grep -Fq 'apt-daily-upgrade.timer enabled active' "$apt_updates_test_state/timers"
-assert_true "APT update enable confirms effective configuration" apt_updates_config_value_is 1
+assert_true "APT update enable preserves xPROMSx auto-reboot policy" test "$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot unset)" = true
+assert_true "APT update enable preserves xPROMSx reboot time" test "$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-Time unset)" = 04:38
+assert_true "APT update enable leaves xPROMSx policy file byte-identical" test "$(sha256sum "$apt_updates_test_config/99zz-3x-ui-auto-nginx")" = "$xprom_policy_before"
+assert_true "APT update enable verifies both timers active" grep -Fq 'apt-daily-upgrade.timer enabled active' "$apt_updates_test_state/units"
+assert_true "APT update enable retains the xPROMSx update schedule" grep -Fq '02:50:00' <(apt_updates_timer_details apt-daily-upgrade.timer)
+assert_true "APT update enable confirms effective periodic configuration" apt_updates_periodic_config_is 1
 
+# Reboot is independent: toggle it without changing package-update policy or schedule.
+assert_status 0 "APT reboot toggle can be disabled independently" apt_updates_set_reboot disable
+assert_true "APT reboot disable changes only the effective reboot switch" test "$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot unset)" = false
+assert_true "APT reboot disable preserves WithUsers policy" test "$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-WithUsers unset)" = true
+assert_true "APT reboot disable preserves reboot time" test "$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-Time unset)" = 04:38
+assert_true "APT reboot disable leaves periodic updates enabled" apt_updates_periodic_config_is 1
+assert_status 0 "APT reboot toggle can be re-enabled independently" apt_updates_set_reboot enable
+assert_true "APT reboot enable uses xPROMSx WithUsers behavior" test "$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-WithUsers unset)" = true
+assert_true "APT reboot enable retains 04:38 schedule" test "$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot-Time unset)" = 04:38
+assert_true "APT reboot enable leaves periodic updates enabled" apt_updates_periodic_config_is 1
+
+# Dry-run must not invoke apt-get or change packages.
 assert_true "APT update dry-run executes only the dry-run command" apt_updates_dry_run
 assert_true "APT update dry-run does not call apt-get" test ! -s "$APT_UPDATES_TEST_APTGET_LOG"
 assert_true "APT update dry-run command is logged" grep -Fq -- '--dry-run -v' "$APT_UPDATES_TEST_DRYRUN_LOG"
 
-assert_status 0 "APT update disable writes disabled periodic policy" apt_updates_disable
+# Disabling must stop both APT timers but keep the separate reboot preference.
+assert_status 0 "APT update disable writes disabled policy and stops timers" apt_updates_disable
+assert_true "APT update disable sets APT periodic enable to zero" grep -Fqx 'APT::Periodic::Enable "0";' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
 assert_true "APT update disable sets package-list refresh to zero" grep -Fqx 'APT::Periodic::Update-Package-Lists "0";' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
 assert_true "APT update disable sets unattended installation to zero" grep -Fqx 'APT::Periodic::Unattended-Upgrade "0";' "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
+assert_true "APT update disable leaves timers disabled/inactive" grep -Fq 'apt-daily.timer disabled inactive' "$apt_updates_test_state/units"
+assert_true "APT update disable preserves independent reboot preference" test "$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot unset)" = true
 assert_true "APT update disable retains a backup of the previous managed policy" test -f "$APT_UPDATES_LAST_BACKUP"
 assert_true "APT update backup is mode 600" test "$(stat -c '%a' "$APT_UPDATES_LAST_BACKUP")" = 600
 assert_true "APT update backup directory is mode 700" test "$(stat -c '%a' "$apt_updates_test_backup")" = 700
-assert_true "APT update disable confirms effective configuration" apt_updates_config_value_is 0
+assert_true "APT update disable confirms effective configuration" apt_updates_periodic_config_is 0
+assert_true "APT update disable does not modify xPROMSx policy file" test "$(sha256sum "$apt_updates_test_config/99zz-3x-ui-auto-nginx")" = "$xprom_policy_before"
 
-# Do not overwrite an existing file without this module's marker.
+# A masked xPROMSx-style unit is unmasked on enable and masked again on rollback.
+printf 'apt-daily.timer masked inactive\napt-daily-upgrade.timer masked-runtime inactive\napt-daily.service masked inactive\napt-daily-upgrade.service masked-runtime inactive\nunattended-upgrades.service static inactive\n' > "$apt_updates_test_state/units"
+APT_UPDATES_TEST_SYSTEMCTL_FAIL=yes
+assert_status 30 "APT timer activation failure triggers a verified rollback" apt_updates_enable
+assert_true "APT timer activation rollback restores the persistent timer mask" grep -Fq 'apt-daily.timer masked inactive' "$apt_updates_test_state/units"
+assert_true "APT timer activation rollback restores the runtime timer mask" grep -Fq 'apt-daily-upgrade.timer masked-runtime inactive' "$apt_updates_test_state/units"
+assert_true "APT timer activation rollback restores masked worker units" grep -Fq 'apt-daily.service masked inactive' "$apt_updates_test_state/units"
+assert_true "APT timer activation rollback restores previous disabled periodic policy" apt_updates_periodic_config_is 0
+APT_UPDATES_TEST_SYSTEMCTL_FAIL=no
+
+# Unmanaged target collisions must never be overwritten.
 unmanaged_dir="$apt_updates_test_root/unmanaged/apt.conf.d"
 mkdir -p "$unmanaged_dir"
 chmod 0700 "$apt_updates_test_root/unmanaged" "$unmanaged_dir"
-printf 'APT::Periodic::Unattended-Upgrade "1";\n' > "$unmanaged_dir/$APT_UPDATES_MANAGED_FILENAME"
+printf 'APT::Periodic::Enable "1";\n' > "$unmanaged_dir/$APT_UPDATES_MANAGED_FILENAME"
 APT_UPDATES_TEST_CONFIG_DIR="$unmanaged_dir"
 unmanaged_before=$(sha256sum "$unmanaged_dir/$APT_UPDATES_MANAGED_FILENAME")
-assert_status 2 "APT update writer refuses an unmarked collision" apt_updates_write_policy 0
+assert_status 2 "APT update writer refuses an unmarked collision" apt_updates_write_policy disable keep
 assert_true "unmanaged APT file remains byte-identical" test "$(sha256sum "$unmanaged_dir/$APT_UPDATES_MANAGED_FILENAME")" = "$unmanaged_before"
 APT_UPDATES_TEST_CONFIG_DIR="$apt_updates_test_config"
-
-# A masked timer must never be unmasked or overwritten by this module.
-printf 'apt-daily.timer masked inactive\napt-daily-upgrade.timer enabled active\n' > "$apt_updates_test_state/timers"
-assert_status 2 "APT update timer preflight refuses a masked timer" apt_updates_check_timers_available
-printf 'apt-daily.timer enabled active\napt-daily-upgrade.timer enabled active\n' > "$apt_updates_test_state/timers"
-
-# A failed timer activation restores the prior policy.
-printf '%s\n' "$APT_UPDATES_MANAGED_MARKER" 'APT::Periodic::Update-Package-Lists "0";' 'APT::Periodic::Unattended-Upgrade "0";' > "$apt_updates_test_config/$APT_UPDATES_MANAGED_FILENAME"
-APT_UPDATES_TEST_SYSTEMCTL_FAIL=yes
-assert_status 30 "APT update timer activation failure is reported" apt_updates_enable
-assert_true "APT update timer failure restores the old disabled policy" apt_updates_config_value_is 0
-APT_UPDATES_TEST_SYSTEMCTL_FAIL=no
 
 # Missing package is installed only through apt-get update/install, never upgrade.
 rm -f -- "$APT_UPDATES_TEST_PACKAGE_FILE"
@@ -2725,14 +2828,17 @@ assert_contains "APT update installer installs only unattended-upgrades" "instal
 assert_not_contains "APT update installer never runs dist-upgrade" "dist-upgrade" "$APT_UPDATES_TEST_APTGET_LOG"
 assert_not_contains "APT update installer never runs full-upgrade" "full-upgrade" "$APT_UPDATES_TEST_APTGET_LOG"
 
-assert_contains "APT base unattended-upgrades configuration remains unchanged" 'Unattended-Upgrade::Allowed-Origins' "$apt_updates_test_config/50unattended-upgrades"
-assert_contains "APT base automatic-reboot policy remains unchanged" 'Unattended-Upgrade::Automatic-Reboot "false";' "$apt_updates_test_config/50unattended-upgrades"
+assert_contains "xPROMSx APT origin pattern remains untouched" 'Unattended-Upgrade::Origins-Pattern' "$apt_updates_test_config/99zz-3x-ui-auto-nginx"
+assert_contains "xPROMSx automatic-reboot-with-users policy remains untouched" 'Automatic-Reboot-WithUsers "true";' "$apt_updates_test_config/99zz-3x-ui-auto-nginx"
+assert_true "APT schedule summary reads the actual xPROMSx list timer" grep -Fq '02:30:00' <(apt_updates_timer_details apt-daily.timer)
+assert_true "APT schedule summary reads the actual xPROMSx upgrade timer" grep -Fq '02:50:00' <(apt_updates_timer_details apt-daily-upgrade.timer)
+assert_true "APT time-zone summary reads VPS timezone" test "$(apt_updates_timezone)" = Europe/Amsterdam
 
 PATH="$APT_UPDATES_SAVED_PATH"
 APT_UPDATES_TEST_MODE=no
 unset APT_UPDATES_TEST_CONFIG_DIR APT_UPDATES_TEST_BACKUP_DIR APT_UPDATES_TEST_LOCK_DIR
 unset APT_UPDATES_TEST_PACKAGE_FILE APT_UPDATES_TEST_SYSTEMD_STATE APT_UPDATES_TEST_APTGET_LOG APT_UPDATES_TEST_DRYRUN_LOG
-unset APT_UPDATES_TEST_LOCK_BUSY APT_UPDATES_TEST_APTGET_FAIL APT_UPDATES_TEST_SYSTEMCTL_FAIL APT_UPDATES_TEST_DRYRUN_FAIL
+unset APT_UPDATES_TEST_LOCK_BUSY APT_UPDATES_TEST_APTGET_FAIL APT_UPDATES_TEST_SYSTEMCTL_FAIL APT_UPDATES_TEST_SYSTEMCTL_FAIL_DISABLE APT_UPDATES_TEST_DRYRUN_FAIL
 unset APT_UPDATES_SAVED_PATH
 
 # Interactive Firewall module: port validation, UFW rules, and SSH safety.
@@ -3027,6 +3133,12 @@ assert_true "main menu fourth option opens automatic security updates" grep -Fq 
 assert_true "main menu contains automatic update item 4" grep -Fq 'menu_item 4 main_4' "$SCRIPT"
 assert_true "automatic update module uses a marker-owned drop-in" grep -Fq 'APT_UPDATES_MANAGED_FILENAME="99server-security-script-auto-upgrades.conf"' "$SCRIPT"
 assert_false "automatic update module never enables automatic reboot" grep -Eq 'Automatic-Reboot[[:space:]]+"true"' "$SCRIPT"
+assert_true "automatic update module uses a later-priority managed drop-in" grep -Fq 'APT_UPDATES_MANAGED_FILENAME="99zzz-server-security-script-auto-upgrades.conf"' "$SCRIPT"
+assert_true "automatic updates menu has an independent reboot toggle" grep -Fq '3) apt_updates_toggle_reboot_interactive ;;' "$SCRIPT"
+assert_true "automatic updates menu moves dry-run to item 4" grep -Fq '4) apt_updates_dry_run_interactive ;;' "$SCRIPT"
+assert_true "automatic updates status uses the shared audit renderer" grep -Fq 'apt_updates_add_audit_rows' "$SCRIPT"
+assert_true "automatic updates module does not overwrite xPROMSx files" grep -Fq 'xPROMSx 99zz-3x-ui-auto-nginx' "$SCRIPT"
+assert_true "automatic reboot enablement is applied through a separate explicit mode" grep -Fq 'apt_updates_write_policy keep "$mode"' "$SCRIPT"
 assert_true "main menu third option opens Firewall" grep -Fq '3) firewall_settings_menu ;;' "$SCRIPT"
 assert_false "main menu no longer offers runtime language switching" grep -Fq '3) select_language ;;' "$SCRIPT"
 
