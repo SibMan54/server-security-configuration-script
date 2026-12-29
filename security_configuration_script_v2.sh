@@ -3680,7 +3680,7 @@ ssh_user_file_has_fingerprint() {
 ssh_user_backup_authorized_keys() {
     local username="$1" source_file="$2" backup_dir="" backup_file="" backup_gid=""
     ssh_config_prepare_backup_dir "$SSH_BACKUP_DIR" || return 1
-    backup_gid=$(id -g) || return 1
+    backup_gid=$(stat -c '%g' -- "$backup_dir" 2>/dev/null) || return 1
     backup_dir="$SSH_BACKUP_DIR/authorized-keys"
     [[ ! -L "$backup_dir" ]] || return 1
     if [[ ! -e "$backup_dir" ]]; then
