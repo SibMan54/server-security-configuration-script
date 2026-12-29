@@ -3850,19 +3850,22 @@ ssh_user_add_sudo() {
 }
 
 ssh_user_delete_lookup_account() {
-    local username="$1" record="" found_user="" gecos="" uid_min=""
+    local username="$1" record="" found_user="" uid_min=""
     local uid="" gid="" home="" shell=""
 
     ssh_user_name_valid "$username" || return 1
     record=$(getent passwd "$username" 2>/dev/null) || return 2
     [[ -n "$record" ]] || return 2
 
-    IFS=: read -r found_user _ uid gid gecos home shell <<< "$record"
+    IFS=: read -r found_user _ uid gid _ home shell <<< "$record"
     [[ "$found_user" == "$username" ]] || return 2
     [[ "$uid" =~ ^[0-9]+$ && "$gid" =~ ^[0-9]+$ ]] || return 2
     (( uid != 0 )) || return 3
 
-    uid_min="${SSH_USER_TEST_UID_MIN:-}"
+    uid_min=""
+    if [[ "${SSH_USER_TEST_MODE:-no}" == yes ]]; then
+        uid_min="${SSH_USER_TEST_UID_MIN:-}"
+    fi
     if [[ -z "$uid_min" ]]; then
         uid_min=$(awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ {print $2; exit}' /etc/login.defs 2>/dev/null)
     fi
@@ -3874,7 +3877,6 @@ ssh_user_delete_lookup_account() {
     SSH_USER_DELETE_GID="$gid"
     SSH_USER_DELETE_HOME="$home"
     SSH_USER_DELETE_SHELL="$shell"
-    SSH_USER_DELETE_GECOS="$gecos"
     return 0
 }
 
@@ -3891,8 +3893,10 @@ ssh_user_delete_is_protected_account() {
 # cannot be completed. Tests can bypass the host process table explicitly.
 ssh_user_delete_process_check() {
     local uid="$1" rc=0
-    [[ "${SSH_USER_TEST_HAS_PROCESSES:-no}" == yes ]] && return 0
-    [[ "${SSH_USER_TEST_SKIP_PROCESS_CHECK:-no}" == yes ]] && return 1
+    if [[ "${SSH_USER_TEST_MODE:-no}" == yes ]]; then
+        [[ "${SSH_USER_TEST_HAS_PROCESSES:-no}" == yes ]] && return 0
+        [[ "${SSH_USER_TEST_SKIP_PROCESS_CHECK:-no}" == yes ]] && return 1
+    fi
     command -v pgrep >/dev/null 2>&1 || return 2
     if pgrep -u "$uid" . >/dev/null 2>&1; then
         return 0
@@ -3904,8 +3908,11 @@ ssh_user_delete_process_check() {
 }
 
 ssh_user_delete_home_is_safe() {
-    local username="$1" uid="$2" home="$3" home_root="${SSH_USER_TEST_HOME_ROOT:-/home}"
+    local username="$1" uid="$2" home="$3" home_root="/home"
     local resolved="" owner=""
+    if [[ "${SSH_USER_TEST_MODE:-no}" == yes ]]; then
+        home_root="${SSH_USER_TEST_HOME_ROOT:-$home_root}"
+    fi
     [[ -n "$home" && "$home" == "$home_root/$username" ]] || return 1
     [[ -d "$home_root" && ! -L "$home_root" ]] || return 1
     [[ ! -L "$home" ]] || return 1
@@ -3963,8 +3970,11 @@ ssh_user_delete_interactive() {
     local username="" choice="" mode="" confirmation="" expected="" rc=0
     read -r -p "$(ui ssh_user_name_prompt): " username || return
 
-    ssh_user_delete_lookup_account "$username"
-    rc=$?
+    if ssh_user_delete_lookup_account "$username"; then
+        rc=0
+    else
+        rc=$?
+    fi
     if (( rc != 0 )); then
         case "$rc" in
             1) error "$(ui ssh_user_invalid)" ;;
