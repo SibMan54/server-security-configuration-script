@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.20
+# Version: 2.0.0-dev.21
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.20"
+SCRIPT_VERSION="2.0.0-dev.21"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -127,7 +127,25 @@ ui() {
         ru:firewall_audit_saved_rule) printf 'Сохранённое правило UFW' ;;
         ru:firewall_audit_no_rules) printf 'Правила не обнаружены' ;;
         ru:firewall_ufw_inactive_details) printf 'Неактивен: правила сохранены, но не применяются' ;;
-        ru:firewall_audit_ss_missing) printf 'Команда ss недоступна' ;;
+        ru:firewall_section_network) printf 'СЕТЕВАЯ ИНФОРМАЦИЯ' ;;
+        ru:firewall_section_listeners) printf 'СЛУШАЮЩИЕ СОКЕТЫ' ;;
+        ru:firewall_section_ufw) printf 'ПРАВИЛА МЕЖСЕТЕВОГО ЭКРАНА UFW' ;;
+        ru:firewall_section_ping) printf 'ОТВЕТЫ НА PING' ;;
+        ru:firewall_enable_ufw) printf 'Включить Firewall (UFW)' ;;
+        ru:firewall_disable_ufw) printf 'Отключить Firewall (UFW)' ;;
+        ru:firewall_ufw_enable_warning) printf 'Перед включением будут проверены активные SSH-порты; при необходимости для них добавятся глобальные TCP-разрешения.' ;;
+        ru:firewall_ufw_disable_warning) printf 'Отключение UFW прекратит фильтрацию входящего трафика. Службы на внешних интерфейсах могут стать доступны из сети.' ;;
+        ru:firewall_ufw_ssh_ports) printf 'Проверенные SSH-порты' ;;
+        ru:firewall_ufw_confirm_enable) printf 'Для включения Firewall введите ENABLE:' ;;
+        ru:firewall_ufw_confirm_disable) printf 'Для отключения Firewall введите DISABLE:' ;;
+        ru:firewall_ufw_enable_success) printf 'UFW включён, состояние проверено.' ;;
+        ru:firewall_ufw_disable_success) printf 'UFW отключён, состояние проверено.' ;;
+        ru:firewall_ufw_ssh_added) printf 'Добавлены TCP-разрешения для SSH-портов' ;;
+        ru:firewall_ufw_ssh_detection_failed) printf 'Не удалось надёжно определить работающий SSH-порт. UFW не включён.' ;;
+        ru:firewall_ufw_ssh_rule_failed) printf 'Не удалось сохранить разрешение для SSH-порта. UFW не включён.' ;;
+        ru:firewall_ufw_enable_failed) printf 'Не удалось включить UFW или подтвердить его активное состояние.' ;;
+        ru:firewall_ufw_disable_failed) printf 'Не удалось отключить UFW или подтвердить его неактивное состояние.' ;;
+        ru:firewall_audit_ss_missing) printf 'Команда ss недоступна' ;;        ru:firewall_audit_ss_missing) printf 'Команда ss недоступна' ;;
         en:firewall_network_info) printf 'NETWORK PARAMETERS' ;;
         en:firewall_hostname) printf 'Hostname' ;;
         en:firewall_addresses) printf 'Active interfaces and IP addresses' ;;
@@ -175,7 +193,25 @@ ui() {
         en:firewall_audit_saved_rule) printf 'Saved UFW rule' ;;
         en:firewall_audit_no_rules) printf 'No rules found' ;;
         en:firewall_ufw_inactive_details) printf 'Inactive: saved rules are not in effect' ;;
-        en:firewall_audit_ss_missing) printf 'ss command is unavailable' ;;
+        en:firewall_section_network) printf 'NETWORK INFORMATION' ;;
+        en:firewall_section_listeners) printf 'LISTENING SOCKETS' ;;
+        en:firewall_section_ufw) printf 'UFW FIREWALL RULES' ;;
+        en:firewall_section_ping) printf 'PING REPLIES' ;;
+        en:firewall_enable_ufw) printf 'Enable Firewall (UFW)' ;;
+        en:firewall_disable_ufw) printf 'Disable Firewall (UFW)' ;;
+        en:firewall_ufw_enable_warning) printf 'Active SSH ports will be checked; missing global TCP allow rules will be added before enabling UFW.' ;;
+        en:firewall_ufw_disable_warning) printf 'Disabling UFW stops inbound traffic filtering. Services bound to external interfaces may become reachable.' ;;
+        en:firewall_ufw_ssh_ports) printf 'Verified SSH ports' ;;
+        en:firewall_ufw_confirm_enable) printf 'Type ENABLE to enable the Firewall:' ;;
+        en:firewall_ufw_confirm_disable) printf 'Type DISABLE to disable the Firewall:' ;;
+        en:firewall_ufw_enable_success) printf 'UFW is enabled and its state was verified.' ;;
+        en:firewall_ufw_disable_success) printf 'UFW is disabled and its state was verified.' ;;
+        en:firewall_ufw_ssh_added) printf 'Added SSH TCP allow rules for ports' ;;
+        en:firewall_ufw_ssh_detection_failed) printf 'The active SSH port could not be verified. UFW was not enabled.' ;;
+        en:firewall_ufw_ssh_rule_failed) printf 'An SSH port allow rule could not be saved. UFW was not enabled.' ;;
+        en:firewall_ufw_enable_failed) printf 'UFW could not be enabled or its active state could not be verified.' ;;
+        en:firewall_ufw_disable_failed) printf 'UFW could not be disabled or its inactive state could not be verified.' ;;
+        en:firewall_audit_ss_missing) printf 'ss command is unavailable' ;;        en:firewall_audit_ss_missing) printf 'ss command is unavailable' ;;
         ru:system_audit_title) printf 'ОБЩИЙ АУДИТ БЕЗОПАСНОСТИ' ;;
         ru:ssh_menu_title) printf 'SSH И УПРАВЛЕНИЕ ДОСТУПОМ' ;;
         ru:ssh_1) printf 'Обзор безопасности SSH' ;;
@@ -716,6 +752,9 @@ audit_add() {
     esac
     AUDIT_ROWS+=("$level|$label|$details")
 }
+audit_add_section() {
+    AUDIT_ROWS+=("SECTION|$1|")
+}
 status_ok()   { audit_add OK "$1" "$2"; }
 status_warn()  { audit_add WARN "$1" "$2"; }
 status_fail()  { audit_add FAIL "$1" "$2"; }
@@ -919,6 +958,10 @@ audit_print() {
 
     for row in "${AUDIT_ROWS[@]}"; do
         IFS='|' read -r level label details <<< "$row"
+        if [[ "$level" == SECTION ]]; then
+            printf '\n%b  %s%b\n' "$CYAN" "$label" "$NC"
+            continue
+        fi
         label=$(audit_localize_text "$label")
         details=$(audit_localize_text "$details")
         audit_print_row "$level" "$label" "$details" "$terminal_width"
@@ -3623,6 +3666,117 @@ firewall_is_ssh_port() {
     grep -Fxq -- "$port" <<< "$ports"
 }
 
+firewall_collect_ssh_ports() {
+    local effective="" socket_listen="" configured_ports="" connection="" connection_port=""
+    local live_ports="" port="" result=""
+
+    command -v sshd >/dev/null 2>&1 || return 1
+    effective=$(sshd -T 2>/dev/null) || return 1
+
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet ssh.socket 2>/dev/null; then
+        socket_listen=$(systemctl show -p Listen --value ssh.socket 2>/dev/null) || return 2
+        [[ -n "$socket_listen" ]] || return 2
+        configured_ports=$(firewall_parse_ssh_ports "$effective" "$socket_listen") || return 2
+    else
+        configured_ports=$(firewall_parse_ssh_ports "$effective" "") || return 2
+    fi
+
+    connection=$(printenv SSH_CONNECTION 2>/dev/null || true)
+    if [[ -n "$connection" ]]; then
+        connection_port=$(awk 'NF == 4 { print $4 }' <<< "$connection")
+        [[ -n "$connection_port" ]] || return 2
+        firewall_valid_port "$connection_port" || return 2
+    fi
+
+    command -v ss >/dev/null 2>&1 || return 3
+    live_ports=$(ss -H -ltn 2>/dev/null | awk '
+        NF >= 4 {
+            endpoint=$4
+            sub(/^.*:/, "", endpoint)
+            if (endpoint ~ /^[0-9]+$/) print endpoint
+        }
+    ' | sort -nu) || return 3
+
+    while IFS= read -r port; do
+        [[ -n "$port" ]] || continue
+        if grep -Fxq -- "$port" <<< "$live_ports"; then
+            result="${result:+$result
+}$port"
+        fi
+    done <<< "$configured_ports"
+
+    # An established SSH session is also evidence of the server-side port.
+    if [[ -n "$connection_port" ]] && ! grep -Fxq -- "$connection_port" <<< "$result"; then
+        result="${result:+$result
+}$connection_port"
+    fi
+
+    [[ -n "$result" ]] || return 3
+    printf '%s\n' "$result" | sort -nu
+}
+
+firewall_ufw_enable() {
+    local status_output="" status="" ports="" port="" present_rc=0
+    FIREWALL_UFW_CHANGED=no
+    FIREWALL_UFW_SSH_PORTS=""
+    FIREWALL_UFW_SSH_RULES_ADDED=""
+
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 1
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 1
+    status=$(printf '%s\n' "$status_output" | head -n1)
+    if [[ "$status" == "Status: active" ]]; then
+        FIREWALL_UFW_STATE=active
+        return 0
+    fi
+    [[ "$status" == "Status: inactive" ]] || return 1
+
+    ports=$(firewall_collect_ssh_ports) || return 2
+    FIREWALL_UFW_SSH_PORTS="$ports"
+
+    while IFS= read -r port; do
+        [[ -n "$port" ]] || continue
+        if firewall_ufw_rule_present "$port" tcp "$status_output"; then
+            continue
+        else
+            present_rc=$?
+            (( present_rc == 1 )) || return 3
+        fi
+        firewall_ufw_add_port "$port" tcp || return 3
+        FIREWALL_UFW_SSH_RULES_ADDED="${FIREWALL_UFW_SSH_RULES_ADDED:+$FIREWALL_UFW_SSH_RULES_ADDED }$port"
+    done <<< "$ports"
+
+    "$UFW_BIN" --force enable || return 4
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 5
+    status=$(printf '%s\n' "$status_output" | head -n1)
+    [[ "$status" == "Status: active" ]] || return 5
+
+    FIREWALL_UFW_CHANGED=yes
+    FIREWALL_UFW_STATE=active
+    return 0
+}
+
+firewall_ufw_disable() {
+    local status_output="" status=""
+    FIREWALL_UFW_CHANGED=no
+    command -v "$UFW_BIN" >/dev/null 2>&1 || return 1
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 1
+    status=$(printf '%s\n' "$status_output" | head -n1)
+    if [[ "$status" == "Status: inactive" ]]; then
+        FIREWALL_UFW_STATE=inactive
+        return 0
+    fi
+    [[ "$status" == "Status: active" ]] || return 1
+
+    "$UFW_BIN" disable || return 2
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || return 3
+    status=$(printf '%s\n' "$status_output" | head -n1)
+    [[ "$status" == "Status: inactive" ]] || return 3
+
+    FIREWALL_UFW_CHANGED=yes
+    FIREWALL_UFW_STATE=inactive
+    return 0
+}
+
 firewall_ufw_delete_port() {
     local port="$1" protocol="$2" status="" present_rc=0 ssh_rc=0
     FIREWALL_RULE_REMOVED=no
@@ -3779,6 +3933,7 @@ firewall_listener_scope() {
 }
 
 firewall_audit_listeners() {
+    audit_add_section "$(ui firewall_section_listeners)"
     local protocol="" address="" process="" port="" scope="" details="" label=""
     local listener_count=0
 
@@ -3831,6 +3986,7 @@ firewall_audit_listeners() {
 }
 
 firewall_audit_network() {
+    audit_add_section "$(ui firewall_section_network)"
     local host="" address_rows="" device="" ipv4="" ipv6="" details=""
     local route4_raw="" route6_raw="" route4="" route6="" dns_raw="" dns=""
 
@@ -3947,6 +4103,8 @@ firewall_audit_network() {
 }
 
 firewall_audit_ufw() {
+    audit_add_section "$(ui firewall_section_ufw)"
+    FIREWALL_UFW_STATE=unknown
     local status_output="" status="" added_output="" line="" number="" rule_count=0
 
     if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
@@ -3962,6 +4120,7 @@ firewall_audit_ufw() {
     status=$(printf '%s\n' "$status_output" | head -n1)
 
     if [[ "$status" == "Status: active" ]]; then
+        FIREWALL_UFW_STATE=active
         audit_add OK "$(ui firewall_ufw_status)" "$(ui firewall_ufw_active)"
         while IFS= read -r line; do
             if [[ "$line" =~ ^[[:space:]]*\[[[:space:]]*([0-9]+)\] ]]; then
@@ -3975,6 +4134,7 @@ firewall_audit_ufw() {
             audit_add INFO "$(ui firewall_ufw_status)" "$(ui firewall_audit_no_rules)"
         fi
     elif [[ "$status" == "Status: inactive" ]]; then
+        FIREWALL_UFW_STATE=inactive
         audit_add WARN "$(ui firewall_ufw_status)" "$(ui firewall_ufw_inactive_details)"
         added_output=$("$UFW_BIN" show added 2>/dev/null) || {
             audit_add WARN "$(ui firewall_audit_saved_rule)" "$(ui firewall_port_operation_failed)"
@@ -3994,6 +4154,7 @@ firewall_audit_ufw() {
 }
 
 firewall_audit_ping() {
+    audit_add_section "$(ui firewall_section_ping)"
     local state="" level=INFO details=""
     if state=$(ufw_icmp_rule_state "$UFW_BEFORE_RULES"); then
         if [[ "$state" == enabled ]]; then
@@ -4292,6 +4453,75 @@ firewall_toggle_ping_interactive() {
     fi
 }
 
+firewall_toggle_ufw_interactive() {
+    local status_output="" status="" ports="" confirm="" rc=0
+
+    if ! command -v "$UFW_BIN" >/dev/null 2>&1; then
+        warning "$(ui firewall_not_installed)"
+        pause_menu
+        return
+    fi
+    status_output=$("$UFW_BIN" status numbered 2>/dev/null) || {
+        error "$(ui firewall_port_operation_failed)"
+        pause_menu
+        return
+    }
+    status=$(printf '%s\n' "$status_output" | head -n1)
+
+    case "$status" in
+        "Status: active")
+            warning "$(ui firewall_ufw_disable_warning)"
+            read -r -p "$(ui firewall_ufw_confirm_disable) " confirm || return
+            if [[ "$confirm" != DISABLE ]]; then
+                info "$(ui no_changes)"
+                pause_menu
+                return
+            fi
+            if firewall_ufw_disable; then
+                success "$(ui firewall_ufw_disable_success)"
+            else
+                rc=$?
+                error "$(ui firewall_ufw_disable_failed) (code $rc)"
+            fi
+            ;;
+        "Status: inactive")
+            if ! ports=$(firewall_collect_ssh_ports); then
+                error "$(ui firewall_ufw_ssh_detection_failed)"
+                pause_menu
+                return
+            fi
+            info "$(ui firewall_ufw_ssh_ports): $(paste -sd ', ' <<< "$ports")"
+            warning "$(ui firewall_ufw_enable_warning)"
+            read -r -p "$(ui firewall_ufw_confirm_enable) " confirm || return
+            if [[ "$confirm" != ENABLE ]]; then
+                info "$(ui no_changes)"
+                pause_menu
+                return
+            fi
+            if firewall_ufw_enable; then
+                success "$(ui firewall_ufw_enable_success)"
+                if [[ -n "$FIREWALL_UFW_SSH_RULES_ADDED" ]]; then
+                    info "$(ui firewall_ufw_ssh_added): $FIREWALL_UFW_SSH_RULES_ADDED"
+                fi
+            else
+                rc=$?
+                case "$rc" in
+                    2) error "$(ui firewall_ufw_ssh_detection_failed)" ;;
+                    3) error "$(ui firewall_ufw_ssh_rule_failed)" ;;
+                    *) error "$(ui firewall_ufw_enable_failed) (code $rc)" ;;
+                esac
+                if [[ -n "$FIREWALL_UFW_SSH_RULES_ADDED" ]]; then
+                    warning "$(ui firewall_ufw_ssh_added): $FIREWALL_UFW_SSH_RULES_ADDED"
+                fi
+            fi
+            ;;
+        *)
+            warning "$(ui firewall_port_operation_failed)"
+            ;;
+    esac
+    pause_menu
+}
+
 firewall_settings_menu() {
     local choice="" state=""
     while true; do
@@ -4318,6 +4548,10 @@ firewall_settings_menu() {
         elif [[ "$state" == disabled ]]; then
             menu_item 3 firewall_enable_ping
         fi
+        case "$FIREWALL_UFW_STATE" in
+            active) menu_item 4 firewall_disable_ufw ;;
+            inactive) menu_item 4 firewall_enable_ufw ;;
+        esac
         printf '\n'
         separator
         menu_item 0 back
@@ -4326,6 +4560,7 @@ firewall_settings_menu() {
             1) firewall_add_port_interactive ;;
             2) firewall_remove_port_interactive ;;
             3) firewall_toggle_ping_interactive ;;
+            4) firewall_toggle_ufw_interactive ;;
             0) return ;;
             *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac

@@ -2317,13 +2317,18 @@ ufw_port_rules="$ufw_port_test_root/added.rules"
 : > "$ufw_port_rules"
 cat > "$ufw_port_test_root/bin/ufw" <<'UFW_PORT_TEST_STUB'
 #!/usr/bin/env bash
+[[ -z "$UFW_PORT_COMMAND_LOG" ]] || printf '%s\n' "$*" >> "$UFW_PORT_COMMAND_LOG"
 case "$1" in
     status)
+        status_value="$UFW_PORT_STATUS"
+        if [[ -n "$UFW_PORT_STATUS_FILE" && -f "$UFW_PORT_STATUS_FILE" ]]; then
+            IFS= read -r status_value < "$UFW_PORT_STATUS_FILE"
+        fi
         if [[ "$#" -ge 2 && "$2" == numbered ]]; then
             [[ -z "$UFW_PORT_STATUS_LOG" ]] || printf 'numbered\n' >> "$UFW_PORT_STATUS_LOG"
         fi
-        printf 'Status: %s\n' "$UFW_PORT_STATUS"
-        if [[ "$#" -ge 2 && "$2" == numbered && "$UFW_PORT_STATUS" == active ]]; then
+        printf 'Status: %s\n' "$status_value"
+        if [[ "$#" -ge 2 && "$2" == numbered && "$status_value" == active ]]; then
             index=1
             while IFS= read -r rule; do
                 [[ "$rule" == "ufw allow "* ]] || continue
@@ -2334,6 +2339,16 @@ case "$1" in
                 index=$((index + 1))
             done < "$UFW_PORT_RULES"
         fi
+        ;;
+    --force)
+        [[ "$2" == enable ]] || exit 2
+        [[ "$UFW_PORT_FAIL_ENABLE" != yes ]] || exit 1
+        [[ -n "$UFW_PORT_STATUS_FILE" ]] || exit 2
+        printf 'active\n' > "$UFW_PORT_STATUS_FILE"
+        ;;
+    disable)
+        [[ -n "$UFW_PORT_STATUS_FILE" ]] || exit 2
+        printf 'inactive\n' > "$UFW_PORT_STATUS_FILE"
         ;;
     show)
         [[ "$2" == added ]] || exit 2
@@ -2378,6 +2393,9 @@ cat > "$ufw_port_test_root/bin/ss" <<'SS_TEST_STUB'
 printf 'tcp LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:(("nginx",pid=123,fd=4))\n'
 printf 'udp UNCONN 0 0 *:443 *:* users:(("xray",pid=456,fd=7))\n'
 printf 'udp UNCONN 0 0 127.0.0.53%%lo:53 0.0.0.0:* users:(("systemd-resolve",pid=789,fd=8))\n'
+if [[ "$SS_NO_SSH" != yes ]]; then
+    printf 'tcp LISTEN 0 128 0.0.0.0:%s 0.0.0.0:* users:(("sshd",pid=222,fd=3))\n' "$SSH_TEST_PORT"
+fi
 SS_TEST_STUB
 cat > "$ufw_port_test_root/bin/sshd" <<'SSHD_PORT_TEST_STUB'
 #!/usr/bin/env bash
@@ -2387,7 +2405,13 @@ SSHD_PORT_TEST_STUB
 cat > "$ufw_port_test_root/bin/systemctl" <<'SYSTEMCTL_PORT_TEST_STUB'
 #!/usr/bin/env bash
 if [[ "$1" == is-active && "$2" == --quiet && "$3" == ssh.socket ]]; then
-    exit 1
+    [[ "$SSH_SOCKET_ACTIVE" == yes ]]
+    exit $?
+fi
+if [[ "$1" == show && "$2" == -p && "$3" == Listen && "$4" == --value && "$5" == ssh.socket ]]; then
+    [[ "$SSH_SOCKET_ACTIVE" == yes ]] || exit 2
+    printf '%s\n' "$SSH_SOCKET_LISTEN"
+    exit 0
 fi
 exit 2
 SYSTEMCTL_PORT_TEST_STUB
@@ -2399,6 +2423,14 @@ export UFW_PORT_RULES="$ufw_port_rules"
 export UFW_PORT_STATUS=active
 export SSH_TEST_PORT=2225
 export SSH_CONNECTION=""
+export SSH_SOCKET_ACTIVE=no
+export SSH_SOCKET_LISTEN=""
+export SS_NO_SSH=no
+export UFW_PORT_FAIL_ENABLE=no
+ufw_port_status_file="$ufw_port_test_root/status.txt"
+ufw_port_command_log="$ufw_port_test_root/ufw-commands.log"
+export UFW_PORT_STATUS_FILE="$ufw_port_status_file"
+export UFW_PORT_COMMAND_LOG="$ufw_port_command_log"
 ufw_port_status_log="$ufw_port_test_root/status-calls.log"
 export UFW_PORT_STATUS_LOG="$ufw_port_status_log"
 : > "$ufw_port_status_log"
@@ -2425,6 +2457,46 @@ assert_false "removed UDP rule is no longer present" firewall_ufw_rule_present 8
 assert_true "successful removal is reported" test "$FIREWALL_RULE_REMOVED" = yes
 assert_status 2 "non-existent allow rule cannot be removed" firewall_ufw_delete_port 65000 tcp
 
+assert_true "SSH preflight includes the actual configured listening port" test "$(firewall_collect_ssh_ports)" = 2225
+export SSH_SOCKET_ACTIVE=yes
+export SSH_SOCKET_LISTEN='[::]:2225 (Stream)'
+assert_true "SSH preflight uses the active systemd socket listener" test "$(firewall_collect_ssh_ports)" = 2225
+export SSH_SOCKET_ACTIVE=no
+export SSH_SOCKET_LISTEN=""
+export SS_NO_SSH=yes
+assert_status 3 "SSH preflight refuses to proceed without a listening SSH socket" firewall_collect_ssh_ports
+export SS_NO_SSH=no
+
+# Enabling UFW must first preserve an actually listening SSH port.
+printf 'inactive\n' > "$ufw_port_status_file"
+grep -Fvx -- 'ufw allow 2225/tcp' "$ufw_port_rules" > "$ufw_port_rules.tmp" || true
+mv -f -- "$ufw_port_rules.tmp" "$ufw_port_rules"
+: > "$ufw_port_command_log"
+assert_true "UFW can be enabled after verifying the SSH listener" firewall_ufw_enable
+assert_true "UFW enable adds a missing global SSH TCP allow rule" grep -Fxq 'ufw allow 2225/tcp' "$ufw_port_rules"
+assert_true "UFW enable reports the SSH port it added" test "$FIREWALL_UFW_SSH_RULES_ADDED" = 2225
+assert_true "UFW enable verifies active state" test "$(cat "$ufw_port_status_file")" = active
+assert_true "UFW enable uses the explicit force flag after confirmation" grep -Fxq -- '--force enable' "$ufw_port_command_log"
+
+assert_true "UFW can be disabled and verified" firewall_ufw_disable
+assert_true "UFW disable verifies inactive state" test "$(cat "$ufw_port_status_file")" = inactive
+
+# If the SSH listener is missing, never issue the UFW enable command.
+export SS_NO_SSH=yes
+: > "$ufw_port_command_log"
+assert_status 2 "UFW refuses activation when SSH listening state cannot be verified" firewall_ufw_enable
+assert_false "UFW is not enabled after SSH preflight failure" grep -Fxq -- '--force enable' "$ufw_port_command_log"
+assert_true "UFW remains inactive after SSH preflight failure" test "$(cat "$ufw_port_status_file")" = inactive
+export SS_NO_SSH=no
+
+# A failed enable command leaves UFW inactive; saved SSH allow rules are retained.
+export UFW_PORT_FAIL_ENABLE=yes
+assert_status 4 "UFW enable command failures are reported" firewall_ufw_enable
+assert_true "UFW remains inactive after enable command failure" test "$(cat "$ufw_port_status_file")" = inactive
+export UFW_PORT_FAIL_ENABLE=no
+rm -f -- "$ufw_port_status_file"
+export UFW_PORT_STATUS=active
+
 : > "$ufw_port_status_log"
 ufw_rules_output="$TEST_ROOT/ufw-numbered-output.txt"
 audit_reset
@@ -2449,8 +2521,15 @@ export UFW_PORT_STATUS=active
 
 network_output="$TEST_ROOT/network-overview.txt"
 audit_reset
+section_count_before=$AUDIT_INFO
+audit_add_section "TEST SECTION"
+assert_true "audit section headings do not alter INFO count" test "$AUDIT_INFO" -eq "$section_count_before"
+audit_reset
 firewall_audit_network
 audit_print > "$network_output"
+assert_contains "network audit includes the network section heading" "СЕТЕВАЯ ИНФОРМАЦИЯ" "$network_output"
+assert_contains "network audit separates the listener section" "СЛУШАЮЩИЕ СОКЕТЫ" "$network_output"
+assert_true "listener section starts after a blank line" awk '/СЛУШАЮЩИЕ СОКЕТЫ/ { if (previous != "") bad=1; found=1 } { previous=$0 } END { exit (found && !bad ? 0 : 1) }' "$network_output"
 assert_contains "network audit displays global IPv4 address" "192.0.2.10/24" "$network_output"
 assert_contains "network audit displays global IPv6 address" "2001:db8::10/64" "$network_output"
 assert_contains "network audit displays concise gateway" "192.0.2.1 (eth0)" "$network_output"
@@ -2466,6 +2545,9 @@ assert_not_contains "listener audit omits process identifiers" "pid=" "$network_
 assert_not_contains "network audit omits a separate loopback interface row" "Интерфейс lo" "$network_output"
 assert_not_contains "network audit omits unknown placeholders for present addresses" "UNKNOWN" "$network_output"
 assert_contains "Firewall screen invokes shared audit renderer" "audit_print" "$SCRIPT"
+assert_true "Firewall screen has a dynamic disable action for active UFW" grep -Fq 'menu_item 4 firewall_disable_ufw' "$SCRIPT"
+assert_true "Firewall screen has a dynamic enable action for inactive UFW" grep -Fq 'menu_item 4 firewall_enable_ufw' "$SCRIPT"
+assert_true "Firewall screen routes menu item 4 to UFW toggle" grep -Fq '4) firewall_toggle_ufw_interactive ;;' "$SCRIPT"
 
 assert_true "enabled ping state offers a disable action" grep -Fq 'menu_item 3 firewall_disable_ping' "$SCRIPT"
 assert_true "disabled ping state offers an enable action" grep -Fq 'menu_item 3 firewall_enable_ping' "$SCRIPT"
