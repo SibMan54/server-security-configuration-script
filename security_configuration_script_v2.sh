@@ -3588,8 +3588,8 @@ ssh_user_lookup_account() {
 # Custom locations are refused rather than silently writing to an ineffective file.
 ssh_user_resolve_authorized_keys() {
     local username="$1" mode="$2" effective="" configured="" candidate="" expanded=""
-    local directory="" filename="" ssh_dir="" ssh_dir_real="" auth_file=""
-    local uid="" gid=""
+    local ssh_dir="" ssh_dir_real="" auth_file="" uid="" gid=""
+    local dir_owner="" dir_mode="" file_owner="" file_mode=""
     local -a candidates=()
 
     ssh_user_lookup_account "$username" || return $?
@@ -3597,12 +3597,27 @@ ssh_user_resolve_authorized_keys() {
     gid="$SSH_USER_GID"
     ssh_dir="$SSH_USER_HOME/.ssh"
 
+    # Check the directory before resolving any authorized_keys path. realpath
+    # would otherwise follow a symlink and hide the unsafe original path.
+    if [[ -L "$ssh_dir" ]]; then return 5; fi
+    if [[ -e "$ssh_dir" ]]; then
+        [[ -d "$ssh_dir" && ! -L "$ssh_dir" ]] || return 5
+        ssh_dir_real=$(realpath -e -- "$ssh_dir" 2>/dev/null) || return 5
+        [[ "$ssh_dir_real" == "$ssh_dir" ]] || return 5
+        dir_owner=$(stat -c '%u' -- "$ssh_dir" 2>/dev/null) || return 5
+        [[ "$dir_owner" == "$uid" || "$dir_owner" == 0 ]] || return 5
+    elif [[ "$mode" != create ]]; then
+        return 6
+    fi
+
     command -v sshd >/dev/null 2>&1 || return 3
     effective=$(sshd -T -C "user=$username,host=localhost,addr=127.0.0.1" 2>/dev/null) || return 3
     configured=$(awk 'tolower($1) == "authorizedkeysfile" {$1=""; sub(/^[[:space:]]+/, ""); print; exit}' <<< "$effective")
     [[ -n "$configured" ]] || return 3
     read -r -a candidates <<< "$configured"
 
+    # Only standard per-user paths are supported. Do not canonicalize a
+    # candidate before checking it: that could follow an authorized_keys symlink.
     for candidate in "${candidates[@]}"; do
         [[ "$candidate" == none ]] && continue
         expanded="$candidate"
@@ -3610,38 +3625,42 @@ ssh_user_resolve_authorized_keys() {
         expanded="${expanded//%u/$username}"
         expanded="${expanded//%U/$uid}"
         [[ "$expanded" == /* ]] || expanded="$SSH_USER_HOME/$expanded"
-        expanded=$(realpath -m -- "$expanded" 2>/dev/null) || continue
-        directory=$(dirname -- "$expanded")
-        filename=$(basename -- "$expanded")
-        if [[ "$directory" == "$ssh_dir" && "$filename" =~ ^authorized_keys[0-9]*$ ]]; then
+        if [[ "$expanded" == "$ssh_dir/authorized_keys" || "$expanded" == "$ssh_dir/authorized_keys2" ]]; then
             auth_file="$expanded"
             break
         fi
     done
     [[ -n "$auth_file" ]] || return 4
 
-    if [[ -L "$ssh_dir" ]]; then return 5; fi
     if [[ ! -e "$ssh_dir" ]]; then
         [[ "$mode" == create ]] || return 6
         install -d -m 0700 -o "$uid" -g "$gid" -- "$ssh_dir" || return 5
     fi
     [[ -d "$ssh_dir" && ! -L "$ssh_dir" ]] || return 5
-    ssh_dir_real=$(realpath -e -- "$ssh_dir" 2>/dev/null) || return 5
-    [[ "$ssh_dir_real" == "$ssh_dir" ]] || return 5
 
     if [[ "$mode" == create ]]; then
         chown "$uid:$gid" -- "$ssh_dir" || return 5
         chmod 0700 -- "$ssh_dir" || return 5
-        [[ "$(stat -c '%u' -- "$ssh_dir" 2>/dev/null)" == "$uid" ]] || return 5
+    else
+        dir_owner=$(stat -c '%u' -- "$ssh_dir" 2>/dev/null) || return 5
+        dir_mode=$(stat -c '%a' -- "$ssh_dir" 2>/dev/null) || return 5
+        [[ "$dir_owner" == "$uid" || "$dir_owner" == 0 ]] || return 5
+        [[ "$dir_mode" =~ ^[0-7]{3,4}$ ]] || return 5
+        (( (8#$dir_mode & 0022) == 0 )) || return 5
     fi
 
     if [[ -L "$auth_file" ]]; then return 5; fi
     if [[ -e "$auth_file" && ! -f "$auth_file" ]]; then return 5; fi
-    if [[ "$mode" == read ]]; then
-        [[ -f "$auth_file" ]] || return 6
-        local file_owner
+    if [[ -e "$auth_file" ]]; then
         file_owner=$(stat -c '%u' -- "$auth_file" 2>/dev/null) || return 5
         [[ "$file_owner" == "$uid" || "$file_owner" == 0 ]] || return 5
+        if [[ "$mode" == read ]]; then
+            file_mode=$(stat -c '%a' -- "$auth_file" 2>/dev/null) || return 5
+            [[ "$file_mode" =~ ^[0-7]{3,4}$ ]] || return 5
+            (( (8#$file_mode & 0022) == 0 )) || return 5
+        fi
+    elif [[ "$mode" == read ]]; then
+        return 6
     fi
 
     SSH_USER_SSH_DIR="$ssh_dir"
@@ -3680,7 +3699,6 @@ ssh_user_file_has_fingerprint() {
 ssh_user_backup_authorized_keys() {
     local username="$1" source_file="$2" backup_dir="" backup_file="" backup_gid=""
     ssh_config_prepare_backup_dir "$SSH_BACKUP_DIR" || return 1
-    backup_gid=$(stat -c '%g' -- "$backup_dir" 2>/dev/null) || return 1
     backup_dir="$SSH_BACKUP_DIR/authorized-keys"
     [[ ! -L "$backup_dir" ]] || return 1
     if [[ ! -e "$backup_dir" ]]; then
@@ -3689,6 +3707,7 @@ ssh_user_backup_authorized_keys() {
     [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || return 1
     [[ "$(stat -c '%u' -- "$backup_dir" 2>/dev/null)" == "$EUID" ]] || return 1
     chmod 0700 -- "$backup_dir" || return 1
+    backup_gid=$(stat -c '%g' -- "$backup_dir" 2>/dev/null) || return 1
     backup_file=$(ssh_config_reserve_timestamped_path "$backup_dir" "${username}-authorized_keys-" ".bak") || return 1
     if ! cp -- "$source_file" "$backup_file"; then
         rm -f -- "$backup_file"
@@ -3703,7 +3722,6 @@ ssh_user_backup_authorized_keys() {
     return 0
 }
 
-# Return codes: 0 added, 2 duplicate, 3 invalid key, 4 account/path/backup/I/O failure.
 ssh_user_add_public_key() {
     local username="$1" key_line="$2" fingerprint="" auth_file="" ssh_dir=""
     local existing_line="" existing_fp="" temp_file="" last_byte=""
