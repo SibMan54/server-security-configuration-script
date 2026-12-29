@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.21
+# Version: 2.0.0-dev.22
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.21"
+SCRIPT_VERSION="2.0.0-dev.22"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -145,7 +145,7 @@ ui() {
         ru:firewall_ufw_ssh_rule_failed) printf 'Не удалось сохранить разрешение для SSH-порта. UFW не включён.' ;;
         ru:firewall_ufw_enable_failed) printf 'Не удалось включить UFW или подтвердить его активное состояние.' ;;
         ru:firewall_ufw_disable_failed) printf 'Не удалось отключить UFW или подтвердить его неактивное состояние.' ;;
-        ru:firewall_audit_ss_missing) printf 'Команда ss недоступна' ;;        ru:firewall_audit_ss_missing) printf 'Команда ss недоступна' ;;
+        ru:firewall_audit_ss_missing) printf 'Команда ss недоступна' ;;
         en:firewall_network_info) printf 'NETWORK PARAMETERS' ;;
         en:firewall_hostname) printf 'Hostname' ;;
         en:firewall_addresses) printf 'Active interfaces and IP addresses' ;;
@@ -211,7 +211,7 @@ ui() {
         en:firewall_ufw_ssh_rule_failed) printf 'An SSH port allow rule could not be saved. UFW was not enabled.' ;;
         en:firewall_ufw_enable_failed) printf 'UFW could not be enabled or its active state could not be verified.' ;;
         en:firewall_ufw_disable_failed) printf 'UFW could not be disabled or its inactive state could not be verified.' ;;
-        en:firewall_audit_ss_missing) printf 'ss command is unavailable' ;;        en:firewall_audit_ss_missing) printf 'ss command is unavailable' ;;
+        en:firewall_audit_ss_missing) printf 'ss command is unavailable' ;;
         ru:system_audit_title) printf 'ОБЩИЙ АУДИТ БЕЗОПАСНОСТИ' ;;
         ru:ssh_menu_title) printf 'SSH И УПРАВЛЕНИЕ ДОСТУПОМ' ;;
         ru:ssh_1) printf 'Обзор безопасности SSH' ;;
@@ -3691,7 +3691,7 @@ firewall_collect_ssh_ports() {
     command -v ss >/dev/null 2>&1 || return 3
     live_ports=$(ss -H -ltn 2>/dev/null | awk '
         NF >= 4 {
-            endpoint=$4
+            endpoint=$5
             sub(/^.*:/, "", endpoint)
             if (endpoint ~ /^[0-9]+$/) print endpoint
         }
