@@ -2299,8 +2299,8 @@ ssh_user_test_groups="$ssh_user_test_root/groups"
 : > "$ssh_user_test_passwd"
 printf 'sudo:x:27:\nusers:x:100:\n' > "$ssh_user_test_groups"
 
-test_uid=$(id -u)
-test_gid=$(id -g)
+test_uid=$(stat -c '%u' -- "$TEST_ROOT")
+test_gid=$(stat -c '%g' -- "$TEST_ROOT")
 for test_user in alice source; do
     test_home="$ssh_user_test_homes/$test_user"
     mkdir -p "$test_home"
