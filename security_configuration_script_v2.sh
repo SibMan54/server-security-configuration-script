@@ -55,8 +55,8 @@ ui() {
         ru:updates_schedule_no_delay) printf 'нет' ;;
         ru:updates_schedule_one_minute) printf '1 минута' ;;
         ru:updates_schedule_default) printf 'по умолчанию' ;;
-        ru:updates_schedule_catch_up_yes) printf 'будет выполнен' ;;
-        ru:updates_schedule_catch_up_no) printf 'не выполняется' ;;
+        ru:updates_schedule_catch_up_yes) printf 'будет запущен после включения VPS' ;;
+        ru:updates_schedule_catch_up_no) printf 'не компенсируется' ;;
         ru:updates_schedule_unknown) printf 'неизвестно' ;;
         ru:updates_timer_not_configured) printf 'Расписание не настроено' ;;
         ru:updates_timer_masked) printf 'Таймер APT замаскирован. Сначала снимите mask вручную; скрипт не будет менять это состояние.' ;;
@@ -432,8 +432,8 @@ ui() {
         en:updates_schedule_no_delay) printf 'none' ;;
         en:updates_schedule_one_minute) printf '1 minute' ;;
         en:updates_schedule_default) printf 'default' ;;
-        en:updates_schedule_catch_up_yes) printf 'will run' ;;
-        en:updates_schedule_catch_up_no) printf 'will be skipped' ;;
+        en:updates_schedule_catch_up_yes) printf 'runs after boot' ;;
+        en:updates_schedule_catch_up_no) printf 'not replayed' ;;
         en:updates_schedule_unknown) printf 'unknown' ;;
         en:updates_timer_not_configured) printf 'Schedule is not configured' ;;
         en:updates_timer_masked) printf 'An APT timer is masked. Unmask it manually first; the script will not change this state.' ;;
@@ -5577,10 +5577,10 @@ apt_updates_timer_state() {
 
 apt_updates_timer_details() {
     local timer="$1" raw calendars random_delay accuracy persistent calendar_text delay_text accuracy_text persistent_text
-    command -v systemctl >/dev/null 2>&1 || { ui updates_timer_not_configured; return 1; }
+    command -v systemctl >/dev/null 2>&1 || { ui updates_timer_not_configured; return 0; }
     raw=$(LC_ALL=C systemctl show "$timer" -p TimersCalendar -p RandomizedDelayUSec -p AccuracyUSec -p Persistent 2>/dev/null) || {
         ui updates_timer_not_configured
-        return 1
+        return 0
     }
 
     calendars=$(grep -oE 'OnCalendar=[^;}]*' <<< "$raw" | sed 's/^OnCalendar=//' | paste -sd ',' - | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
