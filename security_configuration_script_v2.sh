@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.32
+# Version: 2.0.0-dev.33
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.32"
+SCRIPT_VERSION="2.0.0-dev.33"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -33,8 +33,8 @@ ui() {
         ru:updates_section_apt) printf 'ПОЛИТИКА APT' ;;
         ru:updates_section_timers) printf 'РАСПИСАНИЕ ОБНОВЛЕНИЙ APT' ;;
         ru:updates_section_reboot) printf 'АВТОМАТИЧЕСКАЯ ПЕРЕЗАГРУЗКА' ;;
-        ru:updates_menu_1) printf 'Включить автоматические обновления безопасности' ;;
-        ru:updates_menu_2) printf 'Отключить автоматические обновления' ;;
+        ru:updates_menu_updates_enable) printf 'Включить автоматические обновления безопасности' ;;
+        ru:updates_menu_updates_disable) printf 'Отключить автоматические обновления безопасности' ;;
         ru:updates_menu_3) printf 'Проверить обновления (только dry-run)' ;;
         ru:updates_menu_reboot_enable) printf 'Включить автоматическую перезагрузку после обновлений' ;;
         ru:updates_menu_reboot_disable) printf 'Отключить автоматическую перезагрузку после обновлений' ;;
@@ -45,6 +45,17 @@ ui() {
         ru:updates_lists_state) printf 'Автоматическое обновление списков APT' ;;
         ru:updates_upgrade_state) printf 'Автоматическая установка обновлений' ;;
         ru:updates_timer_state) printf 'Системный таймер' ;;
+        ru:updates_schedule_daily) printf 'Ежедневно в' ;;
+        ru:updates_schedule_delay) printf 'Случайная задержка' ;;
+        ru:updates_schedule_accuracy) printf 'Точность расписания' ;;
+        ru:updates_schedule_missed) printf 'Пропущенный запуск' ;;
+        ru:updates_schedule_no_delay) printf 'нет' ;;
+        ru:updates_schedule_one_minute) printf '1 минута' ;;
+        ru:updates_schedule_default) printf 'по умолчанию' ;;
+        ru:updates_schedule_catch_up_yes) printf 'будет выполнен' ;;
+        ru:updates_schedule_catch_up_no) printf 'не выполняется' ;;
+        ru:updates_schedule_unknown) printf 'неизвестно' ;;
+        ru:updates_timer_not_configured) printf 'Расписание не настроено' ;;
         ru:updates_timer_masked) printf 'Таймер APT замаскирован. Сначала снимите mask вручную; скрипт не будет менять это состояние.' ;;
         ru:updates_timer_failed) printf 'Не удалось активировать и проверить таймеры apt-daily.' ;;
         ru:updates_reboot_state) printf 'Автоматическая перезагрузка' ;;
@@ -396,8 +407,8 @@ ui() {
         en:updates_section_apt) printf 'APT UPDATE POLICY' ;;
         en:updates_section_timers) printf 'APT UPDATE SCHEDULE' ;;
         en:updates_section_reboot) printf 'AUTOMATIC REBOOT' ;;
-        en:updates_menu_1) printf 'Enable automatic security updates' ;;
-        en:updates_menu_2) printf 'Disable automatic updates' ;;
+        en:updates_menu_updates_enable) printf 'Enable automatic security updates' ;;
+        en:updates_menu_updates_disable) printf 'Disable automatic security updates' ;;
         en:updates_menu_3) printf 'Check updates (dry-run only)' ;;
         en:updates_menu_reboot_enable) printf 'Enable automatic reboot after updates' ;;
         en:updates_menu_reboot_disable) printf 'Disable automatic reboot after updates' ;;
@@ -408,6 +419,17 @@ ui() {
         en:updates_lists_state) printf 'Automatic APT package-list refresh' ;;
         en:updates_upgrade_state) printf 'Automatic package installation' ;;
         en:updates_timer_state) printf 'Systemd timer' ;;
+        en:updates_schedule_daily) printf 'Daily at' ;;
+        en:updates_schedule_delay) printf 'Random delay' ;;
+        en:updates_schedule_accuracy) printf 'Schedule accuracy' ;;
+        en:updates_schedule_missed) printf 'Missed run' ;;
+        en:updates_schedule_no_delay) printf 'none' ;;
+        en:updates_schedule_one_minute) printf '1 minute' ;;
+        en:updates_schedule_default) printf 'default' ;;
+        en:updates_schedule_catch_up_yes) printf 'will run' ;;
+        en:updates_schedule_catch_up_no) printf 'will be skipped' ;;
+        en:updates_schedule_unknown) printf 'unknown' ;;
+        en:updates_timer_not_configured) printf 'Schedule is not configured' ;;
         en:updates_timer_masked) printf 'An APT timer is masked. Unmask it manually first; the script will not change this state.' ;;
         en:updates_timer_failed) printf 'Could not enable and verify the apt-daily timers.' ;;
         en:updates_reboot_state) printf 'Automatic reboot' ;;
@@ -1043,7 +1065,7 @@ audit_terminal_width() {
     columns=$(tput cols 2>/dev/null || true)
     [[ "$columns" =~ ^[0-9]+$ ]] || columns=${COLUMNS:-80}
     [[ "$columns" =~ ^[0-9]+$ ]] || columns=80
-    (( columns < 70 )) && columns=70
+    (( columns < 80 )) && columns=80
     (( columns > 140 )) && columns=140
     printf '%s' "$columns"
 }
@@ -1087,7 +1109,7 @@ audit_print_separator() {
 audit_print_row() {
     local level="$1" label="$2" details="$3" terminal_width="$4"
     local LC_CTYPE=C.UTF-8
-    local status_width=7 label_width=38 gap=2 details_width
+    local status_width=7 label_width=44 gap=2 details_width
     local color badge current="" token segment first=yes
     local -a words=()
 
@@ -1167,7 +1189,7 @@ audit_print() {
     printf '\n'
     audit_print_padded "$(ui audit_status)" 7
     printf '  '
-    audit_print_padded "$(ui audit_check)" 38
+    audit_print_padded "$(ui audit_check)" 44
     printf '  %s\n' "$(ui audit_details)"
     audit_print_separator "$terminal_width"
 
@@ -5548,23 +5570,42 @@ apt_updates_timer_state() {
 }
 
 apt_updates_timer_details() {
-    local timer="$1" raw calendars random_delay accuracy persistent
-    command -v systemctl >/dev/null 2>&1 || { printf 'Not configured'; return 1; }
+    local timer="$1" raw calendars random_delay accuracy persistent calendar_text delay_text accuracy_text persistent_text
+    command -v systemctl >/dev/null 2>&1 || { ui updates_timer_not_configured; return 1; }
     raw=$(LC_ALL=C systemctl show "$timer" -p TimersCalendar -p RandomizedDelayUSec -p AccuracyUSec -p Persistent 2>/dev/null) || {
-        printf 'Not configured'
+        ui updates_timer_not_configured
         return 1
     }
-    calendars=$(grep -oE 'OnCalendar=[^;}]*' <<< "$raw" | sed 's/^OnCalendar=//' | paste -sd ', ' -)
+
+    calendars=$(grep -oE 'OnCalendar=[^;}]*' <<< "$raw" | sed 's/^OnCalendar=//' | paste -sd ',' -)
     [[ -n "$calendars" ]] || calendars=$(sed -n 's/^TimersCalendar=//p' <<< "$raw" | tr '{};' ' ' | xargs 2>/dev/null)
-    [[ -n "$calendars" ]] || calendars='Not configured'
+    [[ -n "$calendars" ]] || calendars=unknown
     random_delay=$(sed -n 's/^RandomizedDelayUSec=//p' <<< "$raw" | tail -n1)
     accuracy=$(sed -n 's/^AccuracyUSec=//p' <<< "$raw" | tail -n1)
     persistent=$(sed -n 's/^Persistent=//p' <<< "$raw" | tail -n1)
-    [[ -n "$random_delay" ]] || random_delay=unknown
-    [[ -n "$accuracy" ]] || accuracy=unknown
-    [[ -n "$persistent" ]] || persistent=unknown
-    printf 'OnCalendar: %s; RandomizedDelaySec: %s; AccuracySec: %s; Persistent: %s' \
-        "$calendars" "$random_delay" "$accuracy" "$persistent"
+
+    calendar_text="$calendars"
+    if [[ "$calendars" =~ ^\*-[*]-[*][[:space:]]([0-9]{2}:[0-9]{2})(:[0-9]{2})?$ ]]; then
+        calendar_text="$(ui updates_schedule_daily) ${BASH_REMATCH[1]}"
+    fi
+    case "$random_delay" in
+        0|0us|0s|"") delay_text="$(ui updates_schedule_no_delay)" ;;
+        *) delay_text="$random_delay" ;;
+    esac
+    case "$accuracy" in
+        1min) accuracy_text="$(ui updates_schedule_one_minute)" ;;
+        0|0us|0s|"") accuracy_text="$(ui updates_schedule_default)" ;;
+        *) accuracy_text="$accuracy" ;;
+    esac
+    case "$persistent" in
+        yes) persistent_text="$(ui updates_schedule_catch_up_yes)" ;;
+        no) persistent_text="$(ui updates_schedule_catch_up_no)" ;;
+        *) persistent_text="$(ui updates_schedule_unknown)" ;;
+    esac
+    printf '%s; %s: %s; %s: %s; %s: %s' \
+        "$calendar_text" "$(ui updates_schedule_delay)" "$delay_text" \
+        "$(ui updates_schedule_accuracy)" "$accuracy_text" \
+        "$(ui updates_schedule_missed)" "$persistent_text"
 }
 
 apt_updates_snapshot_timer_states() {
@@ -6118,27 +6159,34 @@ apt_updates_dry_run_interactive() {
 }
 
 apt_updates_menu() {
-    local choice="" reboot_state="false"
+    local choice="" reboot_state="false" updates_action="enable"
     while true; do
         show_header
         screen_title updates_title
         apt_updates_show_status
         reboot_state=$(apt_updates_read_config_value Unattended-Upgrade::Automatic-Reboot false 2>/dev/null || printf 'false')
         printf '\n'
-        menu_item 1 updates_menu_1
-        menu_item 2 updates_menu_2
-        if [[ "$reboot_state" == true ]]; then menu_item 3 updates_menu_reboot_disable
-        else menu_item 3 updates_menu_reboot_enable; fi
-        menu_item 4 updates_menu_4
+        if apt_updates_periodic_config_is 1; then
+            updates_action=disable
+            menu_item 1 updates_menu_updates_disable
+        else
+            updates_action=enable
+            menu_item 1 updates_menu_updates_enable
+        fi
+        if [[ "$reboot_state" == true ]]; then menu_item 2 updates_menu_reboot_disable
+        else menu_item 2 updates_menu_reboot_enable; fi
+        menu_item 3 updates_menu_3
         printf '\n'
         separator
         menu_item 0 back
         read -r -p "$(ui select_option): " choice || return
         case "$choice" in
-            1) apt_updates_enable_interactive ;;
-            2) apt_updates_disable_interactive ;;
-            3) apt_updates_toggle_reboot_interactive ;;
-            4) apt_updates_dry_run_interactive ;;
+            1)
+                if [[ "$updates_action" == enable ]]; then apt_updates_enable_interactive
+                else apt_updates_disable_interactive; fi
+                ;;
+            2) apt_updates_toggle_reboot_interactive ;;
+            3) apt_updates_dry_run_interactive ;;
             0) return ;;
             *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
