@@ -5723,9 +5723,8 @@ apt_updates_timer_details() {
 
     calendar_text="$calendars"
     case "$calendars" in
-        \\*-\\*-\\*\ *) calendar_text="$(ui updates_schedule_daily) ${calendars#* }" ;;
+        \*-\*-\*\ *) calendar_text="$(ui updates_schedule_daily) ${calendars#* }" ;;
     esac
-    fi
     case "$random_delay" in
         0|0us|0s|"") delay_text="$(ui updates_schedule_no_delay)" ;;
         *) delay_text="$random_delay" ;;
