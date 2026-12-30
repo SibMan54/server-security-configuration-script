@@ -5474,7 +5474,8 @@ audit_firewall() {
 fail2ban_package_installed() {
     command -v dpkg-query >/dev/null 2>&1 || return 1
     dpkg-query -W -f='${Status}' fail2ban 2>/dev/null | grep -q '^install ok installed
-
+    dpkg-query -W -f='${Status}' fail2ban 2>/dev/null | grep -q '^install ok installed'
+}
 fail2ban_audit_screen() {
     show_header
     screen_title fail2ban_title
