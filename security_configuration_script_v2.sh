@@ -851,13 +851,14 @@ error()   { printf '%b' "${RED}[ERROR]${NC} "; printf '%s\n' "$*" >&2; }
 separator(){ printf '%b\n' "$GRAY──────────────────────────────────────────────────────────────$NC"; }
 
 screen_title() {
-    local title
+    local title width
     title="$(ui "$1")"
+    width=$(audit_terminal_width)
     printf '\n'
     printf '%b' "$CYAN"
     printf '  %s\n' "$title"
     printf '%b' "$NC"
-    separator
+    printf '%s\n' "$(printf '%*s' "$width" '' | sed 's/ /─/g')"
     printf '\n'
 }
 
@@ -1033,12 +1034,13 @@ audit_localize_text() {
         "APT package-list timer") printf 'Таймер обновления списков APT' ;;
         "APT security-upgrade timer") printf 'Таймер установки обновлений APT' ;;
         "APT timer schedule") printf 'Расписание systemd-таймера' ;;
-        "APT periodic policy") printf 'Политика автоматических обновлений' ;;
+        "APT periodic policy") printf 'Состояние политики APT' ;;
         "Automatic reboot") printf 'Автоматическая перезагрузка' ;;
         "Reboot time") printf 'Время перезагрузки' ;;
         "Reboot with logged-in users") printf 'Перезагрузка при активных пользователях' ;;
         "VPS time zone") printf 'Часовой пояс VPS' ;;
         "Update origins") printf 'Источники обновлений' ;;
+        "Existing distro and xPROMSx Allowed-Origins/Origins-Pattern are preserved") printf 'Существующие источники обновлений дистрибутива и настройки xPROMSx сохранены' ;;
         "enabled/active") printf 'включён/активен' ;;
         "disabled/inactive") printf 'отключён/не активен' ;;
         "enabled") printf 'включён' ;;
@@ -5591,7 +5593,7 @@ apt_updates_timer_details() {
     persistent=$(sed -n 's/^Persistent=//p' <<< "$raw" | tail -n1)
 
     calendar_text="$calendars"
-    if [[ "$calendars" =~ ^\*-[*]-[*][[:space:]]([0-9]{2}:[0-9]{2})(:[0-9]{2})?$ ]]; then
+    if [[ "$calendars" =~ ^\*-[*]-[*][[:space:]]([0-9]{2}:[0-9]{2}(:[0-9]{2})?)$ ]]; then
         calendar_text="$(ui updates_schedule_daily) ${BASH_REMATCH[1]}"
     fi
     case "$random_delay" in
