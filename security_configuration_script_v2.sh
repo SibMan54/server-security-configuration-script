@@ -53,7 +53,17 @@ ui() {
         ru:fail2ban_install_done) printf 'Fail2Ban установлен, автозапуск включён.' ;;
         ru:fail2ban_remove_done) printf 'Fail2Ban удалён. Конфигурационные файлы сохранены.' ;;
         ru:fail2ban_operation_failed) printf 'Операция Fail2Ban завершилась ошибкой. Проверьте вывод и журналы.' ;;
-        ru:fail2ban_settings_stage) printf 'Редактор основных параметров будет добавлен на следующем этапе разработки.' ;;
+        ru:fail2ban_settings_stage) printf 'Основные параметры SSH-защиты Fail2Ban.' ;;
+        ru:fail2ban_setting_bantime) printf 'Время блокировки (секунды, -1 — навсегда)' ;;
+        ru:fail2ban_setting_findtime) printf 'Окно подсчёта ошибок (секунды)' ;;
+        ru:fail2ban_setting_maxretry) printf 'Число ошибок до блокировки' ;;
+        ru:fail2ban_setting_backend) printf 'Механизм чтения журнала (systemd / auto / polling)' ;;
+        ru:fail2ban_setting_port) printf 'SSH-порт (число или ssh)' ;;
+        ru:fail2ban_setting_invalid) printf 'Недопустимое значение. Изменения не применены.' ;;
+        ru:fail2ban_config_backup) printf 'Резервная копия конфигурации' ;;
+        ru:fail2ban_config_apply_success) printf 'Настройки Fail2Ban сохранены и применены.' ;;
+        ru:fail2ban_config_apply_failed) printf 'Не удалось применить настройки Fail2Ban. Выполнен откат.' ;;
+        ru:fail2ban_config_apply_inactive) printf 'Конфигурация сохранена; служба неактивна, перезапуск не выполнялся.' ;;
         ru:fail2ban_email_stage) printf 'Настройка почтовых уведомлений будет добавлена на следующем этапе разработки.' ;;
         ru:updates_title) printf 'АВТОМАТИЧЕСКИЕ ОБНОВЛЕНИЯ БЕЗОПАСНОСТИ' ;;
         ru:updates_section_apt) printf 'ПОЛИТИКА APT' ;;
@@ -456,7 +466,17 @@ ui() {
         en:fail2ban_install_done) printf 'Fail2Ban installed and enabled at boot.' ;;
         en:fail2ban_remove_done) printf 'Fail2Ban removed. Configuration files were preserved.' ;;
         en:fail2ban_operation_failed) printf 'Fail2Ban operation failed. Review the output and logs.' ;;
-        en:fail2ban_settings_stage) printf 'The main settings editor will be added in the next development stage.' ;;
+        en:fail2ban_settings_stage) printf 'Core SSH protection settings for Fail2Ban.' ;;
+        en:fail2ban_setting_bantime) printf 'Ban duration (seconds, -1 means permanent)' ;;
+        en:fail2ban_setting_findtime) printf 'Failure counting window (seconds)' ;;
+        en:fail2ban_setting_maxretry) printf 'Failures before ban' ;;
+        en:fail2ban_setting_backend) printf 'Log reader backend (systemd / auto / polling)' ;;
+        en:fail2ban_setting_port) printf 'SSH port (number or ssh)' ;;
+        en:fail2ban_setting_invalid) printf 'Invalid value. No changes were applied.' ;;
+        en:fail2ban_config_backup) printf 'Configuration backup' ;;
+        en:fail2ban_config_apply_success) printf 'Fail2Ban settings saved and applied.' ;;
+        en:fail2ban_config_apply_failed) printf 'Could not apply Fail2Ban settings. Previous configuration restored.' ;;
+        en:fail2ban_config_apply_inactive) printf 'Configuration saved; service is inactive, so it was not restarted.' ;;
         en:fail2ban_email_stage) printf 'Email notification setup will be added in the next development stage.' ;;
         en:updates_title) printf 'AUTOMATIC SECURITY UPDATES' ;;
         en:updates_section_apt) printf 'APT UPDATE POLICY' ;;
@@ -5559,11 +5579,129 @@ fail2ban_install_remove_interactive() {
     pause_menu
 }
 
+# The editor owns one late-loading jail.d drop-in. Existing jail.conf and
+# administrator-managed files are never edited or removed.
+FAIL2BAN_MANAGED_CONFIG="/etc/fail2ban/jail.d/99-server-security-script.local"
+FAIL2BAN_BACKUP_DIR="/var/backups/fail2ban"
+
+fail2ban_get_setting() {
+    local key="$1" value=''
+    if command -v fail2ban-client >/dev/null 2>&1 && fail2ban_service_active; then
+        value=$(fail2ban-client get sshd "$key" 2>/dev/null | head -n1)
+    fi
+    case "$key" in
+        bantime) printf '%s\n' "${value:-600}" ;;
+        findtime) printf '%s\n' "${value:-600}" ;;
+        maxretry) printf '%s\n' "${value:-5}" ;;
+        backend) printf '%s\n' "${value:-systemd}" ;;
+        port) printf '%s\n' "${value:-ssh}" ;;
+        *) return 1 ;;
+    esac
+}
+
+fail2ban_validate_editor_values() {
+    local bantime="$1" findtime="$2" maxretry="$3" backend="$4" port="$5"
+    [[ "$bantime" =~ ^(-1|[1-9][0-9]*)$ ]] || return 1
+    [[ "$findtime" =~ ^[1-9][0-9]*$ ]] || return 1
+    [[ "$maxretry" =~ ^[1-9][0-9]*$ ]] && (( maxretry <= 100 )) || return 1
+    [[ "$backend" == systemd || "$backend" == auto || "$backend" == polling ]] || return 1
+    [[ "$port" == ssh || "$port" =~ ^[1-9][0-9]{0,4}$ ]] || return 1
+    if [[ "$port" =~ ^[0-9]+$ ]] && (( port > 65535 )); then return 1; fi
+    return 0
+}
+
+fail2ban_apply_editor_config() {
+    local bantime="$1" findtime="$2" maxretry="$3" backend="$4" port="$5"
+    local target="$FAIL2BAN_MANAGED_CONFIG" backup_dir="$FAIL2BAN_BACKUP_DIR"
+    local temp_file backup_file had_original=no service_was_active=no
+    [[ "$EUID" -eq 0 ]] || return 1
+    fail2ban_validate_editor_values "$bantime" "$findtime" "$maxretry" "$backend" "$port" || return 2
+    install -d -m 0755 "$(dirname "$target")" "$backup_dir" || return 1
+    temp_file=$(mktemp "$(dirname "$target")/.fail2ban-editor.XXXXXX") || return 1
+    if [[ -e "$target" ]]; then
+        had_original=yes
+        backup_file="$backup_dir/jail.local.$(date '+%Y%m%d_%H%M%S').bak"
+        cp -a -- "$target" "$backup_file" || { rm -f "$temp_file"; return 1; }
+    fi
+    if ! cat > "$temp_file" <<EOF
+# Managed by Server Security Configuration Script.
+# Local administrator changes should be made in a separate jail.d file.
+[sshd]
+enabled = true
+bantime = $bantime
+findtime = $findtime
+maxretry = $maxretry
+backend = $backend
+port = $port
+EOF
+    then
+        rm -f "$temp_file"
+        return 1
+    fi
+    chmod 0644 "$temp_file" && chown root:root "$temp_file" || { rm -f "$temp_file"; return 1; }
+    mv -f -- "$temp_file" "$target" || { rm -f "$temp_file"; return 1; }
+    if ! fail2ban-client -t >/dev/null 2>&1; then
+        if [[ "$had_original" == yes ]]; then cp -a -- "$backup_file" "$target"
+        else rm -f -- "$target"; fi
+        fail2ban-client -t >/dev/null 2>&1 || true
+        return 3
+    fi
+    if fail2ban_service_active; then
+        service_was_active=yes
+        if ! systemctl restart fail2ban || ! fail2ban_service_active; then
+            if [[ "$had_original" == yes ]]; then cp -a -- "$backup_file" "$target"
+            else rm -f -- "$target"; fi
+            systemctl restart fail2ban >/dev/null 2>&1 || true
+            return 4
+        fi
+    fi
+    [[ "$had_original" != yes ]] || info "$(ui fail2ban_config_backup): $backup_file"
+    if [[ "$service_was_active" == yes ]]; then
+        success "$(ui fail2ban_config_apply_success)"
+    else
+        info "$(ui fail2ban_config_apply_inactive)"
+    fi
+    log_action "Fail2Ban SSH jail settings updated"
+    return 0
+}
+
 fail2ban_settings_screen() {
+    local bantime findtime maxretry backend port answer
+    local current_bantime current_findtime current_maxretry current_backend current_port
     show_header
     screen_title fail2ban_menu_settings
-    if ! fail2ban_package_installed; then warning "$(ui fail2ban_not_installed)"
-    else audit_reset; audit_fail2ban; audit_print; info "$(ui fail2ban_settings_stage)"; fi
+    if ! fail2ban_package_installed; then
+        warning "$(ui fail2ban_not_installed)"
+        pause_menu
+        return
+    fi
+    current_bantime=$(fail2ban_get_setting bantime)
+    current_findtime=$(fail2ban_get_setting findtime)
+    current_maxretry=$(fail2ban_get_setting maxretry)
+    current_backend=$(fail2ban_get_setting backend)
+    current_port=$(fail2ban_get_setting port)
+    printf '\n'
+    info "$(ui fail2ban_settings_stage)"
+    printf '  bantime:  %s\n  findtime: %s\n  maxretry: %s\n  backend:  %s\n  port:     %s\n\n' \
+        "$current_bantime" "$current_findtime" "$current_maxretry" "$current_backend" "$current_port"
+    read -r -p "$(ui fail2ban_setting_bantime) [$current_bantime]: " answer || { pause_menu; return; }
+    bantime="${answer:-$current_bantime}"
+    read -r -p "$(ui fail2ban_setting_findtime) [$current_findtime]: " answer || { pause_menu; return; }
+    findtime="${answer:-$current_findtime}"
+    read -r -p "$(ui fail2ban_setting_maxretry) [$current_maxretry]: " answer || { pause_menu; return; }
+    maxretry="${answer:-$current_maxretry}"
+    read -r -p "$(ui fail2ban_setting_backend) [$current_backend]: " answer || { pause_menu; return; }
+    backend="${answer:-$current_backend}"
+    read -r -p "$(ui fail2ban_setting_port) [$current_port]: " answer || { pause_menu; return; }
+    port="${answer:-$current_port}"
+    if ! fail2ban_validate_editor_values "$bantime" "$findtime" "$maxretry" "$backend" "$port"; then
+        error "$(ui fail2ban_setting_invalid)"
+        pause_menu
+        return
+    fi
+    if ! fail2ban_apply_editor_config "$bantime" "$findtime" "$maxretry" "$backend" "$port"; then
+        error "$(ui fail2ban_config_apply_failed)"
+    fi
     pause_menu
 }
 
