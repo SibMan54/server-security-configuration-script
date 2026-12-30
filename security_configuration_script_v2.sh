@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.34
+# Version: 2.0.0-dev.36
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.35"
+SCRIPT_VERSION="2.0.0-dev.36"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -41,6 +41,8 @@ ui() {
         ru:fail2ban_service_inactive) printf 'Служба неактивна' ;;
         ru:fail2ban_service_disabled) printf 'Автозапуск службы выключен' ;;
         ru:fail2ban_config_valid) printf 'Конфигурация прошла проверку' ;;
+        ru:fail2ban_label_config) printf 'Конфигурация Fail2Ban' ;;
+        ru:fail2ban_label_jails) printf 'Активные модули защиты (jail)' ;;
         ru:fail2ban_config_invalid) printf 'Ошибка проверки конфигурации' ;;
         ru:fail2ban_jail_enabled) printf 'Jail SSH активен' ;;
         ru:fail2ban_jail_missing) printf 'Jail SSH не найден или неактивен' ;;
@@ -454,6 +456,8 @@ ui() {
         en:fail2ban_service_inactive) printf 'Service is inactive' ;;
         en:fail2ban_service_disabled) printf 'Service startup is disabled' ;;
         en:fail2ban_config_valid) printf 'Configuration validation passed' ;;
+        en:fail2ban_label_config) printf 'Fail2Ban configuration' ;;
+        en:fail2ban_label_jails) printf 'Configured jails' ;;
         en:fail2ban_config_invalid) printf 'Configuration validation failed' ;;
         en:fail2ban_jail_enabled) printf 'SSH jail is active' ;;
         en:fail2ban_jail_missing) printf 'SSH jail is missing or inactive' ;;
@@ -5517,7 +5521,7 @@ audit_fail2ban() {
     fi
     if command -v fail2ban-client >/dev/null 2>&1; then
         if config_output=$(fail2ban-client -t 2>&1); then
-            audit_add OK "Fail2Ban configuration" "$(ui fail2ban_config_valid)"
+            audit_add OK "$(ui fail2ban_label_config)" "$(ui fail2ban_config_valid)"
         else
             audit_add FAIL "Fail2Ban configuration" "$(ui fail2ban_config_invalid)"
             [[ -n "$config_output" ]] && audit_add INFO "Configuration diagnostic" "$(printf '%s' "$config_output" | tail -n 1)"
@@ -5531,7 +5535,7 @@ audit_fail2ban() {
     fi
     if status=$(fail2ban-client status 2>/dev/null); then
         jails=$(sed -n 's/.*Jail list:[[:space:]]*//p' <<< "$status" | tr -d ' ')
-        audit_add INFO "Configured jails" "${jails:-none}"
+        audit_add INFO "$(ui fail2ban_label_jails)" "${jails:-none}"
     else
         audit_add WARN "Fail2Ban status" "Could not read global status"
         return
@@ -5585,16 +5589,35 @@ FAIL2BAN_MANAGED_CONFIG="/etc/fail2ban/jail.d/99-server-security-script.local"
 FAIL2BAN_BACKUP_DIR="/var/backups/fail2ban"
 
 fail2ban_get_setting() {
-    local key="$1" value=''
+    local key="$1" value='' dump=''
     if command -v fail2ban-client >/dev/null 2>&1 && fail2ban_service_active; then
-        value=$(fail2ban-client get sshd "$key" 2>/dev/null | head -n1)
+        case "$key" in
+            bantime|findtime|maxretry)
+                value=$(fail2ban-client get sshd "$key" 2>/dev/null | head -n1) || value=''
+                ;;
+            backend|port)
+                # Fail2Ban 1.0.x does not expose backend/port through "get".
+                # Read the merged configuration dump instead of issuing
+                # unsupported client commands (which print noisy errors).
+                if dump=$(fail2ban-client -d 2>/dev/null); then
+                    case "$key" in
+                        backend)
+                            value=$(sed -nE "s/.*\\['add', 'sshd', '([^']+)'\\].*/\\1/p" <<< "$dump" | tail -n1)
+                            ;;
+                        port)
+                            value=$(sed -nE "s/.*\\['set', 'sshd', 'action', '[^']+', 'port', '([^']+)'\\].*/\\1/p" <<< "$dump" | tail -n1)
+                            ;;
+                    esac
+                fi
+                ;;
+        esac
     fi
     case "$key" in
-        bantime) printf '%s\n' "${value:-600}" ;;
-        findtime) printf '%s\n' "${value:-600}" ;;
-        maxretry) printf '%s\n' "${value:-5}" ;;
-        backend) printf '%s\n' "${value:-systemd}" ;;
-        port) printf '%s\n' "${value:-ssh}" ;;
+        bantime) printf '%s\\n' "${value:-600}" ;;
+        findtime) printf '%s\\n' "${value:-600}" ;;
+        maxretry) printf '%s\\n' "${value:-5}" ;;
+        backend) printf '%s\\n' "${value:-systemd}" ;;
+        port) printf '%s\\n' "${value:-ssh}" ;;
         *) return 1 ;;
     esac
 }
