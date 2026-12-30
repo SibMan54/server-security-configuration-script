@@ -2832,9 +2832,9 @@ assert_contains "xPROMSx APT origin pattern remains untouched" 'Unattended-Upgra
 assert_contains "xPROMSx automatic-reboot-with-users policy remains untouched" 'Automatic-Reboot-WithUsers "true";' "$apt_updates_test_config/99zz-3x-ui-auto-nginx"
 assert_true "APT schedule summary reads the actual xPROMSx list timer" grep -Fq '02:30:00' <(apt_updates_timer_details apt-daily.timer)
 assert_true "APT schedule summary reads the actual xPROMSx upgrade timer" grep -Fq '02:50:00' <(apt_updates_timer_details apt-daily-upgrade.timer)
-assert_true "APT schedule summary reports the randomized delay" grep -Fq 'RandomizedDelaySec: 0' <(apt_updates_timer_details apt-daily-upgrade.timer)
-assert_true "APT schedule summary reports timer accuracy" grep -Fq 'AccuracySec: 1min' <(apt_updates_timer_details apt-daily-upgrade.timer)
-assert_true "APT schedule summary reports persistent catch-up" grep -Fq 'Persistent: yes' <(apt_updates_timer_details apt-daily-upgrade.timer)
+assert_true "APT schedule summary reports the randomized delay" grep -Fq 'Случайная задержка: нет' <(apt_updates_timer_details apt-daily-upgrade.timer)
+assert_true "APT schedule summary reports timer accuracy" grep -Fq 'Точность расписания: 1 минута' <(apt_updates_timer_details apt-daily-upgrade.timer)
+assert_true "APT schedule summary reports persistent catch-up" grep -Fq 'Пропущенный запуск: будет запущен после включения VPS' <(apt_updates_timer_details apt-daily-upgrade.timer)
 assert_true "APT time-zone summary reads VPS timezone" test "$(apt_updates_timezone)" = Europe/Amsterdam
 apt_updates_screen="$apt_updates_test_root/status-screen.txt"
 apt_updates_show_status > "$apt_updates_screen"
@@ -3142,8 +3142,11 @@ assert_true "main menu contains automatic update item 4" grep -Fq 'menu_item 4 m
 assert_true "automatic update module uses a marker-owned drop-in" grep -Fq 'APT_UPDATES_MANAGED_FILENAME="99zzz-server-security-script-auto-upgrades.conf"' "$SCRIPT"
 assert_false "automatic update module never enables automatic reboot" grep -Eq 'Automatic-Reboot[[:space:]]+"true"' "$SCRIPT"
 assert_true "automatic update module uses a later-priority managed drop-in" grep -Fq 'APT_UPDATES_MANAGED_FILENAME="99zzz-server-security-script-auto-upgrades.conf"' "$SCRIPT"
-assert_true "automatic updates menu has an independent reboot toggle" grep -Fq '3) apt_updates_toggle_reboot_interactive ;;' "$SCRIPT"
-assert_true "automatic updates menu moves dry-run to item 4" grep -Fq '4) apt_updates_dry_run_interactive ;;' "$SCRIPT"
+assert_true "automatic updates menu has an independent reboot toggle" grep -Fq '2) apt_updates_toggle_reboot_interactive ;;' "$SCRIPT"
+assert_true "automatic updates menu displays the disable action when updates are enabled" grep -Fq 'menu_item 1 updates_menu_updates_disable' "$SCRIPT"
+assert_true "automatic updates menu displays the enable action when updates are disabled" grep -Fq 'menu_item 1 updates_menu_updates_enable' "$SCRIPT"
+assert_true "automatic reboot menu displays both state-dependent actions" grep -Fq 'menu_item 2 updates_menu_reboot_disable' "$SCRIPT" && grep -Fq 'menu_item 2 updates_menu_reboot_enable' "$SCRIPT"
+assert_true "automatic updates menu places dry-run at item 3" grep -Fq '3) apt_updates_dry_run_interactive ;;' "$SCRIPT"
 assert_true "automatic updates status uses the shared audit renderer" grep -Fq 'apt_updates_add_audit_rows' "$SCRIPT"
 assert_true "automatic updates module does not overwrite xPROMSx files" grep -Fq 'xPROMSx 99zz-3x-ui-auto-nginx' "$SCRIPT"
 assert_true "automatic reboot enablement is applied through a separate explicit mode" grep -Fq 'apt_updates_write_policy keep "$mode"' "$SCRIPT"
