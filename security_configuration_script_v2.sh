@@ -5614,14 +5614,14 @@ fail2ban_get_setting() {
                 if dump=$(fail2ban-client -d 2>/dev/null); then
                     case "$key" in
                         backend)
-                            if grep -Fq "'addjournalmatch'" <<< "$dump"; then
+                            if grep -F "'sshd'" <<< "$dump" | grep -Fq "'addjournalmatch'"; then
                                 value=systemd
-                            elif grep -Fq "'addlogpath'" <<< "$dump"; then
+                            elif grep -F "'sshd'" <<< "$dump" | grep -Fq "'addlogpath'"; then
                                 value=polling
                             fi
                             ;;
                         port)
-                            value=$(grep -oE "'port', '[^']+'" <<< "$dump" | tail -n1 | sed -E "s/^'port', '([^']+)'$/\\1/")
+                            value=$(grep -F "'sshd'" <<< "$dump" | grep -oE "'port', '[^']+'" | tail -n1 | sed -E "s/^'port', '([^']+)'$/\\1/")
                             ;;
                     esac
                 fi
