@@ -5537,7 +5537,7 @@ fail2ban_install_remove_interactive() {
     fi
     if fail2ban_package_installed; then
         read -r -p "$(ui fail2ban_remove_confirm) " answer || { pause_menu; return; }
-        if [[ "$answer" != DELETE ]]
+        if [[ "$answer" != DELETE ]]; then info "$(ui no_changes)"; pause_menu; return; fi
         if DEBIAN_FRONTEND=noninteractive apt-get remove -y fail2ban && ! fail2ban_package_installed; then
             success "$(ui fail2ban_remove_done)"
             log_action "Fail2Ban removed; configuration preserved"
