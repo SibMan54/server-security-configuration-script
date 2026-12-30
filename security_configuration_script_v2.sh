@@ -36,8 +36,8 @@ ui() {
         ru:updates_menu_updates_enable) printf 'Включить автоматические обновления безопасности' ;;
         ru:updates_menu_updates_disable) printf 'Отключить автоматические обновления безопасности' ;;
         ru:updates_menu_3) printf 'Проверить обновления (только dry-run)' ;;
-        ru:updates_menu_reboot_enable) printf 'Включить автоматическую перезагрузку после обновлений' ;;
-        ru:updates_menu_reboot_disable) printf 'Отключить автоматическую перезагрузку после обновлений' ;;
+        ru:updates_menu_reboot_enable) printf 'Включить автоматическую перезагрузку' ;;
+        ru:updates_menu_reboot_disable) printf 'Отключить автоматическую перезагрузку' ;;
         ru:updates_menu_4) printf 'Проверить обновления (только dry-run)' ;;
         ru:updates_package_installed) printf 'Пакет unattended-upgrades установлен' ;;
         ru:updates_package_missing) printf 'Пакет unattended-upgrades не установлен' ;;
@@ -45,6 +45,9 @@ ui() {
         ru:updates_lists_state) printf 'Автоматическое обновление списков APT' ;;
         ru:updates_upgrade_state) printf 'Автоматическая установка обновлений' ;;
         ru:updates_timer_state) printf 'Системный таймер' ;;
+        ru:updates_policy_enabled) printf 'Включены' ;;
+        ru:updates_policy_disabled) printf 'Отключены' ;;
+        ru:updates_policy_partial) printf 'Настроены не полностью' ;;
         ru:updates_schedule_daily) printf 'Ежедневно в' ;;
         ru:updates_schedule_delay) printf 'Случайная задержка' ;;
         ru:updates_schedule_accuracy) printf 'Точность расписания' ;;
@@ -419,6 +422,9 @@ ui() {
         en:updates_lists_state) printf 'Automatic APT package-list refresh' ;;
         en:updates_upgrade_state) printf 'Automatic package installation' ;;
         en:updates_timer_state) printf 'Systemd timer' ;;
+        en:updates_policy_enabled) printf 'Enabled' ;;
+        en:updates_policy_disabled) printf 'Disabled' ;;
+        en:updates_policy_partial) printf 'Partially configured' ;;
         en:updates_schedule_daily) printf 'Daily at' ;;
         en:updates_schedule_delay) printf 'Random delay' ;;
         en:updates_schedule_accuracy) printf 'Schedule accuracy' ;;
@@ -5577,7 +5583,7 @@ apt_updates_timer_details() {
         return 1
     }
 
-    calendars=$(grep -oE 'OnCalendar=[^;}]*' <<< "$raw" | sed 's/^OnCalendar=//' | paste -sd ',' -)
+    calendars=$(grep -oE 'OnCalendar=[^;}]*' <<< "$raw" | sed 's/^OnCalendar=//' | paste -sd ',' - | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
     [[ -n "$calendars" ]] || calendars=$(sed -n 's/^TimersCalendar=//p' <<< "$raw" | tr '{};' ' ' | xargs 2>/dev/null)
     [[ -n "$calendars" ]] || calendars=unknown
     random_delay=$(sed -n 's/^RandomizedDelayUSec=//p' <<< "$raw" | tail -n1)
@@ -6023,11 +6029,11 @@ apt_updates_add_audit_rows() {
     lists=$(apt_updates_read_config_value APT::Periodic::Update-Package-Lists unset 2>/dev/null || printf 'unset')
     upgrades=$(apt_updates_read_config_value APT::Periodic::Unattended-Upgrade unset 2>/dev/null || printf 'unset')
     if [[ "$enable" == 0 || "$lists" == 0 || "$upgrades" == 0 ]]; then
-        audit_add WARN "APT periodic policy" "Enable=$enable; Update-Package-Lists=$lists; Unattended-Upgrade=$upgrades"
+        audit_add WARN "APT periodic policy" "$(ui updates_policy_disabled)"
     elif [[ "$lists" == 1 && "$upgrades" == 1 ]]; then
-        audit_add OK "APT periodic policy" "Enable=$enable; Update-Package-Lists=$lists; Unattended-Upgrade=$upgrades"
+        audit_add OK "APT periodic policy" "$(ui updates_policy_enabled)"
     else
-        audit_add INFO "APT periodic policy" "Enable=$enable; Update-Package-Lists=$lists; Unattended-Upgrade=$upgrades"
+        audit_add INFO "APT periodic policy" "$(ui updates_policy_partial)"
     fi
 
     audit_add_section "$(ui updates_section_timers)"
