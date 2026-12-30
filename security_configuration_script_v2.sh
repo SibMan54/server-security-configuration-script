@@ -5722,8 +5722,8 @@ apt_updates_timer_details() {
     persistent=$(sed -n 's/^Persistent=//p' <<< "$raw" | tail -n1)
 
     calendar_text="$calendars"
-    case "\${calendars%% *}" in
-        '*-*-*') calendar_text="$(ui updates_schedule_daily) \${calendars#* }" ;;
+    case "${calendars%% *}" in
+        '*-*-*') calendar_text="$(ui updates_schedule_daily) ${calendars#* }" ;;
     esac
     case "$random_delay" in
         0|0us|0s|"") delay_text="$(ui updates_schedule_no_delay)" ;;
