@@ -56,6 +56,12 @@ ui() {
         ru:fail2ban_remove_done) printf 'Fail2Ban удалён. Конфигурационные файлы сохранены.' ;;
         ru:fail2ban_operation_failed) printf 'Операция Fail2Ban завершилась ошибкой. Проверьте вывод и журналы.' ;;
         ru:fail2ban_settings_stage) printf 'Основные параметры SSH-защиты Fail2Ban.' ;;
+        ru:fail2ban_edit_bantime) printf 'Изменить время блокировки (bantime)' ;;
+        ru:fail2ban_edit_findtime) printf 'Изменить окно подсчёта ошибок (findtime)' ;;
+        ru:fail2ban_edit_maxretry) printf 'Изменить число ошибок до блокировки (maxretry)' ;;
+        ru:fail2ban_edit_backend) printf 'Изменить механизм чтения журнала (backend)' ;;
+        ru:fail2ban_edit_port) printf 'Изменить SSH-порт (port)' ;;
+        ru:fail2ban_current_values) printf 'Текущие параметры SSH-защиты' ;;
         ru:fail2ban_setting_bantime) printf 'Время блокировки (секунды, -1 — навсегда)' ;;
         ru:fail2ban_setting_findtime) printf 'Окно подсчёта ошибок (секунды)' ;;
         ru:fail2ban_setting_maxretry) printf 'Число ошибок до блокировки' ;;
@@ -456,6 +462,12 @@ ui() {
         en:fail2ban_service_inactive) printf 'Service is inactive' ;;
         en:fail2ban_service_disabled) printf 'Service startup is disabled' ;;
         en:fail2ban_config_valid) printf 'Configuration validation passed' ;;
+        en:fail2ban_edit_bantime) printf 'Change ban time (bantime)' ;;
+        en:fail2ban_edit_findtime) printf 'Change failure window (findtime)' ;;
+        en:fail2ban_edit_maxretry) printf 'Change retry limit (maxretry)' ;;
+        en:fail2ban_edit_backend) printf 'Change log backend (backend)' ;;
+        en:fail2ban_edit_port) printf 'Change SSH port (port)' ;;
+        en:fail2ban_current_values) printf 'Current SSH protection settings' ;;
         en:fail2ban_label_config) printf 'Fail2Ban configuration' ;;
         en:fail2ban_label_jails) printf 'Configured jails' ;;
         en:fail2ban_config_invalid) printf 'Configuration validation failed' ;;
@@ -5602,10 +5614,14 @@ fail2ban_get_setting() {
                 if dump=$(fail2ban-client -d 2>/dev/null); then
                     case "$key" in
                         backend)
-                            value=$(sed -nE "s/.*\\['add', 'sshd', '([^']+)'\\].*/\\1/p" <<< "$dump" | tail -n1)
+                            if grep -Fq "'addjournalmatch'" <<< "$dump"; then
+                                value=systemd
+                            elif grep -Fq "'addlogpath'" <<< "$dump"; then
+                                value=polling
+                            fi
                             ;;
                         port)
-                            value=$(sed -nE "s/.*\\['set', 'sshd', 'action', '[^']+', 'port', '([^']+)'\\].*/\\1/p" <<< "$dump" | tail -n1)
+                            value=$(grep -oE "'port', '[^']+'" <<< "$dump" | tail -n1 | sed -E "s/^'port', '([^']+)'$/\\1/")
                             ;;
                     esac
                 fi
@@ -5613,11 +5629,11 @@ fail2ban_get_setting() {
         esac
     fi
     case "$key" in
-        bantime) printf '%s\\n' "${value:-600}" ;;
-        findtime) printf '%s\\n' "${value:-600}" ;;
-        maxretry) printf '%s\\n' "${value:-5}" ;;
-        backend) printf '%s\\n' "${value:-systemd}" ;;
-        port) printf '%s\\n' "${value:-ssh}" ;;
+        bantime) printf '%s\n' "${value:-600}" ;;
+        findtime) printf '%s\n' "${value:-600}" ;;
+        maxretry) printf '%s\n' "${value:-5}" ;;
+        backend) printf '%s\n' "${value:-systemd}" ;;
+        port) printf '%s\n' "${value:-ssh}" ;;
         *) return 1 ;;
     esac
 }
@@ -5695,46 +5711,68 @@ EOF
     return 0
 }
 
+fail2ban_edit_setting_interactive() {
+    local key="$1" answer='' bantime findtime maxretry backend port current
+    bantime=$(fail2ban_get_setting bantime)
+    findtime=$(fail2ban_get_setting findtime)
+    maxretry=$(fail2ban_get_setting maxretry)
+    backend=$(fail2ban_get_setting backend)
+    port=$(fail2ban_get_setting port)
+    case "$key" in
+        bantime) current="$bantime"; read -r -p "$(ui fail2ban_setting_bantime) [$current]: " answer || return 1; [[ -z "$answer" ]] || bantime="$answer" ;;
+        findtime) current="$findtime"; read -r -p "$(ui fail2ban_setting_findtime) [$current]: " answer || return 1; [[ -z "$answer" ]] || findtime="$answer" ;;
+        maxretry) current="$maxretry"; read -r -p "$(ui fail2ban_setting_maxretry) [$current]: " answer || return 1; [[ -z "$answer" ]] || maxretry="$answer" ;;
+        backend) current="$backend"; read -r -p "$(ui fail2ban_setting_backend) [$current]: " answer || return 1; [[ -z "$answer" ]] || backend="$answer" ;;
+        port) current="$port"; read -r -p "$(ui fail2ban_setting_port) [$current]: " answer || return 1; [[ -z "$answer" ]] || port="$answer" ;;
+        *) return 2 ;;
+    esac
+    if ! fail2ban_validate_editor_values "$bantime" "$findtime" "$maxretry" "$backend" "$port"; then
+        error "$(ui fail2ban_setting_invalid)"
+        return 2
+    fi
+    if ! fail2ban_apply_editor_config "$bantime" "$findtime" "$maxretry" "$backend" "$port"; then
+        error "$(ui fail2ban_config_apply_failed)"
+        return 3
+    fi
+    return 0
+}
+
 fail2ban_settings_screen() {
-    local bantime findtime maxretry backend port answer
-    local current_bantime current_findtime current_maxretry current_backend current_port
-    show_header
-    screen_title fail2ban_menu_settings
+    local choice=''
     if ! fail2ban_package_installed; then
+        show_header
+        screen_title fail2ban_menu_settings
         warning "$(ui fail2ban_not_installed)"
         pause_menu
         return
     fi
-    current_bantime=$(fail2ban_get_setting bantime)
-    current_findtime=$(fail2ban_get_setting findtime)
-    current_maxretry=$(fail2ban_get_setting maxretry)
-    current_backend=$(fail2ban_get_setting backend)
-    current_port=$(fail2ban_get_setting port)
-    printf '\n'
-    info "$(ui fail2ban_settings_stage)"
-    printf '  bantime:  %s\n  findtime: %s\n  maxretry: %s\n  backend:  %s\n  port:     %s\n\n' \
-        "$current_bantime" "$current_findtime" "$current_maxretry" "$current_backend" "$current_port"
-    read -r -p "$(ui fail2ban_setting_bantime) [$current_bantime]: " answer || { pause_menu; return; }
-    bantime="${answer:-$current_bantime}"
-    read -r -p "$(ui fail2ban_setting_findtime) [$current_findtime]: " answer || { pause_menu; return; }
-    findtime="${answer:-$current_findtime}"
-    read -r -p "$(ui fail2ban_setting_maxretry) [$current_maxretry]: " answer || { pause_menu; return; }
-    maxretry="${answer:-$current_maxretry}"
-    read -r -p "$(ui fail2ban_setting_backend) [$current_backend]: " answer || { pause_menu; return; }
-    backend="${answer:-$current_backend}"
-    read -r -p "$(ui fail2ban_setting_port) [$current_port]: " answer || { pause_menu; return; }
-    port="${answer:-$current_port}"
-    if ! fail2ban_validate_editor_values "$bantime" "$findtime" "$maxretry" "$backend" "$port"; then
-        error "$(ui fail2ban_setting_invalid)"
-        pause_menu
-        return
-    fi
-    if ! fail2ban_apply_editor_config "$bantime" "$findtime" "$maxretry" "$backend" "$port"; then
-        error "$(ui fail2ban_config_apply_failed)"
-    fi
-    pause_menu
+    while true; do
+        show_header
+        screen_title fail2ban_menu_settings
+        info "$(ui fail2ban_current_values)"
+        printf '  bantime:  %s\n  findtime: %s\n  maxretry: %s\n  backend:  %s\n  port:     %s\n\n' \
+            "$(fail2ban_get_setting bantime)" "$(fail2ban_get_setting findtime)" \
+            "$(fail2ban_get_setting maxretry)" "$(fail2ban_get_setting backend)" "$(fail2ban_get_setting port)"
+        menu_item 1 fail2ban_edit_bantime
+        menu_item 2 fail2ban_edit_findtime
+        menu_item 3 fail2ban_edit_maxretry
+        menu_item 4 fail2ban_edit_backend
+        menu_item 5 fail2ban_edit_port
+        printf '\n'
+        separator
+        menu_item 0 main_0
+        read -r -p "$(ui select_option): " choice || return
+        case "$choice" in
+            1) fail2ban_edit_setting_interactive bantime; pause_menu ;;
+            2) fail2ban_edit_setting_interactive findtime; pause_menu ;;
+            3) fail2ban_edit_setting_interactive maxretry; pause_menu ;;
+            4) fail2ban_edit_setting_interactive backend; pause_menu ;;
+            5) fail2ban_edit_setting_interactive port; pause_menu ;;
+            0) return ;;
+            *) warning "$(ui invalid_choice)"; sleep 1 ;;
+        esac
+    done
 }
-
 fail2ban_email_screen() {
     show_header
     screen_title fail2ban_menu_email

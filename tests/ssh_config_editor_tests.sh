@@ -3169,6 +3169,13 @@ assert_true "Fail2Ban editor validates before applying" grep -Fq 'if ! fail2ban-
 assert_true "Fail2Ban editor rolls back invalid configuration" grep -Fq 'cp -a -- "$backup_file" "$target"' "$SCRIPT"
 assert_true "Fail2Ban editor restarts only an active service" grep -Fq 'if fail2ban_service_active; then' "$SCRIPT"
 assert_true "Fail2Ban editor configures SSH jail parameters" grep -Fq 'maxretry = $maxretry' "$SCRIPT"
+assert_true "Fail2Ban editor prints real newlines" grep -Fq "printf '%s\\n'" "$SCRIPT"
+assert_true "Fail2Ban settings menu has independent bantime item" grep -Fq 'menu_item 1 fail2ban_edit_bantime' "$SCRIPT"
+assert_true "Fail2Ban settings menu has independent findtime item" grep -Fq 'menu_item 2 fail2ban_edit_findtime' "$SCRIPT"
+assert_true "Fail2Ban settings menu has independent maxretry item" grep -Fq 'menu_item 3 fail2ban_edit_maxretry' "$SCRIPT"
+assert_true "Fail2Ban settings menu has independent backend item" grep -Fq 'menu_item 4 fail2ban_edit_backend' "$SCRIPT"
+assert_true "Fail2Ban settings menu has independent port item" grep -Fq 'menu_item 5 fail2ban_edit_port' "$SCRIPT"
+assert_true "Fail2Ban settings editor routes selected setting" grep -Fq 'fail2ban_edit_setting_interactive' "$SCRIPT"
 
 assert_true "main menu contains automatic update item 4" grep -Fq 'menu_item 4 main_4' "$SCRIPT"
 assert_true "automatic update module uses a marker-owned drop-in" grep -Fq 'APT_UPDATES_MANAGED_FILENAME="99zzz-server-security-script-auto-upgrades.conf"' "$SCRIPT"
