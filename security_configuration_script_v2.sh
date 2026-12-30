@@ -31,11 +31,9 @@ ui() {
         ru:main_4) printf 'Автоматические обновления безопасности' ;;
         ru:main_5) printf 'Защита от перебора паролей (Fail2Ban)' ;;
         ru:fail2ban_title) printf 'ЗАЩИТА FAIL2BAN' ;;
-        ru:fail2ban_menu_1) printf 'Информация и аудит Fail2Ban' ;;
+        ru:fail2ban_menu_settings) printf 'Настройки Fail2Ban' ;;
         ru:fail2ban_menu_install) printf 'Установить Fail2Ban' ;;
         ru:fail2ban_menu_remove) printf 'Удалить Fail2Ban (конфигурация будет сохранена)' ;;
-        ru:fail2ban_menu_3) printf 'Настройки Fail2Ban' ;;
-        ru:fail2ban_menu_4) printf 'Email-уведомления' ;;
         ru:fail2ban_not_installed) printf 'Fail2Ban не установлен' ;;
         ru:fail2ban_package_installed) printf 'Пакет Fail2Ban установлен' ;;
         ru:fail2ban_package_missing) printf 'Пакет Fail2Ban не установлен' ;;
@@ -51,7 +49,7 @@ ui() {
         ru:fail2ban_banned_none) printf 'Нет заблокированных IP' ;;
         ru:fail2ban_audit_title) printf 'СОСТОЯНИЕ И ЗАЩИТА FAIL2BAN' ;;
         ru:fail2ban_install_confirm) printf 'Для установки Fail2Ban введите INSTALL:' ;;
-        ru:fail2ban_remove_confirm) printf 'Для удаления Fail2Ban введите REMOVE:' ;;
+        ru:fail2ban_remove_confirm) printf 'Для удаления Fail2Ban введите DELETE:' ;;
         ru:fail2ban_install_done) printf 'Fail2Ban установлен, автозапуск включён.' ;;
         ru:fail2ban_remove_done) printf 'Fail2Ban удалён. Конфигурационные файлы сохранены.' ;;
         ru:fail2ban_operation_failed) printf 'Операция Fail2Ban завершилась ошибкой. Проверьте вывод и журналы.' ;;
@@ -436,11 +434,9 @@ ui() {
         en:main_4) printf 'Automatic security updates' ;;
         en:main_5) printf 'Brute-force protection (Fail2Ban)' ;;
         en:fail2ban_title) printf 'FAIL2BAN PROTECTION' ;;
-        en:fail2ban_menu_1) printf 'Fail2Ban information and audit' ;;
+        en:fail2ban_menu_settings) printf 'Fail2Ban settings' ;;
         en:fail2ban_menu_install) printf 'Install Fail2Ban' ;;
         en:fail2ban_menu_remove) printf 'Remove Fail2Ban (keep configuration)' ;;
-        en:fail2ban_menu_3) printf 'Fail2Ban settings' ;;
-        en:fail2ban_menu_4) printf 'Email notifications' ;;
         en:fail2ban_not_installed) printf 'Fail2Ban is not installed' ;;
         en:fail2ban_package_installed) printf 'Fail2Ban package is installed' ;;
         en:fail2ban_package_missing) printf 'Fail2Ban package is not installed' ;;
@@ -456,7 +452,7 @@ ui() {
         en:fail2ban_banned_none) printf 'No banned IPs' ;;
         en:fail2ban_audit_title) printf 'FAIL2BAN STATUS AND PROTECTION' ;;
         en:fail2ban_install_confirm) printf 'Type INSTALL to install Fail2Ban:' ;;
-        en:fail2ban_remove_confirm) printf 'Type REMOVE to uninstall Fail2Ban:' ;;
+        en:fail2ban_remove_confirm) printf 'Type DELETE to uninstall Fail2Ban:' ;;
         en:fail2ban_install_done) printf 'Fail2Ban installed and enabled at boot.' ;;
         en:fail2ban_remove_done) printf 'Fail2Ban removed. Configuration files were preserved.' ;;
         en:fail2ban_operation_failed) printf 'Fail2Ban operation failed. Review the output and logs.' ;;
@@ -5531,15 +5527,6 @@ audit_fail2ban() {
     fi
 }
 
-fail2ban_audit_screen() {
-    show_header
-    screen_title fail2ban_title
-    audit_reset
-    audit_fail2ban
-    audit_print
-    log_action "Fail2Ban audit: ok=$AUDIT_OK warn=$AUDIT_WARN fail=$AUDIT_FAIL info=$AUDIT_INFO"
-    pause_menu
-}
 
 fail2ban_install_remove_interactive() {
     local answer='' rc=0
@@ -5550,7 +5537,7 @@ fail2ban_install_remove_interactive() {
     fi
     if fail2ban_package_installed; then
         read -r -p "$(ui fail2ban_remove_confirm) " answer || { pause_menu; return; }
-        if [[ "$answer" != REMOVE ]]; then info "$(ui no_changes)"; pause_menu; return; fi
+        if [[ "$answer" != DELETE ]]
         if DEBIAN_FRONTEND=noninteractive apt-get remove -y fail2ban && ! fail2ban_package_installed; then
             success "$(ui fail2ban_remove_done)"
             log_action "Fail2Ban removed; configuration preserved"
@@ -5574,7 +5561,7 @@ fail2ban_install_remove_interactive() {
 
 fail2ban_settings_screen() {
     show_header
-    screen_title fail2ban_menu_3
+    screen_title fail2ban_menu_settings
     if ! fail2ban_package_installed; then warning "$(ui fail2ban_not_installed)"
     else audit_reset; audit_fail2ban; audit_print; info "$(ui fail2ban_settings_stage)"; fi
     pause_menu
@@ -5582,7 +5569,7 @@ fail2ban_settings_screen() {
 
 fail2ban_email_screen() {
     show_header
-    screen_title fail2ban_menu_4
+    screen_title fail2ban_menu_email
     if ! fail2ban_package_installed; then warning "$(ui fail2ban_not_installed)"
     else info "$(ui fail2ban_email_stage)"; fi
     pause_menu
@@ -5597,20 +5584,18 @@ fail2ban_menu() {
         audit_fail2ban
         audit_print
         printf '\n'
-        menu_item 1 fail2ban_menu_1
-        if fail2ban_package_installed; then menu_item 2 fail2ban_menu_remove
-        else menu_item 2 fail2ban_menu_install; fi
-        menu_item 3 fail2ban_menu_3
-        menu_item 4 fail2ban_menu_4
+        if fail2ban_package_installed; then menu_item 1 fail2ban_menu_remove
+        else menu_item 1 fail2ban_menu_install; fi
+        menu_item 2 fail2ban_menu_settings
+        menu_item 3 fail2ban_menu_email
         printf '\n'
         separator
         menu_item 0 back
         read -r -p "$(ui select_option): " choice || return
         case "$choice" in
-            1) fail2ban_audit_screen ;;
-            2) fail2ban_install_remove_interactive ;;
-            3) fail2ban_settings_screen ;;
-            4) fail2ban_email_screen ;;
+            1) fail2ban_install_remove_interactive ;;
+            2) fail2ban_settings_screen ;;
+            3) fail2ban_email_screen ;;
             0) return ;;
             *) warning "$(ui invalid_choice)"; sleep 1 ;;
         esac
