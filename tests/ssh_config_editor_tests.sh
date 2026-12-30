@@ -3159,6 +3159,8 @@ assert_true "Fail2Ban editor uses a dedicated jail.d drop-in" grep -Fq 'FAIL2BAN
 assert_true "Fail2Ban editor validates numeric and backend values" grep -Fq 'fail2ban_validate_editor_values' "$SCRIPT"
 assert_true "Fail2Ban editor limits maxretry" grep -Fq '(( maxretry <= 100 ))' "$SCRIPT"
 assert_true "Fail2Ban editor creates timestamped backups" grep -Fq 'jail.local.$(date' "$SCRIPT"
+assert_true "Fail2Ban editor handles chmod failure explicitly" grep -Fq 'if ! chmod 0644 "$temp_file"; then' "$SCRIPT"
+assert_true "Fail2Ban editor handles chown failure explicitly" grep -Fq 'if ! chown root:root "$temp_file"; then' "$SCRIPT"
 assert_true "Fail2Ban editor validates before applying" grep -Fq 'if ! fail2ban-client -t' "$SCRIPT"
 assert_true "Fail2Ban editor rolls back invalid configuration" grep -Fq 'cp -a -- "$backup_file" "$target"' "$SCRIPT"
 assert_true "Fail2Ban editor restarts only an active service" grep -Fq 'if fail2ban_service_active; then' "$SCRIPT"

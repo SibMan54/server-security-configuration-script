@@ -5638,7 +5638,14 @@ EOF
         rm -f "$temp_file"
         return 1
     fi
-    chmod 0644 "$temp_file" && chown root:root "$temp_file" || { rm -f "$temp_file"; return 1; }
+    if ! chmod 0644 "$temp_file"; then
+        rm -f "$temp_file"
+        return 1
+    fi
+    if ! chown root:root "$temp_file"; then
+        rm -f "$temp_file"
+        return 1
+    fi
     mv -f -- "$temp_file" "$target" || { rm -f "$temp_file"; return 1; }
     if ! fail2ban-client -t >/dev/null 2>&1; then
         if [[ "$had_original" == yes ]]; then cp -a -- "$backup_file" "$target"
