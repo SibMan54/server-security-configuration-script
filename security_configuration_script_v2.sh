@@ -5708,7 +5708,7 @@ apt_updates_timer_state() {
 
 apt_updates_timer_details() {
     local timer="$1" raw calendars random_delay accuracy persistent calendar_text delay_text accuracy_text persistent_text
-    local calendar_pattern='^\\*-[*]-[*][[:space:]]([0-9]{2}:[0-9]{2}(:[0-9]{2})?)
+    local calendar_pattern="^\\*-[*]-[*][[:space:]]([0-9]{2}:[0-9]{2}(:[0-9]{2})?)"
     command -v systemctl >/dev/null 2>&1 || { ui updates_timer_not_configured; return 0; }
     raw=$(LC_ALL=C systemctl show "$timer" -p TimersCalendar -p RandomizedDelayUSec -p AccuracyUSec -p Persistent 2>/dev/null) || {
         ui updates_timer_not_configured
