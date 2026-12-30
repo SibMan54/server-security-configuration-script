@@ -3158,7 +3158,7 @@ assert_true "Fail2Ban audit checks the SSH jail" grep -Fq 'fail2ban-client statu
 assert_true "Fail2Ban editor uses a dedicated jail.d drop-in" grep -Fq 'FAIL2BAN_MANAGED_CONFIG="/etc/fail2ban/jail.d/99-server-security-script.local"' "$SCRIPT"
 assert_true "Fail2Ban editor validates numeric and backend values" grep -Fq 'fail2ban_validate_editor_values' "$SCRIPT"
 assert_true "Fail2Ban editor reads backend from merged config dump" grep -Fq "fail2ban-client -d" "$SCRIPT"
-assert_true "Fail2Ban editor does not query unsupported backend property" ! grep -Eq 'fail2ban-client get sshd (backend|port)' "$SCRIPT"
+assert_false "Fail2Ban editor does not query unsupported backend property" grep -Eq 'fail2ban-client get sshd (backend|port)' "$SCRIPT"
 assert_true "Fail2Ban audit translates configuration label" grep -Fq 'ui fail2ban_label_config' "$SCRIPT"
 assert_true "Fail2Ban audit translates configured jails label" grep -Fq 'ui fail2ban_label_jails' "$SCRIPT"
 assert_true "Fail2Ban editor limits maxretry" grep -Fq '(( maxretry <= 100 ))' "$SCRIPT"
