@@ -3177,6 +3177,44 @@ assert_true "Fail2Ban settings menu has independent backend item" grep -Fq 'menu
 assert_true "Fail2Ban settings menu has independent port item" grep -Fq 'menu_item 5 fail2ban_edit_port' "$SCRIPT"
 assert_true "Fail2Ban settings editor routes selected setting" grep -Fq 'fail2ban_edit_setting_interactive' "$SCRIPT"
 
+# Generic SMTP setup uses msmtp without replacing the system MTA.
+assert_true "Fail2Ban email uses msmtp, not postfix" grep -Fq 'apt-get install -y msmtp' "$SCRIPT"
+assert_false "Fail2Ban email setup does not install postfix" grep -Eq 'apt-get install[^\n]*postfix' "$SCRIPT"
+assert_true "Fail2Ban SMTP password is read without terminal echo" grep -Fq 'read -r -s -p "$(ui fail2ban_email_password)' "$SCRIPT"
+assert_true "Fail2Ban SMTP password is stored separately" grep -Fq 'passwordeval "cat %s"' "$SCRIPT"
+assert_true "Fail2Ban SMTP config is restricted to owner" grep -Fq 'chmod 0600 "$config_tmp"' "$SCRIPT"
+assert_true "Fail2Ban SMTP config is validated with msmtp" grep -Fq -- '--pretend' "$SCRIPT"
+assert_true "Fail2Ban email sends a test message through msmtp" grep -Fq 'msmtp --file="$FAIL2BAN_EMAIL_CONFIG" --account=fail2ban "$recipient"' "$SCRIPT"
+assert_true "Fail2Ban email supports STARTTLS, implicit TLS and no TLS" grep -Fq 'starttls) printf' "$SCRIPT" && grep -Fq 'tls) printf' "$SCRIPT" && grep -Fq 'none) printf' "$SCRIPT"
+assert_true "Fail2Ban email menu routes SMTP configuration" grep -Fq '1) fail2ban_email_configure_interactive; pause_menu ;;' "$SCRIPT"
+assert_true "Fail2Ban email menu routes test message" grep -Fq '2) fail2ban_email_send_test; pause_menu ;;' "$SCRIPT"
+assert_true "Fail2Ban email menu routes config removal" grep -Fq '3) fail2ban_email_remove_config; pause_menu ;;' "$SCRIPT"
+assert_true "Fail2Ban email settings support generic SMTP hosts" fail2ban_email_validate_values smtp.example.net 587 starttls sender@example.net recipient@example.org yes sender@example.net 'test-app-password'
+assert_true "Fail2Ban email settings accept implicit TLS" fail2ban_email_validate_values mail.example.net 465 tls sender@example.net recipient@example.org yes sender@example.net 'test-app-password'
+assert_true "Fail2Ban email settings accept unauthenticated SMTP" fail2ban_email_validate_values relay.example.net 25 none sender@example.net recipient@example.org no '' ''
+assert_false "Fail2Ban email settings reject invalid SMTP host" fail2ban_email_validate_values 'bad host' 587 starttls sender@example.net recipient@example.org yes sender@example.net 'secret'
+assert_false "Fail2Ban email settings reject invalid SMTP port" fail2ban_email_validate_values smtp.example.net 70000 starttls sender@example.net recipient@example.org yes sender@example.net 'secret'
+assert_false "Fail2Ban email settings reject invalid email address" fail2ban_email_validate_values smtp.example.net 587 starttls invalid-address recipient@example.org yes sender@example.net 'secret'
+assert_false "Fail2Ban email settings reject newline in SMTP password" fail2ban_email_validate_values smtp.example.net 587 starttls sender@example.net 
+assert_true "main menu contains automatic update item 4" grep -Fq 'menu_item 4 main_4' "$SCRIPT"
+assert_true "automatic update module uses a marker-owned drop-in" grep -Fq 'APT_UPDATES_MANAGED_FILENAME="99zzz-server-security-script-auto-upgrades.conf"' "$SCRIPT"
+assert_false "automatic update module never enables automatic reboot" grep -Eq 'Automatic-Reboot[[:space:]]+"true"' "$SCRIPT"
+assert_true "automatic update module uses a later-priority managed drop-in" grep -Fq 'APT_UPDATES_MANAGED_FILENAME="99zzz-server-security-script-auto-upgrades.conf"' "$SCRIPT"
+assert_true "automatic updates menu has an independent reboot toggle" grep -Fq '2) apt_updates_toggle_reboot_interactive ;;' "$SCRIPT"
+assert_true "automatic updates menu displays the disable action when updates are enabled" grep -Fq 'menu_item 1 updates_menu_updates_disable' "$SCRIPT"
+assert_true "automatic updates menu displays the enable action when updates are disabled" grep -Fq 'menu_item 1 updates_menu_updates_enable' "$SCRIPT"
+assert_true "automatic reboot menu displays both state-dependent actions" grep -Fq 'menu_item 2 updates_menu_reboot_disable' "$SCRIPT" && grep -Fq 'menu_item 2 updates_menu_reboot_enable' "$SCRIPT"
+assert_true "automatic updates menu places dry-run at item 3" grep -Fq '3) apt_updates_dry_run_interactive ;;' "$SCRIPT"
+assert_true "automatic updates status uses the shared audit renderer" grep -Fq 'apt_updates_add_audit_rows' "$SCRIPT"
+assert_true "automatic updates module does not overwrite xPROMSx files" grep -Fq 'xPROMSx 99zz-3x-ui-auto-nginx' "$SCRIPT"
+assert_true "automatic reboot enablement is applied through a separate explicit mode" grep -Fq 'apt_updates_write_policy keep "$mode"' "$SCRIPT"
+assert_true "main menu third option opens Firewall" grep -Fq '3) firewall_settings_menu ;;' "$SCRIPT"
+assert_false "main menu no longer offers runtime language switching" grep -Fq '3) select_language ;;' "$SCRIPT"
+
+printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
+(( fail == 0 ))
+bad\npassword'
+
 assert_true "main menu contains automatic update item 4" grep -Fq 'menu_item 4 main_4' "$SCRIPT"
 assert_true "automatic update module uses a marker-owned drop-in" grep -Fq 'APT_UPDATES_MANAGED_FILENAME="99zzz-server-security-script-auto-upgrades.conf"' "$SCRIPT"
 assert_false "automatic update module never enables automatic reboot" grep -Eq 'Automatic-Reboot[[:space:]]+"true"' "$SCRIPT"
