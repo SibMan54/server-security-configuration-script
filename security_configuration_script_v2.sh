@@ -9355,7 +9355,7 @@ fi
 
 fail2ban_email_write_config() {
     local host="$1" port="$2" tls_mode="$3" sender="$4" recipient="$5" auth="$6" username="$7" password="$8"
-    local config_tmp='' secret_tmp='' stamp=''
+    local config_tmp='' secret_tmp='' stamp='' secret_backup=''
     fail2ban_email_validate_values "$host" "$port" "$tls_mode" "$sender" "$recipient" "$auth" "$username" "$password" || return 2
     command -v msmtp >/dev/null 2>&1 || return 3
     install -d -m 0755 "$(dirname -- "$FAIL2BAN_EMAIL_CONFIG")" "$(dirname -- "$FAIL2BAN_EMAIL_SECRET")" || return 1
@@ -9363,7 +9363,10 @@ fail2ban_email_write_config() {
     install -d -m 0700 "$FAIL2BAN_EMAIL_BACKUP_DIR" || return 1
     stamp="$(date +%Y%m%d_%H%M%S)_$"
     [[ ! -f "$FAIL2BAN_EMAIL_CONFIG" ]] || cp -a "$FAIL2BAN_EMAIL_CONFIG" "$FAIL2BAN_EMAIL_BACKUP_DIR/msmtp-fail2ban.conf.$stamp.bak" || return 1
-    [[ ! -f "$FAIL2BAN_EMAIL_SECRET" ]] || cp -a "$FAIL2BAN_EMAIL_SECRET" "$FAIL2BAN_EMAIL_BACKUP_DIR/msmtp-fail2ban.pass.$stamp.bak" || return 1
+    if [[ -f "$FAIL2BAN_EMAIL_SECRET" ]]; then
+        secret_backup="$FAIL2BAN_EMAIL_BACKUP_DIR/msmtp-fail2ban.pass.$stamp.bak"
+        cp -a "$FAIL2BAN_EMAIL_SECRET" "$secret_backup" || return 1
+    fi
     config_tmp=$(mktemp "$FAIL2BAN_EMAIL_CONFIG.XXXXXX") || return 1
     if [[ "$auth" == yes ]]; then
         secret_tmp=$(mktemp "$FAIL2BAN_EMAIL_SECRET.XXXXXX") || { rm -f "$config_tmp"; return 1; }
@@ -9387,8 +9390,17 @@ fail2ban_email_write_config() {
         rm -f "$config_tmp" "$secret_tmp"
         return 5
     fi
-    if [[ "$auth" == yes ]]; then mv -f "$secret_tmp" "$FAIL2BAN_EMAIL_SECRET" || { rm -f "$config_tmp" "$secret_tmp"; return 1; }; fi
-    mv -f "$config_tmp" "$FAIL2BAN_EMAIL_CONFIG" || { rm -f "$config_tmp"; return 1; }
+    if [[ "$auth" == yes ]]; then
+        mv -f "$secret_tmp" "$FAIL2BAN_EMAIL_SECRET" || { rm -f "$config_tmp" "$secret_tmp"; return 1; }
+    fi
+    if ! mv -f "$config_tmp" "$FAIL2BAN_EMAIL_CONFIG"; then
+        if [[ "$auth" == yes ]]; then
+            if [[ -n "$secret_backup" ]]; then cp -a "$secret_backup" "$FAIL2BAN_EMAIL_SECRET"
+            else rm -f "$FAIL2BAN_EMAIL_SECRET"; fi
+        fi
+        rm -f "$config_tmp"
+        return 1
+    fi
     [[ "$auth" == yes ]] || rm -f "$FAIL2BAN_EMAIL_SECRET"
 }
 
