@@ -3212,7 +3212,7 @@ assert_false "Fail2Ban email settings reject newline in SMTP password" fail2ban_
 
 smtp_stub_dir="$TEST_ROOT/smtp-bin"
 mkdir -p "$smtp_stub_dir"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$smtp_stub_dir/msmtp"
+printf '#!/usr/bin/env bash\nif [[ "$*" == *--pretend* ]]; then exit 0; fi\ncat >/dev/null\nexit 0\n' > "$smtp_stub_dir/msmtp"
 chmod 0700 "$smtp_stub_dir/msmtp"
 PATH="$smtp_stub_dir:$PATH"
 FAIL2BAN_EMAIL_CONFIG="$TEST_ROOT/msmtp-fail2ban.conf"
@@ -3223,6 +3223,7 @@ assert_true "Fail2Ban SMTP config has mode 600" test "$(stat -c '%a' "$FAIL2BAN_
 assert_true "Fail2Ban SMTP secret has mode 600" test "$(stat -c '%a' "$FAIL2BAN_EMAIL_SECRET")" = 600
 assert_contains "Fail2Ban SMTP recipient is retained" '# notification-recipient: recipient@example.org' "$FAIL2BAN_EMAIL_CONFIG"
 assert_true "Fail2Ban SMTP configuration is recognized" fail2ban_email_configured
+assert_true "Fail2Ban SMTP test email uses configured recipient" fail2ban_email_send_test
 assert_true "Updating SMTP settings creates a backup" fail2ban_email_write_config smtp2.example.net 465 tls sender@example.net recipient@example.org yes sender@example.net 'unit-test-secret-2'
 assert_true "SMTP backup directory is private" test "$(stat -c '%a' "$FAIL2BAN_EMAIL_BACKUP_DIR")" = 700
 assert_true "Updated SMTP host is written" grep -Fq 'host smtp2.example.net' "$FAIL2BAN_EMAIL_CONFIG"
