@@ -5864,7 +5864,14 @@ fail2ban_email_write_config() {
     config_tmp=$(mktemp "$FAIL2BAN_EMAIL_CONFIG.XXXXXX") || return 1
     if [[ "$auth" == yes ]]; then
         secret_tmp=$(mktemp "$FAIL2BAN_EMAIL_SECRET.XXXXXX") || { rm -f "$config_tmp"; return 1; }
-        printf '%s' "$password" > "$secret_tmp" && chmod 0600 "$secret_tmp" || { rm -f "$config_tmp" "$secret_tmp"; return 1; }
+        if ! printf '%s' "$password" > "$secret_tmp"; then
+            rm -f "$config_tmp" "$secret_tmp"
+            return 1
+        fi
+        if ! chmod 0600 "$secret_tmp"; then
+            rm -f "$config_tmp" "$secret_tmp"
+            return 1
+        fi
     fi
     {
         printf '# Managed by Server Security Configuration Script.\n# notification-recipient: %s\n\n' "$recipient"

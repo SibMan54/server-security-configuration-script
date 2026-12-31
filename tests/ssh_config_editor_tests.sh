@@ -3198,6 +3198,7 @@ assert_false "Fail2Ban email setup does not install postfix" grep -Fq 'apt-get i
 assert_true "Fail2Ban SMTP password is read without terminal echo" grep -Fq 'read -r -s -p "$(ui fail2ban_email_password)' "$SCRIPT"
 assert_true "Fail2Ban SMTP password is stored separately" grep -Fq 'passwordeval "cat %s"' "$SCRIPT"
 assert_true "Fail2Ban SMTP config is restricted to owner" grep -Fq 'chmod 0600 "$config_tmp"' "$SCRIPT"
+assert_true "Fail2Ban SMTP secret permission failure is handled explicitly" grep -Fq 'if ! chmod 0600 "$secret_tmp"; then' "$SCRIPT"
 assert_true "Fail2Ban SMTP config is validated with msmtp" grep -Fq -- '--pretend' "$SCRIPT"
 assert_true "Fail2Ban email sends a test message through msmtp" grep -Fq 'msmtp --file="$FAIL2BAN_EMAIL_CONFIG" --account=fail2ban "$recipient"' "$SCRIPT"
 assert_true "Fail2Ban email supports STARTTLS, implicit TLS and no TLS" grep -Fq 'starttls) printf' "$SCRIPT" && grep -Fq 'tls) printf' "$SCRIPT" && grep -Fq 'none) printf' "$SCRIPT"
