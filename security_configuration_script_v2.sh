@@ -5835,13 +5835,141 @@ fail2ban_email_validate_values() {
     fi
     return 0
 }
+
 fail2ban_email_configured() {
     [[ -f "$FAIL2BAN_EMAIL_CONFIG" ]] || return 1
     grep -Fq '# Managed by Server Security Configuration Script.' "$FAIL2BAN_EMAIL_CONFIG" || return 1
     command -v msmtp >/dev/null 2>&1 || return 1
     [[ "$(stat -c '%a' "$FAIL2BAN_EMAIL_CONFIG" 2>/dev/null)" == 600 ]] || return 1
-    if grep -Eq '^auth[[:space:]]+on
+    if grep -Eq '^auth[[:space:]]+on$' "$FAIL2BAN_EMAIL_CONFIG"; then
+        [[ -s "$FAIL2BAN_EMAIL_SECRET" && "$(stat -c '%a' "$FAIL2BAN_EMAIL_SECRET" 2>/dev/null)" == 600 ]] || return 1
+    fi
+    return 0
+}
 
+fail2ban_email_write_config() {
+    local host="$1" port="$2" tls_mode="$3" sender="$4" recipient="$5" auth="$6" username="$7" password="$8"
+    local config_tmp='' secret_tmp='' stamp='' secret_backup=''
+    fail2ban_email_validate_values "$host" "$port" "$tls_mode" "$sender" "$recipient" "$auth" "$username" "$password" || return 2
+    command -v msmtp >/dev/null 2>&1 || return 3
+    install -d -m 0755 "$(dirname -- "$FAIL2BAN_EMAIL_CONFIG")" "$(dirname -- "$FAIL2BAN_EMAIL_SECRET")" || return 1
+    if [[ -e "$FAIL2BAN_EMAIL_CONFIG" ]] && ! grep -Fq '# Managed by Server Security Configuration Script.' "$FAIL2BAN_EMAIL_CONFIG"; then return 4; fi
+    install -d -m 0700 "$FAIL2BAN_EMAIL_BACKUP_DIR" || return 1
+    stamp="$(date +%Y%m%d_%H%M%S_%N)"
+    [[ ! -f "$FAIL2BAN_EMAIL_CONFIG" ]] || cp -a "$FAIL2BAN_EMAIL_CONFIG" "$FAIL2BAN_EMAIL_BACKUP_DIR/msmtp-fail2ban.conf.$stamp.bak" || return 1
+    if [[ -f "$FAIL2BAN_EMAIL_SECRET" ]]; then
+        secret_backup="$FAIL2BAN_EMAIL_BACKUP_DIR/msmtp-fail2ban.pass.$stamp.bak"
+        cp -a "$FAIL2BAN_EMAIL_SECRET" "$secret_backup" || return 1
+    fi
+    config_tmp=$(mktemp "$FAIL2BAN_EMAIL_CONFIG.XXXXXX") || return 1
+    if [[ "$auth" == yes ]]; then
+        secret_tmp=$(mktemp "$FAIL2BAN_EMAIL_SECRET.XXXXXX") || { rm -f "$config_tmp"; return 1; }
+        printf '%s' "$password" > "$secret_tmp" && chmod 0600 "$secret_tmp" || { rm -f "$config_tmp" "$secret_tmp"; return 1; }
+    fi
+    {
+        printf '# Managed by Server Security Configuration Script.\n# notification-recipient: %s\n\n' "$recipient"
+        printf 'defaults\nauth %s\n' "$auth"
+        case "$tls_mode" in
+            starttls) printf 'tls on\ntls_starttls on\n' ;;
+            tls) printf 'tls on\ntls_starttls off\n' ;;
+            none) printf 'tls off\n' ;;
+        esac
+        printf 'tls_certcheck on\ntls_trust_file /etc/ssl/certs/ca-certificates.crt\n\n'
+        printf 'account fail2ban\nhost %s\nport %s\nfrom %s\n' "$host" "$port" "$sender"
+        if [[ "$auth" == yes ]]; then printf 'user %s\npasswordeval "cat %s"\n' "$username" "$FAIL2BAN_EMAIL_SECRET"; fi
+        printf '\naccount default : fail2ban\n'
+    } > "$config_tmp" || { rm -f "$config_tmp" "$secret_tmp"; return 1; }
+    chmod 0600 "$config_tmp" || { rm -f "$config_tmp" "$secret_tmp"; return 1; }
+    if ! msmtp --file="$config_tmp" --account=fail2ban --pretend >/dev/null 2>&1; then rm -f "$config_tmp" "$secret_tmp"; return 5; fi
+    if [[ "$auth" == yes ]]; then mv -f "$secret_tmp" "$FAIL2BAN_EMAIL_SECRET" || { rm -f "$config_tmp" "$secret_tmp"; return 1; }; fi
+    if ! mv -f "$config_tmp" "$FAIL2BAN_EMAIL_CONFIG"; then
+        if [[ "$auth" == yes ]]; then
+            if [[ -n "$secret_backup" ]]; then cp -a "$secret_backup" "$FAIL2BAN_EMAIL_SECRET"; else rm -f "$FAIL2BAN_EMAIL_SECRET"; fi
+        fi
+        rm -f "$config_tmp"
+        return 1
+    fi
+    [[ "$auth" == yes ]] || rm -f "$FAIL2BAN_EMAIL_SECRET"
+}
+
+fail2ban_email_ensure_msmtp() {
+    if command -v msmtp >/dev/null 2>&1; then return 0; fi
+    local answer=''
+    read -r -p "$(ui fail2ban_email_msmtp_install) " answer || return 1
+    [[ "$answer" == yes || "$answer" == YES || "$answer" == y || "$answer" == Y ]] || return 1
+    DEBIAN_FRONTEND=noninteractive apt-get install -y msmtp
+}
+
+fail2ban_email_configure_interactive() {
+    local host='' port=587 tls_mode=starttls sender='' recipient='' auth=yes username='' password='' answer=''
+    [[ "$EUID" -eq 0 ]] || { error "$(ui fail2ban_operation_failed)"; return 1; }
+    fail2ban_email_ensure_msmtp || { error "$(ui fail2ban_email_msmtp_missing)"; return 1; }
+    read -r -p "$(ui fail2ban_email_host): " host || return 1
+    read -r -p "$(ui fail2ban_email_port) [$port]: " answer || return 1; [[ -z "$answer" ]] || port="$answer"
+    read -r -p "$(ui fail2ban_email_tls) [$tls_mode]: " answer || return 1; [[ -z "$answer" ]] || tls_mode="$answer"
+    read -r -p "$(ui fail2ban_email_sender): " sender || return 1
+    read -r -p "$(ui fail2ban_email_recipient): " recipient || return 1
+    read -r -p "$(ui fail2ban_email_auth) [$auth]: " answer || return 1; [[ -z "$answer" ]] || auth="$answer"
+    if [[ "$auth" == yes ]]; then
+        read -r -p "$(ui fail2ban_email_username): " username || return 1
+        read -r -s -p "$(ui fail2ban_email_password): " password || return 1
+        printf '\n'
+    fi
+    if ! fail2ban_email_validate_values "$host" "$port" "$tls_mode" "$sender" "$recipient" "$auth" "$username" "$password"; then error "$(ui fail2ban_email_invalid)"; return 2; fi
+    if fail2ban_email_write_config "$host" "$port" "$tls_mode" "$sender" "$recipient" "$auth" "$username" "$password"; then
+        success "$(ui fail2ban_email_config_saved)"
+        log_action "Fail2Ban SMTP configuration updated (host=$host, port=$port, TLS=$tls_mode, auth=$auth)"
+    else error "$(ui fail2ban_email_config_failed)"; return 1; fi
+}
+
+fail2ban_email_send_test() {
+    local recipient sender
+    fail2ban_email_configured || { error "$(ui fail2ban_email_not_configured)"; return 1; }
+    recipient=$(sed -n 's/^# notification-recipient: //p' "$FAIL2BAN_EMAIL_CONFIG" | head -n1)
+    sender=$(sed -n 's/^from[[:space:]]\+//p' "$FAIL2BAN_EMAIL_CONFIG" | head -n1)
+    [[ -n "$recipient" && -n "$sender" ]] || { error "$(ui fail2ban_email_config_failed)"; return 1; }
+    if printf 'From: %s\nTo: %s\nSubject: Fail2Ban SMTP test\n\nThis is a test message from Server Security Configuration Script.\n' "$sender" "$recipient" | msmtp --file="$FAIL2BAN_EMAIL_CONFIG" --account=fail2ban "$recipient"; then
+        success "$(ui fail2ban_email_test_success)"; return 0
+    fi
+    error "$(ui fail2ban_email_test_failed)"; return 1
+}
+
+fail2ban_email_remove_config() {
+    local answer='' stamp
+    if [[ -f "$FAIL2BAN_EMAIL_CONFIG" ]] && ! grep -Fq '# Managed by Server Security Configuration Script.' "$FAIL2BAN_EMAIL_CONFIG"; then error "$(ui fail2ban_email_config_failed)"; return 1; fi
+    read -r -p "$(ui fail2ban_email_remove_confirm) " answer || return 1
+    [[ "$answer" == DELETE ]] || { info "$(ui no_changes)"; return 1; }
+    install -d -m 0700 "$FAIL2BAN_EMAIL_BACKUP_DIR" || return 1
+    stamp="$(date +%Y%m%d_%H%M%S_%N)"
+    [[ ! -f "$FAIL2BAN_EMAIL_CONFIG" ]] || cp -a "$FAIL2BAN_EMAIL_CONFIG" "$FAIL2BAN_EMAIL_BACKUP_DIR/msmtp-fail2ban.conf.$stamp.bak" || return 1
+    [[ ! -f "$FAIL2BAN_EMAIL_SECRET" ]] || cp -a "$FAIL2BAN_EMAIL_SECRET" "$FAIL2BAN_EMAIL_BACKUP_DIR/msmtp-fail2ban.pass.$stamp.bak" || return 1
+    rm -f "$FAIL2BAN_EMAIL_CONFIG" "$FAIL2BAN_EMAIL_SECRET" || return 1
+    success "$(ui fail2ban_email_removed)"
+    log_action "Fail2Ban SMTP configuration removed"
+}
+
+fail2ban_email_screen() {
+    local choice=''
+    show_header
+    screen_title fail2ban_menu_email
+    if ! fail2ban_package_installed; then warning "$(ui fail2ban_not_installed)"; pause_menu; return; fi
+    if fail2ban_email_configured; then info "$(ui fail2ban_email_status_ready)"; else warning "$(ui fail2ban_email_status_missing)"; fi
+    printf '\n'
+    menu_item 1 fail2ban_email_configure
+    menu_item 2 fail2ban_email_test
+    menu_item 3 fail2ban_email_remove
+    printf '\n'
+    separator
+    menu_item 0 back
+    read -r -p "$(ui select_option): " choice || return
+    case "$choice" in
+        1) fail2ban_email_configure_interactive; pause_menu ;;
+        2) fail2ban_email_send_test; pause_menu ;;
+        3) fail2ban_email_remove_config; pause_menu ;;
+        0) return ;;
+        *) warning "$(ui invalid_choice)"; pause_menu ;;
+    esac
+}
 fail2ban_menu() {
     local choice=''
     while true; do
