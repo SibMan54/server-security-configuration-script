@@ -5856,6 +5856,8 @@ fail2ban_email_configured() {
 fail2ban_email_write_config() (
     local host="$1" port="$2" tls_mode="$3" sender="$4" recipient="$5" auth="$6" username="$7" password="$8" domain="${9:-}"
     local config_tmp='' secret_tmp='' stamp='' secret_backup='' secret_installed=0
+    # The cleanup handler is invoked indirectly by the EXIT trap.
+    # shellcheck disable=SC2329
     cleanup() {
         rm -f -- "$config_tmp" "$secret_tmp"
         if [[ "$secret_installed" == 1 ]]; then
