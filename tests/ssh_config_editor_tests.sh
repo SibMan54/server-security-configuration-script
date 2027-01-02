@@ -3237,9 +3237,10 @@ assert_true "Updated SMTP host is written" grep -Fq 'host smtp2.example.net' "$F
 assert_not_contains "Omitted SMTP EHLO domain is not written" 'domain ' "$FAIL2BAN_EMAIL_CONFIG"
 
 SMTP_STUB_MODE=hang
+export SMTP_STUB_MODE
 FAIL2BAN_EMAIL_VALIDATE_TIMEOUT=1
 assert_status 5 "Hanging SMTP validation is stopped by timeout" fail2ban_email_write_config smtp3.example.net 587 starttls sender@example.net recipient@example.org yes sender@example.net 'unit-test-secret-3'
 assert_true "SMTP secret is restored after validation timeout" grep -Fxq 'unit-test-secret-2' "$FAIL2BAN_EMAIL_SECRET"
-assert_false "SMTP temporary files are cleaned after validation timeout" compgen -G "$TEST_ROOT/msmtp-fail2ban.conf.*" >/dev/null || compgen -G "$TEST_ROOT/msmtp-fail2ban.pass.*" >/dev/null
+assert_false "SMTP temporary files are cleaned after validation timeout" bash -c 'compgen -G "$1" >/dev/null || compgen -G "$2" >/dev/null' _ "$TEST_ROOT/msmtp-fail2ban.conf.*" "$TEST_ROOT/msmtp-fail2ban.pass.*"
 printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
