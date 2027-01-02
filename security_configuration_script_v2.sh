@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Server Security Configuration Script
-# Version: 2.0.0-dev.38
+# Version: 2.0.0-dev.39
 # Development branch: dev-2.0
 # Initial scaffold: menu, environment checks, logging, read-only audit.
 
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0-dev.38"
+SCRIPT_VERSION="2.0.0-dev.39"
 LOG_DIR="/var/log/server-security-script"
 LOG_FILE="${LOG_DIR}/security-script.log"
 UFW_BEFORE_RULES="${UFW_BEFORE_RULES:-/etc/ufw/before.rules}"
@@ -78,6 +78,7 @@ ui() {
         ru:fail2ban_email_status_ready) printf 'SMTP настроен; тестовое письмо можно отправить.' ;;
         ru:fail2ban_email_status_missing) printf 'SMTP ещё не настроен.' ;;
         ru:fail2ban_email_host) printf 'Имя SMTP-сервера или IP-адрес' ;;
+        ru:fail2ban_email_domain) printf 'Домен для SMTP EHLO (необязательно)' ;;
         ru:fail2ban_email_port) printf 'Порт SMTP (обычно 587 или 465)' ;;
         ru:fail2ban_email_tls) printf 'Режим TLS (starttls / tls / none)' ;;
         ru:fail2ban_email_sender) printf 'Адрес отправителя' ;;
@@ -521,6 +522,7 @@ ui() {
         en:fail2ban_email_status_ready) printf 'SMTP is configured; a test message can be sent.' ;;
         en:fail2ban_email_status_missing) printf 'SMTP is not configured yet.' ;;
         en:fail2ban_email_host) printf 'SMTP server hostname or IP address' ;;
+        en:fail2ban_email_domain) printf 'SMTP EHLO domain (optional)' ;;
         en:fail2ban_email_port) printf 'SMTP port (usually 587 or 465)' ;;
         en:fail2ban_email_tls) printf 'TLS mode (starttls / tls / none)' ;;
         en:fail2ban_email_sender) printf 'Sender email address' ;;
@@ -5821,7 +5823,7 @@ fail2ban_settings_screen() {
     done
 }
 fail2ban_email_validate_values() {
-    local host="$1" port="$2" tls_mode="$3" sender="$4" recipient="$5" auth="$6" username="$7" password="$8"
+    local host="$1" port="$2" tls_mode="$3" sender="$4" recipient="$5" auth="$6" username="$7" password="$8" domain="${9:-}"
     [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9]$ || "$host" =~ ^[A-Za-z0-9]$ ]] || return 1
     [[ "$host" != *..* ]] || return 1
     [[ "$port" =~ ^[0-9]{1,5}$ ]] && (( 10#$port >= 1 && 10#$port <= 65535 )) || return 1
@@ -5829,6 +5831,10 @@ fail2ban_email_validate_values() {
     [[ "$sender" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || return 1
     [[ "$recipient" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || return 1
     [[ "$auth" == yes || "$auth" == no ]] || return 1
+    if [[ -n "$domain" ]]; then
+        [[ "$domain" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || return 1
+        [[ "$domain" != *..* ]] || return 1
+    fi
     if [[ "$auth" == yes ]]; then
         [[ "$username" =~ ^[^[:space:][:cntrl:]]+$ ]] || return 1
         [[ "$password" =~ ^[[:print:]]+$ ]] || return 1
@@ -5847,31 +5853,37 @@ fail2ban_email_configured() {
     return 0
 }
 
-fail2ban_email_write_config() {
-    local host="$1" port="$2" tls_mode="$3" sender="$4" recipient="$5" auth="$6" username="$7" password="$8"
-    local config_tmp='' secret_tmp='' stamp='' secret_backup=''
-    fail2ban_email_validate_values "$host" "$port" "$tls_mode" "$sender" "$recipient" "$auth" "$username" "$password" || return 2
-    command -v msmtp >/dev/null 2>&1 || return 3
-    install -d -m 0755 "$(dirname -- "$FAIL2BAN_EMAIL_CONFIG")" "$(dirname -- "$FAIL2BAN_EMAIL_SECRET")" || return 1
-    if [[ -e "$FAIL2BAN_EMAIL_CONFIG" ]] && ! grep -Fq '# Managed by Server Security Configuration Script.' "$FAIL2BAN_EMAIL_CONFIG"; then return 4; fi
-    install -d -m 0700 "$FAIL2BAN_EMAIL_BACKUP_DIR" || return 1
+fail2ban_email_write_config() (
+    local host="$1" port="$2" tls_mode="$3" sender="$4" recipient="$5" auth="$6" username="$7" password="$8" domain="${9:-}"
+    local config_tmp='' secret_tmp='' stamp='' secret_backup='' secret_installed=0
+    cleanup() {
+        rm -f -- "$config_tmp" "$secret_tmp"
+        if [[ "$secret_installed" == 1 ]]; then
+            if [[ -n "$secret_backup" && -f "$secret_backup" ]]; then cp -a -- "$secret_backup" "$FAIL2BAN_EMAIL_SECRET"
+            else rm -f -- "$FAIL2BAN_EMAIL_SECRET"; fi
+        fi
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    fail2ban_email_validate_values "$host" "$port" "$tls_mode" "$sender" "$recipient" "$auth" "$username" "$password" "$domain" || exit 2
+    command -v msmtp >/dev/null 2>&1 || exit 3
+    command -v timeout >/dev/null 2>&1 || exit 3
+    install -d -m 0755 "$(dirname -- "$FAIL2BAN_EMAIL_CONFIG")" "$(dirname -- "$FAIL2BAN_EMAIL_SECRET")" || exit 1
+    if [[ -e "$FAIL2BAN_EMAIL_CONFIG" ]] && ! grep -Fq '# Managed by Server Security Configuration Script.' "$FAIL2BAN_EMAIL_CONFIG"; then exit 4; fi
+    install -d -m 0700 "$FAIL2BAN_EMAIL_BACKUP_DIR" || exit 1
     stamp="$(date +%Y%m%d_%H%M%S_%N)"
-    [[ ! -f "$FAIL2BAN_EMAIL_CONFIG" ]] || cp -a "$FAIL2BAN_EMAIL_CONFIG" "$FAIL2BAN_EMAIL_BACKUP_DIR/msmtp-fail2ban.conf.$stamp.bak" || return 1
+    [[ ! -f "$FAIL2BAN_EMAIL_CONFIG" ]] || cp -a "$FAIL2BAN_EMAIL_CONFIG" "$FAIL2BAN_EMAIL_BACKUP_DIR/msmtp-fail2ban.conf.$stamp.bak" || exit 1
     if [[ -f "$FAIL2BAN_EMAIL_SECRET" ]]; then
         secret_backup="$FAIL2BAN_EMAIL_BACKUP_DIR/msmtp-fail2ban.pass.$stamp.bak"
-        cp -a "$FAIL2BAN_EMAIL_SECRET" "$secret_backup" || return 1
+        cp -a "$FAIL2BAN_EMAIL_SECRET" "$secret_backup" || exit 1
     fi
-    config_tmp=$(mktemp "$FAIL2BAN_EMAIL_CONFIG.XXXXXX") || return 1
+    config_tmp=$(mktemp "$FAIL2BAN_EMAIL_CONFIG.XXXXXX") || exit 1
     if [[ "$auth" == yes ]]; then
-        secret_tmp=$(mktemp "$FAIL2BAN_EMAIL_SECRET.XXXXXX") || { rm -f "$config_tmp"; return 1; }
-        if ! printf '%s' "$password" > "$secret_tmp"; then
-            rm -f "$config_tmp" "$secret_tmp"
-            return 1
-        fi
-        if ! chmod 0600 "$secret_tmp"; then
-            rm -f "$config_tmp" "$secret_tmp"
-            return 1
-        fi
+        secret_tmp=$(mktemp "$FAIL2BAN_EMAIL_SECRET.XXXXXX") || exit 1
+        printf '%s' "$password" > "$secret_tmp" || exit 1
+        chmod 0600 "$secret_tmp" || exit 1
     fi
     {
         printf '# Managed by Server Security Configuration Script.\n# notification-recipient: %s\n\n' "$recipient"
@@ -5883,22 +5895,25 @@ fail2ban_email_write_config() {
         esac
         printf 'tls_certcheck on\ntls_trust_file /etc/ssl/certs/ca-certificates.crt\n\n'
         printf 'account fail2ban\nhost %s\nport %s\nfrom %s\n' "$host" "$port" "$sender"
+        [[ -z "$domain" ]] || printf 'domain %s\n' "$domain"
         if [[ "$auth" == yes ]]; then printf 'user %s\npasswordeval "cat %s"\n' "$username" "$FAIL2BAN_EMAIL_SECRET"; fi
         printf '\naccount default : fail2ban\n'
-    } > "$config_tmp" || { rm -f "$config_tmp" "$secret_tmp"; return 1; }
-    chmod 0600 "$config_tmp" || { rm -f "$config_tmp" "$secret_tmp"; return 1; }
-    if ! msmtp --file="$config_tmp" --account=fail2ban --pretend >/dev/null 2>&1; then rm -f "$config_tmp" "$secret_tmp"; return 5; fi
-    if [[ "$auth" == yes ]]; then mv -f "$secret_tmp" "$FAIL2BAN_EMAIL_SECRET" || { rm -f "$config_tmp" "$secret_tmp"; return 1; }; fi
-    if ! mv -f "$config_tmp" "$FAIL2BAN_EMAIL_CONFIG"; then
-        if [[ "$auth" == yes ]]; then
-            if [[ -n "$secret_backup" ]]; then cp -a "$secret_backup" "$FAIL2BAN_EMAIL_SECRET"; else rm -f "$FAIL2BAN_EMAIL_SECRET"; fi
-        fi
-        rm -f "$config_tmp"
-        return 1
+    } > "$config_tmp" || exit 1
+    chmod 0600 "$config_tmp" || exit 1
+    if [[ "$auth" == yes ]]; then
+        mv -f -- "$secret_tmp" "$FAIL2BAN_EMAIL_SECRET" || exit 1
+        secret_tmp=''
+        secret_installed=1
     fi
-    [[ "$auth" == yes ]] || rm -f "$FAIL2BAN_EMAIL_SECRET"
-}
-
+    # --pretend waits for the message on stdin; pass EOF and enforce a hard timeout.
+    timeout --signal=TERM --kill-after=5s "${FAIL2BAN_EMAIL_VALIDATE_TIMEOUT:-10}s" \
+        msmtp --file="$config_tmp" --account=fail2ban --pretend </dev/null >/dev/null 2>&1 || exit 5
+    mv -f -- "$config_tmp" "$FAIL2BAN_EMAIL_CONFIG" || exit 1
+    config_tmp=''
+    secret_installed=0
+    [[ "$auth" == yes ]] || rm -f -- "$FAIL2BAN_EMAIL_SECRET"
+    exit 0
+)
 fail2ban_email_ensure_msmtp() {
     if command -v msmtp >/dev/null 2>&1; then return 0; fi
     local answer=''
@@ -5908,7 +5923,7 @@ fail2ban_email_ensure_msmtp() {
 }
 
 fail2ban_email_configure_interactive() {
-    local host='' port=587 tls_mode=starttls sender='' recipient='' auth=yes username='' password='' answer=''
+    local host='' port=587 tls_mode=starttls sender='' recipient='' auth=yes username='' password='' domain='' answer=''
     [[ "$EUID" -eq 0 ]] || { error "$(ui fail2ban_operation_failed)"; return 1; }
     fail2ban_email_ensure_msmtp || { error "$(ui fail2ban_email_msmtp_missing)"; return 1; }
     read -r -p "$(ui fail2ban_email_host): " host || return 1
@@ -5916,14 +5931,15 @@ fail2ban_email_configure_interactive() {
     read -r -p "$(ui fail2ban_email_tls) [$tls_mode]: " answer || return 1; [[ -z "$answer" ]] || tls_mode="$answer"
     read -r -p "$(ui fail2ban_email_sender): " sender || return 1
     read -r -p "$(ui fail2ban_email_recipient): " recipient || return 1
+    read -r -p "$(ui fail2ban_email_domain) [optional]: " domain || return 1
     read -r -p "$(ui fail2ban_email_auth) [$auth]: " answer || return 1; [[ -z "$answer" ]] || auth="$answer"
     if [[ "$auth" == yes ]]; then
         read -r -p "$(ui fail2ban_email_username): " username || return 1
         read -r -s -p "$(ui fail2ban_email_password): " password || return 1
         printf '\n'
     fi
-    if ! fail2ban_email_validate_values "$host" "$port" "$tls_mode" "$sender" "$recipient" "$auth" "$username" "$password"; then error "$(ui fail2ban_email_invalid)"; return 2; fi
-    if fail2ban_email_write_config "$host" "$port" "$tls_mode" "$sender" "$recipient" "$auth" "$username" "$password"; then
+    if ! fail2ban_email_validate_values "$host" "$port" "$tls_mode" "$sender" "$recipient" "$auth" "$username" "$password" "$domain"; then error "$(ui fail2ban_email_invalid)"; return 2; fi
+    if fail2ban_email_write_config "$host" "$port" "$tls_mode" "$sender" "$recipient" "$auth" "$username" "$password" "$domain"; then
         success "$(ui fail2ban_email_config_saved)"
         log_action "Fail2Ban SMTP configuration updated (host=$host, port=$port, TLS=$tls_mode, auth=$auth)"
     else error "$(ui fail2ban_email_config_failed)"; return 1; fi
@@ -5935,7 +5951,7 @@ fail2ban_email_send_test() {
     recipient=$(sed -n 's/^# notification-recipient: //p' "$FAIL2BAN_EMAIL_CONFIG" | head -n1)
     sender=$(sed -n 's/^from[[:space:]]\+//p' "$FAIL2BAN_EMAIL_CONFIG" | head -n1)
     [[ -n "$recipient" && -n "$sender" ]] || { error "$(ui fail2ban_email_config_failed)"; return 1; }
-    if printf 'From: %s\nTo: %s\nSubject: Fail2Ban SMTP test\n\nThis is a test message from Server Security Configuration Script.\n' "$sender" "$recipient" | msmtp --file="$FAIL2BAN_EMAIL_CONFIG" --account=fail2ban "$recipient"; then
+    if printf 'From: %s\nTo: %s\nSubject: Fail2Ban SMTP test\n\nThis is a test message from Server Security Configuration Script.\n' "$sender" "$recipient" | timeout --signal=TERM --kill-after=5s "${FAIL2BAN_EMAIL_SEND_TIMEOUT:-30}s" msmtp --file="$FAIL2BAN_EMAIL_CONFIG" --account=fail2ban "$recipient"; then
         success "$(ui fail2ban_email_test_success)"; return 0
     fi
     error "$(ui fail2ban_email_test_failed)"; return 1

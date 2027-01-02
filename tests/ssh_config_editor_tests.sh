@@ -3199,10 +3199,15 @@ assert_true "Fail2Ban SMTP password is read without terminal echo" grep -Fq 'rea
 assert_true "Fail2Ban SMTP password is stored separately" grep -Fq 'passwordeval "cat %s"' "$SCRIPT"
 assert_true "Fail2Ban SMTP config is restricted to owner" grep -Fq 'chmod 0600 "$config_tmp"' "$SCRIPT"
 assert_true "Fail2Ban SMTP secret permission failure is handled explicitly" grep -Fq 'if ! chmod 0600 "$secret_tmp"; then' "$SCRIPT"
-assert_true "Fail2Ban SMTP config is validated with msmtp" grep -Fq -- '--pretend' "$SCRIPT"
+assert_true "Fail2Ban SMTP config is validated with msmtp" grep -Fq -- '--pretend </dev/null' "$SCRIPT"
+assert_true "Fail2Ban SMTP validation has a timeout" grep -Fq 'FAIL2BAN_EMAIL_VALIDATE_TIMEOUT:-10' "$SCRIPT"
+assert_true "Fail2Ban SMTP test sending has a timeout" grep -Fq 'FAIL2BAN_EMAIL_SEND_TIMEOUT:-30' "$SCRIPT"
+assert_true "Fail2Ban SMTP domain is optional and prompted" grep -Fq 'fail2ban_email_domain) printf' "$SCRIPT" && grep -Fq '"$password" "$domain"' "$SCRIPT"
 assert_true "Fail2Ban email sends a test message through msmtp" grep -Fq 'msmtp --file="$FAIL2BAN_EMAIL_CONFIG" --account=fail2ban "$recipient"' "$SCRIPT"
 assert_true "Fail2Ban email supports STARTTLS, implicit TLS and no TLS" grep -Fq 'starttls) printf' "$SCRIPT" && grep -Fq 'tls) printf' "$SCRIPT" && grep -Fq 'none) printf' "$SCRIPT"
 assert_true "Fail2Ban email settings support generic SMTP hosts" fail2ban_email_validate_values smtp.example.net 587 starttls sender@example.net recipient@example.org yes sender@example.net 'test-app-password'
+assert_true "Fail2Ban email accepts optional EHLO domain" fail2ban_email_validate_values smtp.example.net 587 starttls sender@example.net recipient@example.org yes sender@example.net 'test-app-password' mail.example.net
+assert_false "Fail2Ban email rejects malformed EHLO domain" fail2ban_email_validate_values smtp.example.net 587 starttls sender@example.net recipient@example.org yes sender@example.net 'test-app-password' 'bad..domain'
 assert_true "Fail2Ban email settings accept implicit TLS" fail2ban_email_validate_values mail.example.net 465 tls sender@example.net recipient@example.org yes sender@example.net 'test-app-password'
 assert_true "Fail2Ban email settings accept unauthenticated SMTP" fail2ban_email_validate_values relay.example.net 25 none sender@example.net recipient@example.org no '' ''
 assert_false "Fail2Ban email settings reject invalid SMTP host" fail2ban_email_validate_values 'bad host' 587 starttls sender@example.net recipient@example.org yes sender@example.net 'secret'
@@ -3213,20 +3218,28 @@ assert_false "Fail2Ban email settings reject newline in SMTP password" fail2ban_
 
 smtp_stub_dir="$TEST_ROOT/smtp-bin"
 mkdir -p "$smtp_stub_dir"
-printf '#!/usr/bin/env bash\nif [[ "$*" == *--pretend* ]]; then exit 0; fi\ncat >/dev/null\nexit 0\n' > "$smtp_stub_dir/msmtp"
+printf '#!/usr/bin/env bash\nif [[ "$*" == *--pretend* ]]; then cat >/dev/null; [[ "${SMTP_STUB_MODE:-}" == hang ]] && sleep 3; exit 0; fi\ncat >/dev/null\nexit 0\n' > "$smtp_stub_dir/msmtp"
 chmod 0700 "$smtp_stub_dir/msmtp"
 PATH="$smtp_stub_dir:$PATH"
 FAIL2BAN_EMAIL_CONFIG="$TEST_ROOT/msmtp-fail2ban.conf"
 FAIL2BAN_EMAIL_SECRET="$TEST_ROOT/msmtp-fail2ban.pass"
 FAIL2BAN_EMAIL_BACKUP_DIR="$TEST_ROOT/email-backups"
-assert_true "Fail2Ban SMTP config writes successfully" fail2ban_email_write_config smtp.example.net 587 starttls sender@example.net recipient@example.org yes sender@example.net 'unit-test-secret'
+assert_true "Fail2Ban SMTP config writes successfully" fail2ban_email_write_config smtp.example.net 587 starttls sender@example.net recipient@example.org yes sender@example.net 'unit-test-secret' mail.example.net
 assert_true "Fail2Ban SMTP config has mode 600" test "$(stat -c '%a' "$FAIL2BAN_EMAIL_CONFIG")" = 600
 assert_true "Fail2Ban SMTP secret has mode 600" test "$(stat -c '%a' "$FAIL2BAN_EMAIL_SECRET")" = 600
 assert_contains "Fail2Ban SMTP recipient is retained" '# notification-recipient: recipient@example.org' "$FAIL2BAN_EMAIL_CONFIG"
+assert_contains "Optional SMTP EHLO domain is written" 'domain mail.example.net' "$FAIL2BAN_EMAIL_CONFIG"
 assert_true "Fail2Ban SMTP configuration is recognized" fail2ban_email_configured
 assert_true "Fail2Ban SMTP test email uses configured recipient" fail2ban_email_send_test
 assert_true "Updating SMTP settings creates a backup" fail2ban_email_write_config smtp2.example.net 465 tls sender@example.net recipient@example.org yes sender@example.net 'unit-test-secret-2'
 assert_true "SMTP backup directory is private" test "$(stat -c '%a' "$FAIL2BAN_EMAIL_BACKUP_DIR")" = 700
 assert_true "Updated SMTP host is written" grep -Fq 'host smtp2.example.net' "$FAIL2BAN_EMAIL_CONFIG"
+assert_not_contains "Omitted SMTP EHLO domain is not written" 'domain ' "$FAIL2BAN_EMAIL_CONFIG"
+
+SMTP_STUB_MODE=hang
+FAIL2BAN_EMAIL_VALIDATE_TIMEOUT=1
+assert_status 5 "Hanging SMTP validation is stopped by timeout" fail2ban_email_write_config smtp3.example.net 587 starttls sender@example.net recipient@example.org yes sender@example.net 'unit-test-secret-3'
+assert_true "SMTP secret is restored after validation timeout" grep -Fxq 'unit-test-secret-2' "$FAIL2BAN_EMAIL_SECRET"
+assert_false "SMTP temporary files are cleaned after validation timeout" compgen -G "$TEST_ROOT/msmtp-fail2ban.conf.*" >/dev/null || compgen -G "$TEST_ROOT/msmtp-fail2ban.pass.*" >/dev/null
 printf '\nTest results: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
