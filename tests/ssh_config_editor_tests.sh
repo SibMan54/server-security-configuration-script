@@ -3198,7 +3198,7 @@ assert_false "Fail2Ban email setup does not install postfix" grep -Fq 'apt-get i
 assert_true "Fail2Ban SMTP password is read without terminal echo" grep -Fq 'read -r -s -p "$(ui fail2ban_email_password)' "$SCRIPT"
 assert_true "Fail2Ban SMTP password is stored separately" grep -Fq 'passwordeval "cat %s"' "$SCRIPT"
 assert_true "Fail2Ban SMTP config is restricted to owner" grep -Fq 'chmod 0600 "$config_tmp"' "$SCRIPT"
-assert_true "Fail2Ban SMTP secret permission failure is handled explicitly" grep -Fq 'if ! chmod 0600 "$secret_tmp"; then' "$SCRIPT"
+assert_true "Fail2Ban SMTP secret permissions are restricted to owner" grep -Fq 'chmod 0600 "$secret_tmp" || exit 1' "$SCRIPT"
 assert_true "Fail2Ban SMTP config is validated with msmtp" grep -Fq -- '--pretend </dev/null' "$SCRIPT"
 assert_true "Fail2Ban SMTP validation has a timeout" grep -Fq 'FAIL2BAN_EMAIL_VALIDATE_TIMEOUT:-10' "$SCRIPT"
 assert_true "Fail2Ban SMTP test sending has a timeout" grep -Fq 'FAIL2BAN_EMAIL_SEND_TIMEOUT:-30' "$SCRIPT"
